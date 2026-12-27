@@ -1,24 +1,34 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
+import SessionsModal from '@/components/modals/SessionsModal';
+import { useConversationSessions } from '@/lib/hooks/useConversationSessions';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { requestAiText } from '@/lib/ai/requestAiText';
+import { getStoredSelectedModel } from '@/lib/ai/providerVault';
+import { scrollSpeedChange } from '@/lib/desktop/consolePcActions';
 import { useToast } from '@/lib/toast/ToastContext';
 import {
+  createTask as apiCreateTask,
   getStoredTasks,
   getTasks,
   updateTask as apiUpdateTask,
   deleteTask as apiDeleteTask,
   toggleTaskCompleted as apiToggleTask,
-  saveStoredTasks,
 } from '@/backend/services/taskService';
 import {
   getStoredNotifications,
   markAsRead as apiMarkAsRead,
   clearAllNotifications as apiClearAll,
 } from '@/backend/services/notificationService';
-import { getStoredAgents } from '@/backend/services/agentService';
+import { getAgents, getStoredAgents } from '@/backend/services/agentService';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { isPcCommand, isTerminalPcState, PcControlQueue, type PcCommand, type PcTaskEvent } from '@/lib/desktop/pcControlQueue';
+import { chromeSongCommand, chromeSongRequest, executeNativePcAction, normalizePcCommand, parseNativePcAction } from '@/lib/desktop/consolePcActions';
+import type { DesktopPermissions } from '@/backend/services/desktopPermissions';
 
 // Dynamically import AgentTownEmbed with SSR disabled
 
@@ -35,18 +45,24 @@ const AgentTownEmbed = dynamic(() => import('@/components/AgentTownEmbed'), {
 });
 
 import VoiceCard from '@/components/cards/VoiceCard';
+import { VoiceButton } from '@/components/voice/VoiceButton';
+import { useVoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 import GlobalOverviewCard from '@/components/cards/GlobalOverviewCard';
 import { useNewsMonitoring } from '@/lib/hooks/useNewsMonitoring';
 import { useNewsUserPrefs } from '@/lib/hooks/useNewsUserPrefs';
 import { formatTimeAgo } from '@/lib/countryDetection';
-import ConsoleCard from '@/components/cards/ConsoleCard';
+import ConsoleCard, { formatPcTaskLog } from '@/components/cards/ConsoleCard';
 import WorkforceAgentsView from '@/components/views/WorkforceAgentsView';
 import TaskQueueView from '@/components/views/TaskQueueView';
 import AnalysisView from '@/components/views/AnalysisView';
 import SettingsView from '@/components/views/SettingsView';
-import CodeAssistantView from '@/components/views/CodeAssistantView';
+import CodeStudioView from '@/components/views/CodeStudioView';
 import AllAgentsModal from '@/components/modals/AllAgentsModal';
 import AgentDetailsModal from '@/components/modals/AgentDetailsModal';
+import { TaskTeamButton, TaskTeamLine, useTaskRuns, useTeamAgents } from '@/components/team/TaskTeam';
+import { openTeamTask, removeTeamTask, startTeamTask } from '@/lib/agentTeam/client';
+import { parseSpokenTask } from '@/lib/agentTeam/spokenTask';
+import { isFinished, isTeamAgentId, taskDescription, titleFromPrompt } from '@/lib/agentTeam/types';
 import NotificationsModal from '@/components/modals/NotificationsModal';
 import AnalyticsModal from '@/components/modals/AnalyticsModal';
 import MemoryModal from '@/components/modals/MemoryModal';
@@ -85,13 +101,25 @@ import {
   Zap,
 } from 'lucide-react';
 
+/** The agents' own state says who is busy. A task that nobody has started keeps nobody busy. */
+const NO_TASKS: TaskItem[] = [];
+
 function DashboardContent() {
+  const { user, isLoading: authLoading } = useAuth();
+  const sessions = useConversationSessions(user?.id);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { success, error: toastError, info } = useToast();
+  const { success, error: toastError, info, warning } = useToast();
 
   // Global AI Mode: 'auto' | 'online' | 'offline'
   const [globalAiMode, setGlobalAiMode] = useState<'auto' | 'online' | 'offline'>('auto');
+  useEffect(() => {
+    if (authLoading) return;
+    const mode = localStorage.getItem(`susi-ai-default-mode:${user?.id ?? 'guest'}`)
+      ?? localStorage.getItem('susi-ai-default-mode');
+    setGlobalAiMode(mode === 'offline' || mode === 'online' ? mode : 'auto');
+  }, [authLoading, user?.id]);
 
   // Navigation & Mobile Drawer State
   const [activeNavTab, setActiveNavTab] = useState('Dashboard');
@@ -125,6 +153,7 @@ function DashboardContent() {
     articles: globalArticles,
     filteredArticles: filteredNewsArticlesRaw,
     countryHighlights,
+    countryLinks,
     selectedCountryCode,
     selectCountry,
     selectedCategory,
@@ -135,7 +164,7 @@ function DashboardContent() {
     newArticlesCount,
     refreshNews,
     activeMarkers,
-  } = useNewsMonitoring();
+  } = useNewsMonitoring({ accountCreatedAt: user?.createdAt, enabled: !authLoading });
 
   // Per-user read / deleted article preferences (localStorage only, never server cache)
   const {
@@ -148,7 +177,7 @@ function DashboardContent() {
     deleteArticle,
     restoreArticle,
     toggleBookmark,
-  } = useNewsUserPrefs();
+  } = useNewsUserPrefs(user?.id);
 
   // Filter deleted articles out of the News Feed card view
   const filteredNewsArticles = filteredNewsArticlesRaw.filter(
@@ -266,19 +295,31 @@ function DashboardContent() {
 
   // Load persistent tasks, agents & notifications on mount
   const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentRecords, setAgents] = useState<Agent[]>([]);
+  const agents = useTeamAgents(agentRecords);
+  const taskRuns = useTaskRuns();
 
   useEffect(() => {
-    const loadedTasks = getStoredTasks();
-    setTasks(loadedTasks);
-    getTasks().then((db) => { if (db) setTasks(db); }).catch(() => {});
+    if (authLoading) return;
+    let cancelled = false;
+    setTasks(getStoredTasks());
+    void getTasks().then((rows) => {
+      if (!cancelled) setTasks(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [authLoading, user?.id]);
 
-    const loadedAgents = getStoredAgents();
-    setAgents(loadedAgents);
+  useEffect(() => {
+    if (authLoading) return;
+    let cancelled = false;
+    setAgents(getStoredAgents());
+    void getAgents().then((rows) => {
+      if (!cancelled) setAgents(rows);
+    }).catch(() => { if (!cancelled) setAgents([]); });
+    return () => { cancelled = true; };
+  }, [authLoading, user?.id]);
 
-    const loadedNotifs = getStoredNotifications();
-    setNotifications(loadedNotifs);
-  }, []);
+  useEffect(() => setNotifications(getStoredNotifications()), []);
 
   // Listen for agent updates across services & modals
   useEffect(() => {
@@ -286,9 +327,12 @@ function DashboardContent() {
     const handleAgentsSync = () => {
       setAgents(getStoredAgents());
     };
+    const handleTasksSync = () => setTasks(getStoredTasks());
     window.addEventListener('susi-agents-updated', handleAgentsSync);
+    window.addEventListener('susi-tasks-updated', handleTasksSync);
     return () => {
       window.removeEventListener('susi-agents-updated', handleAgentsSync);
+      window.removeEventListener('susi-tasks-updated', handleTasksSync);
     };
   }, []);
 
@@ -302,6 +346,112 @@ function DashboardContent() {
 
   // Console State with timestamped records
   const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
+  const [activePcTask, setActivePcTask] = useState<PcTaskEvent | null>(null);
+  const songReplyDeadline = useRef(0);
+  const [pcQueue] = useState(() => new PcControlQueue({
+    validateStep: (step) => { parseNativePcAction(step.label); },
+    execute: (step, signal) => executeNativePcAction(step.label, signal),
+    canRetry: (step) => /^(?:inspect window|read file|read clipboard)\b/i.test(step.label),
+    async readPermissions(signal) {
+      if (!isNativeDesktop()) throw new Error('PC Control is available in the SUSI Windows app.');
+      const response = await fetchWithDesktopAuth('/api/desktop/setup?permissions=1', {
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      if (!response.ok) throw new Error('Could not read PC Control permissions. Open Desktop Setup and try again.');
+      const { permissions } = await response.json() as { permissions: DesktopPermissions };
+      if (!permissions) throw new Error('PC Control permissions are unavailable.');
+      return permissions;
+    },
+  }));
+  useEffect(() => {
+    const unsubscribe = pcQueue.subscribe((event) => {
+      const log = formatPcTaskLog(getConsoleTimestamp(), event);
+      setConsoleLogs((logs) => [...logs, log]);
+      if (event.command.source === 'voice' && !event.command.awaited && (event.state === 'Finished' || event.state === 'Failed')) {
+        window.dispatchEvent(new CustomEvent('susi-pc-voice-result', { detail: {
+          message: event.state === 'Failed' ? `PC action failed: ${event.message}` : event.message || 'PC request processed.',
+        } }));
+      }
+      if (event.state !== 'Received') {
+        setActivePcTask(isTerminalPcState(event.state) ? null : event);
+      }
+    });
+    return () => {
+      unsubscribe();
+      pcQueue.cancelAll();
+    };
+  }, [pcQueue]);
+
+  const submitPcCommand = (command: PcCommand, recognized = isPcCommand(command.text)) => {
+    const text = normalizePcCommand(command.text);
+    const speed = scrollSpeedChange(text);
+    if (speed) return pcQueue.changeScrollSpeed(speed, command.source) ? true : 'Pehle continuous scrolling start karo.';
+    if (command.planText) {
+      pcQueue.submit(command);
+      return true;
+    }
+    if (/^(?:stop|cancel|stop all|cancel all|ruk jao|ruko|रुक जाओ|रुको)[.!?।]?$/iu.test(text)) {
+      songReplyDeadline.current = 0;
+      pcQueue.cancelAll();
+      return 'Theek hai, PC tasks rok diye.';
+    }
+    const song = chromeSongRequest(command.text);
+    if (song) {
+      if (!song.query) {
+        songReplyDeadline.current = Date.now() + 60_000;
+        return 'Kaunsa gaana chalaun?';
+      }
+      songReplyDeadline.current = 0;
+      pcQueue.submit({ ...command, planText: chromeSongCommand(song.query) });
+      return true;
+    }
+    if (command.source === 'voice') {
+      const opening = /^(?:please\s+)?((?:open|launch)\s+.+?)\s+(?:and then|and|then|&)\s+play\b/iu.exec(text)?.[1];
+      if (opening) {
+        try {
+          parseNativePcAction(opening);
+        } catch {
+          return 'Browser ka naam clear nahi suna. Dobara batao kaunsa browser kholun aur kaunsa gaana chalaun.';
+        }
+      }
+    }
+    if (songReplyDeadline.current > Date.now()) {
+      songReplyDeadline.current = 0;
+      if (/^(?:stop|cancel|never mind|rehne do|रहने दो)[.!?।]?$/iu.test(text)) return 'Theek hai, cancel kar diya.';
+      const namedSong = chromeSongRequest(`open Chrome and ${text}`);
+      if (namedSong && !namedSong.query) {
+        songReplyDeadline.current = Date.now() + 60_000;
+        return 'Kaunsa gaana chalaun?';
+      }
+      const query = namedSong?.query || (!recognized && !/^(?:help|status|agents|tasks|ping)$/i.test(text)
+        ? text.replace(/[.!?।]+$/u, '') : '');
+      if (query) {
+        pcQueue.submit({ ...command, planText: chromeSongCommand(query) });
+        return true;
+      }
+    }
+    if (/^(?:stop scrolling|scrolling band karo|स्क्रॉल बंद करो)[.!?]?$/iu.test(text)) {
+      if (!pcQueue.stopCurrent()) {
+        setConsoleLogs((logs) => [...logs, `${getConsoleTimestamp()} [PC Control] No active task to stop.`]);
+      }
+      return 'Scrolling rokne ki request bhej di.';
+    }
+    if (!recognized) return false;
+    pcQueue.submit(command);
+    return true;
+  };
+  useEffect(() => {
+    const change = (event: Event) => {
+      pcQueue.resetContext();
+      songReplyDeadline.current = 0;
+      const history = (event as CustomEvent<{ history: Array<{ role: string; content: string }> }>).detail.history;
+      setConsoleLogs(history.map((message) => `[${message.role === 'assistant' ? 'SUSI' : 'USER'}] ${message.content}`));
+    };
+    window.addEventListener('susi-conversation-changed', change);
+    return () => window.removeEventListener('susi-conversation-changed', change);
+  }, [pcQueue]);
+
   const [commandInput, setCommandInput] = useState('');
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -311,7 +461,9 @@ function DashboardContent() {
 
   // New Task Form State
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskAgent, setNewTaskAgent] = useState<'LEX' | 'SUSI' | 'SPY' | 'EURO' | 'YORU'>('LEX');
+  const [newTaskDetails, setNewTaskDetails] = useState('');
+  const [newTaskAgent, setNewTaskAgent] = useState<TaskItem['assignedAgent']>('SUSI');
+  const [savingNewTask, setSavingNewTask] = useState(false);
   const [newTaskPriority, setNewTaskPriority] = useState<'High' | 'Critical' | 'Medium' | 'Low'>('High');
 
   // News Feed Logs State
@@ -360,21 +512,31 @@ function DashboardContent() {
     };
 
     const handleModeSync = (e: any) => {
-      if (e.detail?.mode) {
-        setGlobalAiMode(e.detail.mode);
+      const mode = e.detail?.mode;
+      if (mode === 'online' || mode === 'offline' || mode === 'auto') {
+        setGlobalAiMode(mode);
+        localStorage.setItem(`susi-ai-default-mode:${user?.id ?? 'guest'}`, mode);
       }
+    };
+
+    const handleGivenTask = (event: Event) => {
+      const { title, problem } = (event as CustomEvent<{ title: string; problem?: string }>).detail;
+      if (problem) warning('Task saved, but not started', problem);
+      else success('Task started', title);
     };
 
     window.addEventListener('dashboard-navigate-tab', handleVoiceNav);
     window.addEventListener('dashboard-set-ai-mode', handleModeSync);
+    window.addEventListener('dashboard-task-given', handleGivenTask);
     return () => {
       window.removeEventListener('dashboard-navigate-tab', handleVoiceNav);
       window.removeEventListener('dashboard-set-ai-mode', handleModeSync);
+      window.removeEventListener('dashboard-task-given', handleGivenTask);
     };
-  }, []);
+  }, [user?.id, success, warning]);
 
   const toggleGlobalAiMode = () => {
-    const next = globalAiMode === 'offline' ? 'auto' : 'offline';
+    const next = globalAiMode === 'auto' ? 'offline' : globalAiMode === 'offline' ? 'online' : 'auto';
     setGlobalAiMode(next);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -382,11 +544,30 @@ function DashboardContent() {
       );
     }
     if (next === 'offline') {
-      info('Switched to Offline Mode', 'AI is now running 100% locally with zero cloud API calls.');
+      info('Offline mode selected', 'Voice answers use local Ollama when it is available.');
+    } else if (next === 'online') {
+      info('Online mode selected', 'Voice answers use a connected cloud provider.');
     } else {
-      success('Switched to Online AI Mode', 'Cloud AI (ChatGPT / Gemini API) is now active and connected.');
+      info('Auto mode selected', 'SUSI can use an available cloud or local AI provider.');
     }
   };
+
+  const voice = useVoiceAssistant({
+    mode: globalAiMode,
+    onConsoleLine(speaker, text) {
+      sessions.append(speaker === 'USER' ? 'user' : 'assistant', text);
+      setConsoleLogs((logs) => [...logs, `${getConsoleTimestamp()} [VOICE: ${speaker}] ${text}`]);
+    },
+    onOpenPage: (page) => window.dispatchEvent(new CustomEvent('dashboard-navigate-tab', { detail: { tab: page } })),
+    onPcCommand: (text, recognized, planText) => submitPcCommand({ source: 'voice', text, planText }, recognized),
+    async runPcSteps(text, steps, onWaiting) {
+      const { state, message } = await pcQueue.submitAndWait({ source: 'voice', text, steps }, (event) => {
+        if (event.state === 'WaitingApproval') onWaiting(event.message ?? 'the next step');
+      });
+      return { done: state === 'Finished', message: message ?? (state === 'Stopped' ? 'It was stopped.' : '') };
+    },
+    stopPc: () => pcQueue.cancelAll(),
+  });
 
   // Handle Sidebar Navigation Click
   const handleSidebarClick = (index: number) => {
@@ -407,193 +588,120 @@ function DashboardContent() {
   };
 
   // Task Actions
-  const handleCompleteTask = (id: string) => {
-    const ts = getConsoleTimestamp();
-    const taskItem = tasks.find((t) => t.id === id);
-    const wasCompleted = taskItem ? taskItem.progress >= 100 || taskItem.completed : false;
-    const taskName = taskItem ? taskItem.title : id;
-
-    const nextVal = wasCompleted ? 50 : 100;
-    const updatedTasks = tasks.map((t) => {
-      if (t.id === id) {
-        return { ...t, progress: nextVal, completed: !wasCompleted };
-      }
-      return t;
-    });
-
-    setTasks(updatedTasks);
-    saveStoredTasks(updatedTasks);
-    apiToggleTask(id).catch(() => {});
-
-    if (wasCompleted) {
-      info('Task Reopened', `"${taskName}" moved back to active queue.`);
-    } else {
-      success('Task Completed!', `"${taskName}" marked 100% complete.`);
+  const handleCompleteTask = async (id: string) => {
+    const task = tasks.find((item) => item.id === id);
+    if (!task) return;
+    const run = taskRuns.get(id);
+    if (run && !isFinished(run.status)) {
+      openTeamTask(id);
+      info('The team is still working on this task', 'Stop it first if it should end here.');
+      return;
     }
-
-    setConsoleLogs((prev) => [
-      ...prev,
-      `${ts} [TASK] ${wasCompleted ? 'Reopened' : 'Completed'}: "${taskName}"`,
-    ]);
-
-    setNewsLogs((prev) => [
-      {
-        id: Date.now(),
-        text: wasCompleted
-          ? `Task "${taskName}" reopened for queue execution`
-          : `Task "${taskName}" marked 100% complete`,
-        time: 'Just now',
-        dot: wasCompleted ? 'bg-amber-500' : 'bg-emerald-500',
-      },
-      ...prev.slice(0, 5),
-    ]);
+    try {
+      const updated = await apiToggleTask(id);
+      if (!updated) throw new Error('The task is no longer in this queue.');
+      const action = updated.completed ? 'Completed' : 'Reopened';
+      info(`Task ${action.toLowerCase()}`, task.title);
+      setConsoleLogs((current) => [...current, `${getConsoleTimestamp()} [TASK] ${action}: "${task.title}"`]);
+    } catch (error) {
+      toastError('Task status could not be changed', error instanceof Error ? error.message : 'Try again.');
+    }
   };
 
-  const handleBoostTask = (id: string) => {
-    const ts = getConsoleTimestamp();
-    const taskItem = tasks.find((t) => t.id === id);
-    const nextVal = Math.min(100, (taskItem?.progress || 0) + 15);
-    const updatedTasks = tasks.map((t) => {
-      if (t.id === id) {
-        return { ...t, progress: nextVal, completed: nextVal === 100 };
-      }
-      return t;
-    });
+  const handleBoostTask = async (id: string) => {
+    const task = tasks.find((item) => item.id === id);
+    if (!task || task.completed || task.priority === 'Critical') return;
 
-    setTasks(updatedTasks);
-    saveStoredTasks(updatedTasks);
-    apiUpdateTask(id, { progress: nextVal, completed: nextVal === 100 }).catch(() => {});
-
-    info('Task Priority Boosted', `+15% compute allocated to "${taskItem?.title || id}"`);
-    setConsoleLogs((prev) => [
-      ...prev,
-      `${ts} [TASK] Boosted: "${taskItem?.title || id}" (+15% progress)`,
-    ]);
+    const priorities = ['Low', 'Medium', 'High', 'Critical'] as const;
+    const priority = priorities[priorities.indexOf(task.priority) + 1];
+    try {
+      const updated = await apiUpdateTask(id, { priority });
+      if (!updated) throw new Error('The task could not be updated.');
+      setTasks((current) => current.map((item) => item.id === id ? { ...item, priority: updated.priority } : item));
+      info('Task priority increased', `"${task.title}" is now ${priority} priority.`);
+      setConsoleLogs((current) => [...current, `${getConsoleTimestamp()} [TASK] "${task.title}" priority changed to ${priority}.`]);
+    } catch (error) {
+      toastError('Task priority could not be changed', error instanceof Error ? error.message : 'Try again.');
+    }
   };
 
-  const handleDeleteTask = (id: string) => {
-    const ts = getConsoleTimestamp();
-    const taskItem = tasks.find((t) => t.id === id);
-    const updatedTasks = tasks.filter((t) => t.id !== id);
-    setTasks(updatedTasks);
-    saveStoredTasks(updatedTasks);
-    apiDeleteTask(id).catch(() => {});
+  const handleDeleteTask = async (id: string) => {
+    const title = tasks.find((task) => task.id === id)?.title || id;
+    const run = taskRuns.get(id);
+    if (run && (run.fileVersion > 0 || run.status === 'completed' || !isFinished(run.status))) {
+      // The files or the answer would be gone too, so its window asks first.
+      openTeamTask(id);
+      if (isFinished(run.status)) info('This task holds work of the team', 'Use Delete in its window to remove the task and its result.');
+      else info('The team is still working on this task', 'Stop it in its window first. Then you can delete it there.');
+      return;
+    }
+    try {
+      await removeTeamTask(id);
+      if (!await apiDeleteTask(id)) throw new Error('The task is no longer in this queue.');
+      info('Task removed', title);
+      setConsoleLogs((current) => [...current, `${getConsoleTimestamp()} [TASK] Removed: "${title}"`]);
+    } catch (error) {
+      toastError('Task could not be removed', error instanceof Error ? error.message : 'Try again.');
+    }
+  };
 
-    info('Task Removed', `"${taskItem?.title || id}" removed from queue.`);
-    setConsoleLogs((prev) => [
-      ...prev,
-      `${ts} [TASK] Removed: "${taskItem?.title || id}" from queue`,
-    ]);
+  /** Gives a task to the agents. If it cannot be started, it is still kept in the list. */
+  const dispatchTask = async (task: { title?: string; request: string; agent: TaskItem['assignedAgent']; priority: TaskItem['priority'] }): Promise<string> => {
+    const { request, agent, priority } = task;
+    const title = task.title ?? titleFromPrompt(request);
+    try {
+      await startTeamTask({ title: task.title, prompt: request, agent: isTeamAgentId(agent) ? agent : 'SUSI', priority, category: 'Operations' });
+      success('Task started', title);
+      return `${agent === 'SUSI' ? 'The team' : agent} started "${title}". Its progress is on the Tasks page and in Agent Town.`;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Try again.';
+      await apiCreateTask({ title, description: taskDescription({ title, prompt: request }), assignedAgent: agent, priority, category: 'Operations', userId: user?.id });
+      warning('Task saved, but not started', reason);
+      return `Saved "${title}", but it was not started: ${reason}`;
+    }
   };
 
   // Handle Terminal Commands Execution
   const executeCommand = (cmd: string) => {
+    const sessionVersion = sessions.captureVersion();
+    sessions.append('user', cmd);
+    // "A player with play and pause" in a task for the agents is not a command for this PC.
+    const asked = parseSpokenTask(cmd);
+    const pcResult = !asked && submitPcCommand({ source: 'typed', text: cmd });
+    if (pcResult) {
+      if (typeof pcResult === 'string') {
+        const timestamp = getConsoleTimestamp();
+        setConsoleLogs((logs) => [...logs, `${timestamp} [COMMAND] ${cmd}`, `${timestamp} [SUSI] ${pcResult}`]);
+      }
+      return;
+    }
     const ts = getConsoleTimestamp();
     const lower = cmd.toLowerCase().trim();
-    let reply = `${ts} [RESULT] Command not recognized. Type 'help' for available commands.`;
+    let reply: string;
 
     if (lower === 'help') {
-      reply = `${ts} [RESULT] Available commands: status, agents, tasks, ping, help.`;
+      reply = `${ts} [RESULT] Available commands: status, agents, tasks, ping, help. Give the agents work with “LEX ko task do, ek calculator banao”. Try “play Tum Hi Ho on YouTube then song volume down then seek forward 10 seconds” or “open folder Projects then keep scrolling down”.`;
     } else if (lower === 'status') {
-      reply = `${ts} [RESULT] Fleet is active. Four agents are online.`;
+      reply = `${ts} [RESULT] ${agents.length} agent records loaded.`;
     } else if (lower === 'agents') {
-      reply = `${ts} [RESULT] LEX, SUSI, SPY, and YORU are online.`;
+      reply = `${ts} [RESULT] ${agents.map((agent) => `${agent.name} (${agent.status})`).join(', ') || 'No agent status available.'}`;
       handleNavClick('Agents');
     } else if (lower === 'tasks') {
       reply = `${ts} [RESULT] There are ${tasks.length} tasks in the queue.`;
       handleNavClick('Tasks');
-    } else if (
-      lower.startsWith('open ') ||
-      ['chrome', 'notepad', 'calc', 'calculator', 'settings', 'vscode', 'application', 'app', 'google', 'browser', 'paint', 'spotify', 'vlc', 'discord'].includes(lower)
-    ) {
-      const app = lower.replace(/^open\s+/, '').trim();
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'OPEN_APP', payload: { appName: app } }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success) success('Launched', `Opened ${app.toUpperCase()} on Windows desktop.`);
-        })
-        .catch(() => {});
-      reply = `${ts} [APP] Launched "${app.toUpperCase()}" via Windows Desktop Launcher.`;
-    } else if (lower.startsWith('close ') || lower.startsWith('kill ')) {
-      const app = lower.replace(/^(close|kill)\s+/, '').trim();
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'CLOSE_APP', payload: { appName: app } }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success) success('Closed', `Closed ${app.toUpperCase()} on Windows.`);
-          else toastError('Close Failed', d.error || 'Failed to terminate app');
-        })
-        .catch(() => {});
-      reply = `${ts} [APP] Requested termination of "${app.toUpperCase()}".`;
-    } else if (lower === 'screenshot' || lower === 'screen capture') {
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'TAKE_SCREENSHOT', payload: {} }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success) success('Screenshot Taken', d.message);
-        })
-        .catch(() => {});
-      reply = `${ts} [SCREENSHOT] Capturing desktop screen to Desktop folder...`;
-    } else if (lower.startsWith('volume ') || lower === 'mute') {
-      const volAction = lower.replace(/^volume\s+/, '').trim() || 'mute';
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'VOLUME_CONTROL', payload: { action: volAction } }),
-      }).catch(() => {});
-      reply = `${ts} [AUDIO] Dispatched volume action: "${volAction}".`;
-    } else if (lower === 'lock' || lower === 'lock pc') {
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'POWER_CONTROL', payload: { action: 'lock' } }),
-      }).catch(() => {});
-      reply = `${ts} [POWER] Workstation lock initiated.`;
-    } else if (lower === 'desktop' || lower === 'minimize all') {
-      fetchWithDesktopAuth('/api/local/action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType: 'WINDOW_CONTROL', payload: { action: 'show_desktop' } }),
-      }).catch(() => {});
-      reply = `${ts} [WINDOW] Show desktop dispatched.`;
-    } else if (lower.startsWith('task add ')) {
-      const title = cmd.slice(9).trim();
-      if (title) {
-        const newTask: TaskItem = {
-          id: `task-${Date.now()}`,
-          title,
-          assignedAgent: 'SUSI',
-          progress: 10,
-          priority: 'High',
-          category: 'Operations',
-        };
-        const updated = [newTask, ...tasks];
-        setTasks(updated);
-        saveStoredTasks(updated);
-        success('Task Created', `"${title}" added via terminal.`);
-        reply = `${ts} [TASK] Created: "${title}" assigned to SUSI [High]`;
-        setNewsLogs((prev) => [
-          {
-            id: Date.now(),
-            text: `New task "${title}" assigned to SUSI`,
-            time: 'Just now',
-            dot: 'bg-amber-500',
-          },
-          ...prev.slice(0, 5),
-        ]);
-      }
+    } else if (asked && !asked.text) {
+      reply = `${ts} [RESULT] What should be done? For example: LEX ko task do, ek calculator banao.`;
+    } else if (asked) {
+      reply = `${ts} [TASK] Giving it to ${asked.agent === 'SUSI' ? 'the team' : asked.agent}…`;
+      void dispatchTask({ request: asked.text, agent: asked.agent, priority: 'High' })
+        .then((result) => setConsoleLogs((previous) => [...previous, `${getConsoleTimestamp()} [TASK] ${result}`]))
+        .catch((error: unknown) => {
+          const reason = error instanceof Error ? error.message : 'Could not save the task.';
+          toastError('Task was not saved', reason);
+          setConsoleLogs((previous) => [...previous, `${getConsoleTimestamp()} [ERROR] ${reason}`]);
+        });
     } else if (lower === 'ping') {
-      reply = `${ts} [RESULT] All local systems are responding.`;
+      reply = `${ts} [RESULT] Console is responding.`;
     } else if (lower === 'analytics' || lower === 'telemetry') {
       setIsAnalyticsModalOpen(true);
       reply = `${ts} [RESULT] Opened fleet analytics telemetry modal.`;
@@ -603,49 +711,45 @@ function DashboardContent() {
     } else if (lower === 'diagnostics') {
       setIsDiagnosticsModalOpen(true);
       reply = `${ts} [RESULT] Initiated security & fleet health diagnostic probe.`;
+    } else {
+      setConsoleLogs((lines) => [...lines, `${ts} [COMMAND] ${cmd}`]);
+      const logReply = (tag: string, message: string) =>
+        setConsoleLogs((lines) => [...lines, `${getConsoleTimestamp()} [${tag}] ${message}`]);
+      void requestAiText(cmd.trim(), getStoredSelectedModel(), globalAiMode, 'chat')
+        .then((answer) => { sessions.append('assistant', answer, sessionVersion); logReply('SUSI', answer); })
+        .catch((error: unknown) => logReply('ERROR', error instanceof Error ? error.message : 'The AI request failed.'));
+      return;
     }
 
     setConsoleLogs((prev) => [...prev, `${ts} [COMMAND] ${cmd}`, reply]);
   };
 
-  // Dispatch new work through the authenticated multi-agent orchestrator.
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateTask = async (start: boolean) => {
     const title = newTaskTitle.trim();
-    if (!title) {
-      toastError('Validation Error', 'Please enter a task title.');
-      return;
-    }
+    const details = newTaskDetails.trim() || undefined;
+    if (!title || savingNewTask) return;
+    setSavingNewTask(true);
     try {
-      const response = await fetch('/api/agents/orchestrate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ title, objective: title, priority: newTaskPriority }),
-      });
-      const result = await response.json();
-      if (!response.ok || !result?.taskId) {
-        throw new Error(result?.error || 'The orchestration service did not accept this task.');
+      if (start) {
+        await dispatchTask({ title, request: details ? `${title}\n\n${details}` : title, agent: newTaskAgent, priority: newTaskPriority });
+      } else {
+        await apiCreateTask({
+          title,
+          description: details,
+          assignedAgent: newTaskAgent,
+          priority: newTaskPriority,
+          category: 'Operations',
+          userId: user?.id,
+        });
+        success('Task saved', `${title}. Press Start in the task list when the agents should begin.`);
       }
-      const created: TaskItem = {
-        id: String(result.taskId),
-        title,
-        assignedAgent: 'SUSI',
-        progress: result.success ? 100 : 0,
-        priority: newTaskPriority,
-        category: 'Operations',
-        completed: Boolean(result.success),
-      };
-      const updated = [created, ...tasks.filter((task) => task.id !== created.id)];
-      setTasks(updated);
-      saveStoredTasks(updated);
-      setConsoleLogs((prev) => [...prev, `${getConsoleTimestamp()} [ORCHESTRATOR] ${result.success ? 'VERIFIED' : 'FAILED'}: "${title}" — ${result.status || 'unknown'}`]);
-      if (result.success) success('Task completed', result.finalOutput || 'SUSI verified the task output.');
-      else toastError('Task execution failed', result.error || result.susiVerification?.auditNotes || 'The task was not verified. Check the task run details.');
       setNewTaskTitle('');
+      setNewTaskDetails('');
       setIsNewTaskModalOpen(false);
     } catch (error) {
-      toastError('Task was not dispatched', error instanceof Error ? error.message : 'Orchestration request failed.');
+      toastError('Task was not saved', error instanceof Error ? error.message : 'Unable to save the task.');
+    } finally {
+      setSavingNewTask(false);
     }
   };
 
@@ -710,7 +814,7 @@ function DashboardContent() {
           {/* AI Mode Selector: Online Cloud vs Offline Local Engine */}
           <button
             onClick={toggleGlobalAiMode}
-            title={`Currently in ${globalAiMode === 'offline' ? 'Offline Mode (Local Smart Engine)' : 'Online AI Mode (Cloud API Connected)'}. Click to switch mode.`}
+            title={`AI mode: ${globalAiMode}. Click to cycle Auto, Offline, and Online.`}
             className={`flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 ${
               globalAiMode === 'offline'
                 ? 'bg-amber-50 hover:bg-amber-100/80 text-amber-900 border-amber-300'
@@ -732,9 +836,9 @@ function DashboardContent() {
                 <Cloud className="w-3.5 h-3.5 text-emerald-600" />
                 <div className="flex flex-col text-left leading-none">
                   <span className="text-[10.5px] font-extrabold text-emerald-900 flex items-center gap-1">
-                    ONLINE AI
+                    {globalAiMode === 'online' ? 'ONLINE AI' : 'AUTO AI'}
                   </span>
-                  <span className="text-[8.5px] font-semibold text-emerald-600">Cloud API</span>
+                  <span className="text-[8.5px] font-semibold text-emerald-600">{globalAiMode === 'online' ? 'Cloud' : 'Cloud or local'}</span>
                 </div>
               </>
             )}
@@ -742,16 +846,18 @@ function DashboardContent() {
 
           {/* Fleet Active Pulsing Badge - Clickable for Diagnostics */}
           <button
-            onClick={() => setIsDiagnosticsModalOpen(true)}
-            title="Click for Fleet Health & Network Diagnostics"
+            onClick={() => { setSessionsOpen(true); void sessions.refresh(); }}
+            title="Open your conversation sessions"
             className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-200/80 text-emerald-800 text-xs font-medium shadow-xs transition-all cursor-pointer active:scale-95"
           >
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            <span className="font-bold text-[11px]">Fleet Active</span>
+            <span className="font-bold text-[11px]">My Sessions</span>
           </button>
+
+          {activeNavTab !== 'Dashboard' && <VoiceButton voice={voice} />}
 
           {/* Notifications Bell */}
           <button
@@ -848,7 +954,7 @@ function DashboardContent() {
             <div className="w-full max-w-[1600px] mx-auto">
               <WorkforceAgentsView
                 agents={agents}
-                tasks={tasks as any}
+                tasks={tasks}
                 onSelectAgent={(agent) => setSelectedAgent(agent)}
                 onDispatchTaskToAgent={(agentId) => {
                   setNewTaskAgent(agentId.toUpperCase() as any);
@@ -870,6 +976,11 @@ function DashboardContent() {
                 onCompleteTask={handleCompleteTask}
                 onBoostTask={handleBoostTask}
                 onDeleteTask={handleDeleteTask}
+                onTaskUpdated={(updated) => {
+                  setTasks((current) => current.map((task) => task.id === updated.id
+                    ? { ...task, progress: updated.progress, completed: updated.completed }
+                    : task));
+                }}
                 onOpenCreateTask={() => setIsNewTaskModalOpen(true)}
                 onNavigateToAgents={() => {
                   setActiveNavTab('Agents');
@@ -896,12 +1007,7 @@ function DashboardContent() {
             </div>
           ) : activeNavTab === 'Code' ? (
             <div className="w-full max-w-[1600px] mx-auto">
-              <CodeAssistantView
-                onNavigateToDashboard={() => {
-                  setActiveNavTab('Dashboard');
-                  setActiveSidebarIndex(0);
-                }}
-              />
+              <CodeStudioView mode={globalAiMode} />
             </div>
           ) : activeNavTab === 'Settings' ? (
             <div className="w-full max-w-[1600px] mx-auto">
@@ -1034,9 +1140,11 @@ function DashboardContent() {
                 {/* GLOBAL OVERVIEW CARD (Dotted World Map with Pins & Country Hotspots) */}
                 <GlobalOverviewCard
                   agents={agents}
-                  tasks={tasks}
-                  isSystemOffline={globalAiMode === 'offline'}
+                  tasks={NO_TASKS}
+                  // The team can also work with a local AI model.
+                  isSystemOffline={globalAiMode === 'offline' && !agents.some((agent) => agent.status === 'Busy')}
                   highlightedCountries={countryHighlights}
+                  countryLinks={countryLinks}
                   selectedCountryCode={selectedCountryCode}
                   onSelectCountry={selectCountry}
                   isLoadingNews={isLoadingNews}
@@ -1141,7 +1249,11 @@ function DashboardContent() {
                     {filteredNewsArticles.length === 0 ? (
                       <div className="text-center py-4 space-y-1">
                         <p className="text-[11px] text-stone-400 italic">
-                          No articles match this filter.
+                          {selectedCategory || selectedCountryCode
+                            ? 'No articles match this filter.'
+                            : isLoadingNews
+                              ? 'Loading the news…'
+                              : 'No news yet. New stories appear here as they come in.'}
                         </p>
                         {(selectedCategory || selectedCountryCode) && (
                           <button
@@ -1247,14 +1359,9 @@ function DashboardContent() {
               <div className="lg:col-span-6 flex flex-col gap-4 w-full">
                 {/* ORACLE VOICE INTELLIGENCE & AGENT STATUS */}
                 <VoiceCard
-                  onSelectTab={(tab) => {
-                    if (tab === 'code' || tab === 'code-assistant') handleNavClick('Code');
-                    else if (tab === 'tasks') handleNavClick('Tasks');
-                    else if (tab === 'agents') handleNavClick('Agents');
-                    else if (tab === 'analysis' || tab === 'telemetry') handleNavClick('Analysis');
-                    else if (tab === 'settings') handleNavClick('Settings');
-                    else if (tab === 'dashboard') handleNavClick('Dashboard');
-                  }}
+                  agents={agents}
+                  voice={voice}
+                  onChangeMode={toggleGlobalAiMode}
                   onSelectAgent={(agentId) => {
                     const found = agents.find(
                       (ag: Agent) => ag.id.toLowerCase() === agentId.toLowerCase()
@@ -1276,14 +1383,6 @@ function DashboardContent() {
                         ...prev.slice(0, 5),
                       ]);
                     }
-                  }}
-                  onCommand={(cmd, reply) => {
-                    const ts = getConsoleTimestamp();
-                    setConsoleLogs((prev) => [
-                      ...prev,
-                      `${ts} [VOICE: USER] ${cmd}`,
-                      `${ts} [VOICE: SUSI] ${reply}`,
-                    ]);
                   }}
                 />
 
@@ -1317,6 +1416,9 @@ function DashboardContent() {
                   logs={consoleLogs}
                   onClear={() => setConsoleLogs(['> console buffer cleared // ready for commands'])}
                   onRunCommand={executeCommand}
+                  activePcTask={activePcTask}
+                  onStopPcTask={(taskId) => pcQueue.stop(taskId)}
+                  onPcApproval={(taskId, approvalId, approved) => pcQueue.decide(taskId, approvalId, approved)}
                 />
 
                 {/* TASK QUEUE CARD */}
@@ -1364,6 +1466,7 @@ function DashboardContent() {
                     ) : (
                       filteredTasks.map((task) => {
                         const isDone = task.progress >= 100 || task.completed;
+                        const run = taskRuns.get(task.id);
                         return (
                           <div
                             key={task.id}
@@ -1421,7 +1524,7 @@ function DashboardContent() {
                             <div className="flex items-center justify-between gap-2">
                               <div
                                 onClick={() => handleBoostTask(task.id)}
-                                title="Click to boost progress +15%"
+                                title="Increase task priority"
                                 className="flex-1 h-1.5 bg-stone-200 rounded-full overflow-hidden cursor-pointer"
                               >
                                 <div
@@ -1437,6 +1540,12 @@ function DashboardContent() {
                                 {task.assignedAgent}
                               </span>
                             </div>
+                            {(run || !isDone) && (
+                              <div className="flex items-center justify-between gap-2">
+                                <TaskTeamLine run={run} className="flex-1" />
+                                <TaskTeamButton task={task} run={run} className="ml-auto" />
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -1462,6 +1571,8 @@ function DashboardContent() {
       {/* 3. MODALS & POPUPS (Full Interactivity)                                   */}
       {/* ========================================================================= */}
 
+      {sessionsOpen && <SessionsModal data={sessions} onClose={() => setSessionsOpen(false)} />}
+
       {/* CREATE NEW TASK MODAL */}
       {isNewTaskModalOpen && (
         <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1476,7 +1587,13 @@ function DashboardContent() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateTask} className="space-y-3 text-xs">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleCreateTask(true);
+              }}
+              className="space-y-3 text-xs"
+            >
               <div>
                 <label className="block font-semibold text-stone-700 mb-1">Task Title</label>
                 <input
@@ -1484,8 +1601,23 @@ function DashboardContent() {
                   required
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="e.g. Security Audit & Sharding Analysis"
+                  placeholder="e.g. Website for my bakery"
                   className="w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 focus:bg-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="new-task-details" className="block font-semibold text-stone-700 mb-1">
+                  What should the agents do? <span className="font-normal text-stone-500">(optional)</span>
+                </label>
+                <textarea
+                  id="new-task-details"
+                  rows={4}
+                  maxLength={39000}
+                  value={newTaskDetails}
+                  onChange={(e) => setNewTaskDetails(e.target.value)}
+                  placeholder="e.g. One page with the menu, prices, opening hours and an order form"
+                  className="w-full resize-y px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 focus:bg-white focus:outline-none focus:border-amber-400"
                 />
               </div>
 
@@ -1494,13 +1626,13 @@ function DashboardContent() {
                   <label className="block font-semibold text-stone-700 mb-1">Assign Agent</label>
                   <select
                     value={newTaskAgent}
-                    onChange={(e) => setNewTaskAgent(e.target.value as any)}
+                    onChange={(e) => setNewTaskAgent(e.target.value as TaskItem['assignedAgent'])}
                     className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-stone-50"
                   >
-                    <option value="LEX">LEX (Research)</option>
-                    <option value="SUSI">SUSI (Fleet Lead)</option>
-                    <option value="SPY">SPY (Security)</option>
-                    <option value="YORU">YORU (Creative)</option>
+                    <option value="SUSI">SUSI (the whole team)</option>
+                    <option value="SPY">SPY (Research)</option>
+                    <option value="EURO">EURO (Analysis)</option>
+                    <option value="LEX">LEX (Development)</option>
                   </select>
                 </div>
 
@@ -1528,10 +1660,17 @@ function DashboardContent() {
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow-xs transition-colors"
+                  type="button" disabled={savingNewTask || !newTaskTitle.trim()}
+                  onClick={() => void handleCreateTask(false)}
+                  className="px-3 py-1.5 border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-semibold rounded-xl transition-colors disabled:opacity-50"
                 >
-                  Dispatch Task
+                  Save for later
+                </button>
+                <button
+                  type="submit" disabled={savingNewTask}
+                  className="px-4 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow-xs transition-colors disabled:opacity-60"
+                >
+                  {savingNewTask ? 'Starting' : 'Start Task'}
                 </button>
               </div>
             </form>
@@ -1552,7 +1691,8 @@ function DashboardContent() {
 
       {/* AGENT DETAILS MODAL */}
       <AgentDetailsModal
-        agent={selectedAgent}
+        tasks={tasks}
+        agent={selectedAgent && (agents.find((agent) => agent.id === selectedAgent.id) ?? selectedAgent)}
         onClose={() => setSelectedAgent(null)}
       />
 
@@ -1626,6 +1766,7 @@ function DashboardContent() {
 }
 
 export default function SusiAiDashboard() {
+  const { user, isLoading } = useAuth();
   return (
     <Suspense
       fallback={
@@ -1637,7 +1778,7 @@ export default function SusiAiDashboard() {
         </div>
       }
     >
-      <DashboardContent />
+      <DashboardContent key={user?.id || (isLoading ? 'pending-account' : 'guest')} />
     </Suspense>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { TEAM_AGENTS, type TeamAgentId } from "@/lib/agentTeam/types";
 import type { SeatState, SeatType, AgentConfig } from "@/types/game";
 import CharacterPortrait from "../CharacterPortrait";
 import SpritePreview from "./SpritePreview";
@@ -29,6 +30,8 @@ export interface SeatDetailPanelProps {
   effectiveSeatType: SeatType;
   effectiveAgentConfig: AgentConfig | undefined;
   busy: boolean;
+  /** Set when one of the four agents of the team sits here. */
+  teamAgent: TeamAgentId | null;
   canSave: boolean;
   agentsLoading: boolean;
   discoveredAgents: AgentConfig[];
@@ -52,6 +55,7 @@ export default function SeatDetailPanel({
   effectiveSeatType,
   effectiveAgentConfig,
   busy,
+  teamAgent,
   canSave,
   agentsLoading,
   discoveredAgents,
@@ -136,7 +140,7 @@ export default function SeatDetailPanel({
                 className="pixel-input hud-panel__input"
                 value={effectiveName}
                 onChange={(event) => onNameChange(event.target.value)}
-                disabled={busy}
+                disabled={busy || teamAgent !== null}
                 placeholder="Crew name"
                 style={{ minHeight: 0 }}
               />
@@ -227,11 +231,13 @@ export default function SeatDetailPanel({
       <div className="seat-hint">
         {busy
           ? "This seat is currently active. Finish or stop the task before changing crew assignment."
-          : effectiveSeatType === "agent"
-            ? isAuggie
-              ? "Agent seats are not supported with the Auggie provider. Switch to Worker mode to assign tasks."
-              : "Select an OpenClaw agent, choose a portrait, then save. Agents have their own workspace and session."
-            : "Select a portrait, set name and role, then save. Workers execute tasks from the main agent."}
+          : teamAgent
+            ? `${teamAgent} belongs to the agent team: ${TEAM_AGENTS[teamAgent].does} You can change the look and the role title here.`
+            : effectiveSeatType === "agent"
+              ? isAuggie
+                ? "Agent seats are not supported with the Auggie provider. Switch to Worker mode to assign tasks."
+                : "Select an OpenClaw agent, choose a portrait, then save. Agents have their own workspace and session."
+              : "Select a portrait, set name and role, then save. Workers execute tasks from the main agent."}
       </div>
 
       <SpritePreview
@@ -245,7 +251,7 @@ export default function SeatDetailPanel({
           type="button"
           className="pixel-button"
           onClick={onUnassign}
-          disabled={!selectedSeat.assigned || busy}
+          disabled={!selectedSeat.assigned || busy || teamAgent !== null}
         >
           Unassign
         </button>

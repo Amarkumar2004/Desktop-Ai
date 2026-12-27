@@ -1,12 +1,14 @@
 import type { SeatState } from "@/types/game";
 import type { SeatDef } from "@/components/game/utils/MapHelpers";
+import type { AgentRuntimeState, TeamHandoff } from "./agentTeam/types";
 import { createLogger } from "./logger";
 
 const log = createLogger("GameEventBus");
 
 export interface GameEventMap {
   "seats-discovered": [seats: SeatDef[]];
-  "susi-runtime-updated": [agents: Array<{ id: "SUSI" | "SPY" | "EURO" | "LEX"; status: "idle" | "working" | "ready" | "error"; taskSnippet: string; runId?: string | null; updatedAt?: string | null } >];
+  /** What the four agents really do now, and the last thing one of them handed to another. */
+  "susi-runtime-updated": [agents: AgentRuntimeState[], handoff: TeamHandoff | null];
   "seat-configs-updated": [seats: SeatState[]];
   "task-assigned": [taskId: string, message: string, seatId?: string, sessionKey?: string];
   "task-routed": [taskId: string, seatId: string, actorName: string];
@@ -21,6 +23,9 @@ export interface GameEventMap {
   "open-terminal": [seatId?: string];
   "open-terminal-queue": [seatId: string];
   "stop-task": [runId: string, seatId: string];
+  /** The user clicked a character on the map, or asked in its menu to see its task. */
+  "seat-clicked": [seatId: string];
+  "stop-team-task": [taskId: string];
   "terminal-closed": [];
   "new-session-for-seat": [seatId: string];
   "open-session-history": [seatId: string];

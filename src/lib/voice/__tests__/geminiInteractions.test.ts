@@ -1,33 +1,113 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { POST } from '@/app/api/voice/stream/route';
 import { NextRequest } from 'next/server';
 
+vi.mock('@/lib/security/agentApiAuth', () => ({
+  resolveApiCaller: vi.fn(async () => ({ type: 'desktop_session', id: 'test-session', supabaseCtx: null })),
+}));
+
 describe('Gemini Interactions API Route & Ollama Fallback', () => {
-  it('returns valid SSE stream metadata and tokens', async () => {
-    const req = new NextRequest('http://localhost:3000/api/voice/stream', {
-      method: 'POST',
-      body: JSON.stringify({ prompt: 'Namaste! Test request for unit test verification.' }),
+  const answer = (text: string) => new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  const online = (userProviders: object, selectedModel = 'auto') => new NextRequest('http://localhost:3000/api/voice/stream', {
+    method: 'POST',
+    body: JSON.stringify({ prompt: 'Namaste', mode: 'online', userProviders, selectedModel }),
+  });
+
+  it('takes the fast model for speech and moves on when it is overloaded', async () => {
+    const key = 'test-voice-gemini-key';
+    const models: string[] = [];
+    const fetchGemini = vi.fn(async (url: string, options: RequestInit) => {
+      expect(url).not.toContain(key);
+      expect(new Headers(options.headers).get('x-goog-api-key')).toBe(key);
+      models.push(/models\/([^:]+):/.exec(url)?.[1] ?? '');
+      return models.length === 1 ? new Response(null, { status: 503 }) : answer('Online voice reply');
     });
+    vi.stubEnv('GEMINI_MODEL', '');
+    vi.stubGlobal('fetch', fetchGemini);
+    try {
+      const stream = await (await POST(online({ google_gemini: { apiKey: key } }))).text();
+      expect(stream).toContain('"sourceProvider":"gemini"');
+      expect(stream).toContain('Online voice reply');
+      expect(models).toEqual(['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
 
-    const res = await POST(req);
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/event-stream');
+  it('answers with any other connected service too', async () => {
+    const fetchGroq = vi.fn(async (...call: [string, RequestInit]) => {
+      void call;
+      return new Response('data: {"choices":[{"delta":{"content":"Namaste ji"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    });
+    vi.stubGlobal('fetch', fetchGroq);
+    try {
+      const stream = await (await POST(online({ groq: { apiKey: 'test-groq-key', selectedModel: 'my-model' } }, 'groq:my-model'))).text();
+      expect(stream).toContain('"fullReply":"Namaste ji"');
+      expect(stream).toContain('Groq (my-model)');
+      expect(fetchGroq.mock.calls.map(([url]) => url)).toEqual(['https://api.groq.com/openai/v1/chat/completions']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
-    const reader = res.body?.getReader();
-    expect(reader).toBeDefined();
+  it('never contacts local Ollama in online mode and says why there is no answer', async () => {
+    const hosts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      hosts.push(new URL(url).hostname);
+      return new Response(null, { status: 429 });
+    }));
+    try {
+      const stream = await (await POST(online({ google_gemini: { apiKey: 'test-voice-gemini-key' } }, 'google_gemini:gemini-4-hydrogen'))).text();
+      expect(stream).toContain('The online provider is unavailable. The limit at Google Gemini is reached for now.');
+      expect(new Set(hosts)).toEqual(new Set(['generativelanguage.googleapis.com']));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
-    if (reader) {
-      const decoder = new TextDecoder();
-      let streamData = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        streamData += decoder.decode(value);
+  it('keeps offline conversation on loopback and streams a real Ollama reply', async () => {
+    const fetchLocal = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: [{ name: 'qwen2.5:3b' }] });
+      if (url.endsWith('/api/chat')) {
+        return new Response('{"message":{"content":"Namaste"},"done":true}\n');
       }
+      throw new Error('Unexpected network request');
+    });
+    vi.stubGlobal('fetch', fetchLocal);
+    try {
+      const req = new NextRequest('http://localhost:3000/api/voice/stream', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: 'Namaste', mode: 'offline', apiKey: 'unused-test-key' }),
+      });
+      const res = await POST(req);
+      const stream = await res.text();
+      expect(res.status).toBe(200);
+      expect(stream).toContain('event: metadata');
+      expect(stream).toContain('event: done');
+      expect(stream).toContain('"sourceProvider":"ollama"');
+      expect(stream).toContain('Namaste');
+      expect(fetchLocal).toHaveBeenCalledTimes(2);
+      expect(fetchLocal.mock.calls.every(([url]) => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
-      expect(streamData).toContain('event: metadata');
-      expect(streamData).toContain('event: done');
-      expect(streamData).toContain('sourceProvider');
+  it('shows a provider error when Ollama is unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Ollama stopped')));
+    try {
+      const req = new NextRequest('http://localhost:3000/api/voice/stream', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: 'Namaste', mode: 'offline' }),
+      });
+      const res = await POST(req);
+      const stream = await res.text();
+      expect(stream).toContain('event: error');
+      expect(stream).toContain('Ollama is unavailable');
+      expect(stream).not.toContain('event: token');
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

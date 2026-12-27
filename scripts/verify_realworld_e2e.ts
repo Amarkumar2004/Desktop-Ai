@@ -7,7 +7,6 @@ import { ActionPipeline } from '../src/lib/actions/ActionPipeline';
 import { TaskOrchestrator } from '../src/lib/voice/TaskOrchestrator';
 import {
   saveStoredProviderConnections,
-  STORAGE_KEY_PROVIDERS,
 } from '../src/lib/ai/providerVault';
 import { getBootstrapToken } from '../src/lib/security/desktopAuth';
 import { getTasks, createTask } from '../src/backend/services/taskService';
@@ -536,7 +535,7 @@ async function main() {
   // ---------------------------------------------------------------------------
   // 21. SECRET VAULT SECURITY (Plaintext Keys Never in LocalStorage)
   // ---------------------------------------------------------------------------
-  await runTest('Security', 'Plaintext API Keys Scrubbed from Persistent Storage', async () => {
+  await runTest('Security', 'Unauthenticated Provider Vault Write Rejected', async () => {
     const mockConnection: any = {
       id: 'conn_openai_test',
       workspaceId: 'default',
@@ -551,16 +550,12 @@ async function main() {
       createdAt: new Date().toISOString(),
     };
 
-    await saveStoredProviderConnections([mockConnection]);
-
-    const rawSaved = typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY_PROVIDERS) : null;
-    const containsPlaintextSecret = rawSaved ? rawSaved.includes('sk-proj-SUPER_SECRET_PLAINTEXT_KEY_NEVER_SAVE') : false;
-    const passed = !containsPlaintextSecret;
-
+    const rejected = await saveStoredProviderConnections([mockConnection], null)
+      .then(() => false, () => true);
     return {
-      passed,
-      actualResult: `Contains plaintext raw key in localStorage: ${containsPlaintextSecret}`,
-      evidence: `Storage scrubbed successfully: ${passed}`,
+      passed: rejected,
+      actualResult: rejected ? 'Unauthenticated credential write rejected' : 'Unauthenticated credential write accepted',
+      evidence: 'Attempted to save a synthetic credential without an authenticated account.',
     };
   });
 

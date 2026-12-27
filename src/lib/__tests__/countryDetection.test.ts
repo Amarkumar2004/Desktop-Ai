@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
+  computeCountryLinks,
   extractCountriesFromText,
   normalizeCountryCode,
   COUNTRY_REGISTRY,
+  projectToMap,
 } from '../countryDetection';
 
 describe('Country Detection & Geographic Normalization', () => {
@@ -87,5 +89,45 @@ describe('Country Detection & Geographic Normalization', () => {
       expect(country.flag).toBeDefined();
       expect(country.code3.length).toBe(3);
     }
+  });
+
+  it.each([
+    ['How you can save money this winter', ''],
+    ['Scientists say whales are smarter than we think', ''],
+    ['Neither parties nor voters are happy', ''],
+    ['How to polish silver and cook a turkey', ''],
+    ['Ships sink in the Indian Ocean', ''],
+    ['Protests grow across Latin America', ''],
+    ['North Korean missile lands in the sea', 'KP'],
+    ['Wildfire spreads across New Mexico', 'US'],
+    ['Sudan and South Sudan sign a deal', 'SD SS'],
+    ['Congo-Brazzaville and DR Congo talk again', 'CG CD'],
+    ['Papua New Guinea quake, Guinea votes', 'PG GN'],
+    ['Northern Ireland and Ireland agree', 'GB IE'],
+    ['Nepal and Sri Lanka sign a tea agreement', 'NP LK'],
+    ['INDIA BEAT AUSTRALIA', 'IN AU'],
+    ['US-led talks on U.S.-China trade', 'US CN'],
+    ["Pope praises Côte d'Ivoire’s peace talks in Türkiye", 'VA CI TR'],
+  ])('finds in "%s" the countries: %s', (headline, codes) => {
+    expect(extractCountriesFromText(headline).map(({ code }) => code).join(' ')).toBe(codes);
+  });
+
+  it('puts every country at its true place on the map', () => {
+    // Read from the outlines of the map itself
+    expect(projectToMap(180, -90)).toEqual({ x: 795, y: expect.closeTo(475.6, 0) });
+    expect(projectToMap(-105.3, 73.6).x).toBeCloseTo(148, 0);
+    expect(projectToMap(14.3, -22.1)).toEqual({ x: expect.closeTo(421.2, 0), y: expect.closeTo(294, 0) });
+    expect(COUNTRY_REGISTRY.AU).toMatchObject({ x: expect.closeTo(695, 0), y: expect.closeTo(299, 0), flag: '🇦🇺' });
+    expect(Object.keys(COUNTRY_REGISTRY).length).toBeGreaterThan(190);
+  });
+
+  it('links the first country of a story with the others and counts the stories', () => {
+    const story = (title: string, ...codes: string[]) => ({ title, countries: codes.map((code) => ({ code })) });
+    const links = computeCountryLinks([
+      story('Russia strikes Ukraine', 'RU', 'UA'), story('Ukraine answers Russia', 'UA', 'RU'),
+      story('US and Iran meet in Oman', 'US', 'IR', 'OM'), story('India votes', 'IN'), story('Nobody'), story('An unknown land and India', 'ZZ', 'IN'),
+    ]);
+    expect(links.map(({ from, to, storyCount }) => `${from}-${to} ${storyCount}`)).toEqual(['RU-UA 2', 'IR-US 1', 'OM-US 1']);
+    expect(links[0].headlines).toEqual(['Russia strikes Ukraine', 'Ukraine answers Russia']);
   });
 });

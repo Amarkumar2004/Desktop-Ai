@@ -1,6 +1,7 @@
 import { gameEvents } from "@/lib/events";
 import type { WorkerManager } from "./WorkerManager";
 import type { InteractionManager } from "./InteractionManager";
+import type { TeamDirector } from "./TeamDirector";
 
 /**
  * Wires up all gameEvents listeners that bridge HUD/store actions into the Phaser scene.
@@ -9,6 +10,7 @@ import type { InteractionManager } from "./InteractionManager";
 export function initSceneEventBridge(
   workerManager: WorkerManager,
   interactionManager: InteractionManager,
+  teamDirector: TeamDirector,
   sessionBindings: Map<string, string>,
   setTerminalOpen: (open: boolean) => void,
 ): () => void {
@@ -17,6 +19,13 @@ export function initSceneEventBridge(
   unsubs.push(
     gameEvents.on("seat-configs-updated", (seats) => {
       workerManager.syncWorkers(seats, (w) => interactionManager.clearIfNearest(w));
+      teamDirector.reseat(seats);
+    }),
+  );
+
+  unsubs.push(
+    gameEvents.on("susi-runtime-updated", (agents, handoff) => {
+      teamDirector.update(agents, handoff);
     }),
   );
 

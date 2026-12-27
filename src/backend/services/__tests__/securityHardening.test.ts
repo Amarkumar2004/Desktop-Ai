@@ -16,7 +16,13 @@ import {
 import { POST, GET, DELETE } from '@/app/api/agents/orchestrate/route';
 import { NextRequest } from 'next/server';
 import * as taskService from '../taskService';
-import { DESKTOP_AUTH_HEADER, createDesktopSession, getBootstrapToken } from '@/lib/security/desktopAuth';
+import {
+  DESKTOP_AUTH_HEADER,
+  DESKTOP_TIMESTAMP_HEADER,
+  DESKTOP_NONCE_HEADER,
+  createDesktopSession,
+  getBootstrapToken,
+} from '@/lib/security/desktopAuth';
 
 describe('SUSI AI — Final Security Hardening Regression Suite', () => {
   const tempWorkspace = path.join(os.tmpdir(), `susi_security_test_${Date.now()}`);
@@ -122,6 +128,14 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
     const tokenCallerB = sessionResB.session!.token;
     const callerIdA = `desktop:${sessionResA.session!.sessionId}`;
 
+    function makeAuthHeaders(token: string) {
+      return {
+        [DESKTOP_AUTH_HEADER]: token,
+        [DESKTOP_TIMESTAMP_HEADER]: Date.now().toString(),
+        [DESKTOP_NONCE_HEADER]: `nonce_${Math.random().toString(36).slice(2)}_${Date.now()}`,
+      };
+    }
+
     it('prevents Caller B from viewing Caller A’s task via taskId', async () => {
       vi.spyOn(taskService, 'getTasks').mockResolvedValue([
         {
@@ -138,7 +152,7 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
 
       const req = new NextRequest('http://localhost:3000/api/agents/orchestrate?taskId=task_caller_a_123', {
         method: 'GET',
-        headers: { [DESKTOP_AUTH_HEADER]: tokenCallerB },
+        headers: makeAuthHeaders(tokenCallerB),
       });
 
       const res = await GET(req);
@@ -161,7 +175,7 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
 
       const req = new NextRequest(`http://localhost:3000/api/agents/orchestrate?runId=${runId}`, {
         method: 'GET',
-        headers: { [DESKTOP_AUTH_HEADER]: tokenCallerB },
+        headers: makeAuthHeaders(tokenCallerB),
       });
 
       const res = await GET(req);
@@ -187,7 +201,7 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
 
       const req = new NextRequest('http://localhost:3000/api/agents/orchestrate', {
         method: 'POST',
-        headers: { [DESKTOP_AUTH_HEADER]: tokenCallerB },
+        headers: makeAuthHeaders(tokenCallerB),
         body: JSON.stringify({ action: 'cancel', taskId: 'task_caller_a_123' }),
       });
 
@@ -213,7 +227,7 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
 
       const req = new NextRequest('http://localhost:3000/api/agents/orchestrate?taskId=task_caller_a_123', {
         method: 'DELETE',
-        headers: { [DESKTOP_AUTH_HEADER]: tokenCallerB },
+        headers: makeAuthHeaders(tokenCallerB),
       });
 
       const res = await DELETE(req);
@@ -237,7 +251,7 @@ describe('SUSI AI — Final Security Hardening Regression Suite', () => {
 
       const req = new NextRequest('http://localhost:3000/api/agents/orchestrate?taskId=task_unowned', {
         method: 'GET',
-        headers: { [DESKTOP_AUTH_HEADER]: tokenCallerA },
+        headers: makeAuthHeaders(tokenCallerA),
       });
 
       const res = await GET(req);

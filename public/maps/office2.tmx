@@ -369,6 +369,9 @@
    <point/>
   </object>
   <object id="275" name="seat6" x="503.581" y="459.396">
+   <properties>
+    <property name="facing" value="up"/>
+   </properties>
    <point/>
   </object>
  </objectgroup>

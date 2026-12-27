@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
   Check,
   CheckCircle2,
@@ -27,8 +28,9 @@ import {
 import AgentAvatar from '@/components/common/AgentAvatar';
 import MultiAgentSwarmModal from '@/components/agents/MultiAgentSwarmModal';
 import { Sparkles } from 'lucide-react';
+import { TaskTeamButton, TaskTeamLine, useTaskRuns } from '@/components/team/TaskTeam';
+import type { TeamRunSummary } from '@/lib/agentTeam/types';
 import { Agent, AgentId } from '@/types/dashboard';
-import { INITIAL_AGENTS } from '@/data/initialData';
 
 export interface ExtendedTaskItem {
   id: string;
@@ -52,17 +54,19 @@ interface TaskQueueViewProps {
   onDeleteTask: (taskId: string) => void;
   onReassignTask?: (taskId: string, newAgent: 'LEX' | 'SUSI' | 'SPY' | 'EURO') => void;
   onOpenCreateTask: () => void;
+  onTaskUpdated?: (task: ExtendedTaskItem) => void;
   onNavigateToAgents: () => void;
 }
 
 export default function TaskQueueView({
   tasks,
-  agents = INITIAL_AGENTS,
+  agents = [],
   onCompleteTask,
   onBoostTask,
   onDeleteTask,
   onReassignTask,
   onOpenCreateTask,
+  onTaskUpdated,
   onNavigateToAgents,
 }: TaskQueueViewProps) {
   const [viewMode, setViewMode] = useState<'board' | 'list' | 'agent-matrix'>('board');
@@ -73,9 +77,13 @@ export default function TaskQueueView({
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [selectedSwarmTask, setSelectedSwarmTask] = useState<ExtendedTaskItem | null>(null);
 
+  const taskRuns = useTaskRuns();
+
   // Compute status helpers
   const getTaskStatus = (t: ExtendedTaskItem): 'Completed' | 'Active' | 'Scheduled' => {
     if (t.progress >= 100 || t.completed || t.status === 'Completed') return 'Completed';
+    // The team has it, even while its progress is still 0%.
+    if (taskRuns.has(t.id)) return 'Active';
     if (t.progress === 0 || t.status === 'Scheduled') return 'Scheduled';
     return 'Active';
   };
@@ -166,7 +174,7 @@ export default function TaskQueueView({
               </span>
             </div>
             <p className="text-xs lg:text-sm text-stone-500 max-w-2xl">
-              High-concurrency task scheduling, autonomous agent load balancing, progress boost accelerators, and execution status tracking.
+              High-concurrency task scheduling, autonomous agent load balancing, task prioritization, and execution status tracking.
             </p>
           </div>
 
@@ -373,6 +381,7 @@ export default function TaskQueueView({
                   <TaskCardItem
                     key={task.id}
                     task={task}
+                    run={taskRuns.get(task.id)}
                     onCompleteTask={onCompleteTask}
                     onBoostTask={onBoostTask}
                     onDeleteTask={onDeleteTask}
@@ -413,6 +422,7 @@ export default function TaskQueueView({
                   <TaskCardItem
                     key={task.id}
                     task={task}
+                    run={taskRuns.get(task.id)}
                     onCompleteTask={onCompleteTask}
                     onBoostTask={onBoostTask}
                     onDeleteTask={onDeleteTask}
@@ -446,6 +456,7 @@ export default function TaskQueueView({
                   <TaskCardItem
                     key={task.id}
                     task={task}
+                    run={taskRuns.get(task.id)}
                     onCompleteTask={onCompleteTask}
                     onBoostTask={onBoostTask}
                     onDeleteTask={onDeleteTask}
@@ -522,6 +533,7 @@ export default function TaskQueueView({
                                   {task.description}
                                 </p>
                               )}
+                              <TaskTeamLine run={taskRuns.get(task.id)} className="mt-1 max-w-md" />
                             </div>
                           </div>
                         </td>
@@ -566,7 +578,7 @@ export default function TaskQueueView({
                           <div className="flex items-center gap-2.5">
                             <div
                               onClick={() => onBoostTask(task.id)}
-                              title="Click to boost progress +15%"
+                              title="Increase task priority"
                               className="flex-1 h-2 bg-stone-200 rounded-full overflow-hidden cursor-pointer"
                             >
                               <div
@@ -585,21 +597,27 @@ export default function TaskQueueView({
                         {/* Actions */}
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => setSelectedSwarmTask(task)}
-                              title="Launch Multi-Agent Swarm"
-                              className="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <Sparkles className="w-3 h-3" />
-                              Swarm
-                            </button>
-                            <button
-                              onClick={() => onBoostTask(task.id)}
-                              title="Boost Progress +15%"
-                              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-[10px] font-bold border border-amber-200 transition-colors"
-                            >
-                              +15%
-                            </button>
+                            <TaskTeamButton task={task} run={taskRuns.get(task.id)} />
+                            {!taskRuns.has(task.id) && (
+                              <button
+                                onClick={() => setSelectedSwarmTask(task)}
+                                title="Launch Multi-Agent Swarm"
+                                className="px-2 py-1 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                Swarm
+                              </button>
+                            )}
+                            {!isDone && (
+                              <button
+                                onClick={() => onBoostTask(task.id)}
+                                title="Raise the priority"
+                                aria-label="Raise the priority"
+                                className="px-1.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-[10px] font-bold border border-amber-200 transition-colors"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                            )}
                             <button
                               onClick={() => onDeleteTask(task.id)}
                               title="Delete Task"
@@ -624,9 +642,7 @@ export default function TaskQueueView({
         isOpen={Boolean(selectedSwarmTask)}
         task={selectedSwarmTask}
         onClose={() => setSelectedSwarmTask(null)}
-        onTaskUpdated={(updated) => {
-          onBoostTask(updated.id);
-        }}
+        onTaskUpdated={onTaskUpdated}
       />
 
       {/* ========================================================================= */}
@@ -676,6 +692,7 @@ export default function TaskQueueView({
                       <TaskCardItem
                         key={t.id}
                         task={t}
+                        run={taskRuns.get(t.id)}
                         onCompleteTask={onCompleteTask}
                         onBoostTask={onBoostTask}
                         onDeleteTask={onDeleteTask}
@@ -687,10 +704,6 @@ export default function TaskQueueView({
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
-                  <span>Efficiency: <b className="text-stone-800">{agent.efficiency}%</b></span>
-                  <span>Memory: <b className="text-stone-800">{agent.memoryUsage}</b></span>
-                </div>
               </div>
             );
           })}
@@ -705,6 +718,7 @@ export default function TaskQueueView({
 // ─────────────────────────────────────────────────────────────────────────────
 function TaskCardItem({
   task,
+  run,
   onCompleteTask,
   onBoostTask,
   onDeleteTask,
@@ -715,6 +729,7 @@ function TaskCardItem({
 }: {
   onOpenSwarm?: (task: ExtendedTaskItem) => void;
   task: ExtendedTaskItem;
+  run?: TeamRunSummary;
   onCompleteTask: (id: string) => void;
   onBoostTask: (id: string) => void;
   onDeleteTask: (id: string) => void;
@@ -778,6 +793,8 @@ function TaskCardItem({
         </span>
       </div>
 
+      <TaskTeamLine run={run} />
+
       {/* Progress Bar & Actions */}
       <div className="space-y-1 pt-1">
         <div className="flex items-center justify-between text-[10px] font-mono text-stone-500">
@@ -786,7 +803,7 @@ function TaskCardItem({
         </div>
         <div
           onClick={() => onBoostTask(task.id)}
-          title="Click to boost progress +15%"
+          title="Increase task priority"
           className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden cursor-pointer"
         >
           <div
@@ -812,21 +829,27 @@ function TaskCardItem({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            onClick={() => onOpenSwarm?.(task)}
-            title="Launch Multi-Agent Swarm (SUSI → SPY → EURO → LEX)"
-            className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-2xs transition-all cursor-pointer active:scale-95"
-          >
-            <Sparkles className="w-3 h-3" />
-            Swarm
-          </button>
-          <button
-            onClick={() => onBoostTask(task.id)}
-            title="Boost progress +15%"
-            className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors"
-          >
-            +15%
-          </button>
+          <TaskTeamButton task={task} run={run} />
+          {!run && onOpenSwarm && (
+            <button
+              onClick={() => onOpenSwarm(task)}
+              title="Launch Multi-Agent Swarm (SUSI → SPY → EURO → LEX)"
+              className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 flex items-center gap-1 transition-all cursor-pointer active:scale-95"
+            >
+              <Sparkles className="w-3 h-3" />
+              Swarm
+            </button>
+          )}
+          {!isDone && (
+            <button
+              onClick={() => onBoostTask(task.id)}
+              title="Raise the priority"
+              aria-label="Raise the priority"
+              className="px-1.5 py-1 rounded-lg text-[10px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+          )}
           <button
             onClick={() => onDeleteTask(task.id)}
             title="Delete Task"

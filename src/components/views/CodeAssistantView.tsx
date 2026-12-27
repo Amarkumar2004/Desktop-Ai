@@ -1,1136 +1,308 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { AlertTriangle, Check, Copy, Download, FileCode2, FilePlus2, Hammer, Loader2, Play, Plus, RotateCcw, Sparkles, Square, Trash2, X } from 'lucide-react';
+import type { VoiceMode } from '@/types/realtimeVoice';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { getStoredSelectedModel } from '@/lib/ai/providerVault';
+import { requestAiText } from '@/lib/ai/requestAiText';
+import { titleFromPrompt, type ProjectFile } from '@/lib/agentTeam/types';
+import { folderName, makeZip } from '@/lib/agentTeam/zip';
 import {
-  Code2,
-  Sparkles,
-  Play,
-  Copy,
-  Download,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  HelpCircle,
-  ArrowRight,
-  FileCode,
-  Layers,
-  Check,
-  RefreshCw,
-  ExternalLink,
-  ShieldCheck,
-  ListOrdered,
-  FileText,
-  PackageCheck,
-  Clock,
-  ChevronRight,
-  Trash2,
-  Eye,
-  Info,
-  Zap,
-  SlidersHorizontal,
-} from 'lucide-react';
-import {
-  MOCK_CODE_TEMPLATES,
-  type CodeTemplate,
-} from '@/data/mockCodeAssistant';
-import type { ProviderConnectionMetadata } from '@/types/aiProviders';
-import {
-  getUnifiedModelsList,
-  getStoredSelectedModel,
-  saveStoredSelectedModel,
-  getStoredProviderConnections,
-  packageActiveProvidersPayload,
-  type UnifiedModelOption,
-} from '@/lib/ai/providerVault';
-import type {
-  CodeAssistantWorkflowState,
-  CodeAssistantActivity,
-  ImplementationPlan,
-  ProposedFile,
-} from '@/types/codeAssistant';
-import { sanitizeText } from '@/backend/utils/sanitize';
-import {
-  isUiPreviewSupported,
-  generateSafeSandboxHtml,
-} from '@/lib/codeAssistant/previewSandbox';
+  CODE_KINDS, CODE_SYSTEM_PROMPT, codeHistory, codePrompt, loadCodeWorks, mergeFiles, readAddedFile, readCodeAnswer, saveCodeWorks,
+  type CodeAnswer, type CodeKind, type CodeTurn, type CodeWork,
+} from '@/lib/codeAssistant/codeHelper';
 import { useToast } from '@/lib/toast/ToastContext';
+import Markdown from '@/components/team/Markdown';
+import { ModelPicker } from '@/components/team/ProjectBuilder';
+import ProjectPreview from '@/components/team/ProjectPreview';
 
-interface CodeAssistantViewProps {
-  onNavigateToDashboard?: () => void;
+interface Props {
+  mode?: VoiceMode;
+  /** Hands a request to the whole team. */
+  onWholeProject?: (request: string) => void;
 }
 
-export default function CodeAssistantView({
-  onNavigateToDashboard,
-}: CodeAssistantViewProps) {
-  const { success, info, warning } = useToast();
+const newWork = (): CodeWork => ({ id: crypto.randomUUID(), title: '', updatedAt: 0, turns: [], files: [] });
+const button = 'flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 transition-colors hover:border-stone-300 hover:text-stone-950 disabled:opacity-40';
 
-  // Input State
-  const [requestText, setRequestText] = useState(
-    'Build a responsive Next.js login page with email/password fields, validation, and a clean dashboard-style design.'
-  );
-  const [selectedCategory, setSelectedCategory] = useState<string>('Build a component');
+function save(name: string, content: BlobPart, type: string): void {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([content], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
 
-  // Workflow State
-  const [workflowState, setWorkflowState] = useState<CodeAssistantWorkflowState>('idle');
-  const [clarificationAnswers, setClarificationAnswers] = useState<Record<string, string>>({});
-  const [activePlan, setActivePlan] = useState<ImplementationPlan | null>(null);
-  const [activeFileIndex, setActiveFileIndex] = useState<number>(0);
-  const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(
-    'Preview only — no project files were changed.'
-  );
+/** LEX as a code helper: one request, one answer with the finished files, then as many changes as needed. */
+export default function CodeAssistantView(props: Props) {
+  const { user } = useAuth();
+  const owner = user?.id ?? 'guest';
+  return <CodeHelper key={owner} owner={owner} {...props} />;
+}
 
-  // View Mode: 'code' | 'preview'
-  const [activeViewTab, setActiveViewTab] = useState<'code' | 'preview'>('code');
-  const [isPreviewLoading, setIsPreviewLoading] = useState<boolean>(false);
-  const [previewRenderKey, setPreviewRenderKey] = useState<number>(0);
-  const [previewError, setPreviewError] = useState<boolean>(false);
+function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: string }) {
+  const { success, error: showError } = useToast();
+  const [works, setWorks] = useState(() => loadCodeWorks(owner));
+  const [work, setWork] = useState<CodeWork>(() => works[0] ?? newWork());
+  const [kind, setKind] = useState<CodeKind>('write');
+  const [request, setRequest] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const [panel, setPanel] = useState<'code' | 'run'>('code');
+  const [copied, setCopied] = useState(false);
+  /** The answer that is being written. */
+  const [live, setLive] = useState<{ turn: CodeTurn; answer: CodeAnswer; status: string } | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const chooser = useRef<HTMLInputElement>(null);
+  const talk = useRef<HTMLOListElement>(null);
+  /** False while the user reads something further up. */
+  const followTalk = useRef(true);
 
-  // Activity History State
-  const [activities, setActivities] = useState<CodeAssistantActivity[]>([
-    {
-      id: 'act-init-1',
-      timestamp: '12:00:00',
-      type: 'request_created',
-      message: 'Code Assistant initialized in safe preview mode.',
-    },
-  ]);
+  useEffect(() => () => abort.current?.abort(), []);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Dynamic AI Providers & Model Selection
-  const [connections, setConnections] = useState<ProviderConnectionMetadata[]>([]);
-  const [modelOptions, setModelOptions] = useState<UnifiedModelOption[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('auto');
-
+  // Typing in the editor changes the work with every key, so saving waits for a short break.
   useEffect(() => {
-    const conns = getStoredProviderConnections();
-    setConnections(conns);
-    setModelOptions(getUnifiedModelsList(conns));
-    setSelectedModel(getStoredSelectedModel());
-
-    const handleUpdate = () => {
-      const updated = getStoredProviderConnections();
-      setConnections(updated);
-      setModelOptions(getUnifiedModelsList(updated));
-      setSelectedModel(getStoredSelectedModel());
-    };
-
-    window.addEventListener('susi-providers-updated', handleUpdate);
-    window.addEventListener('susi-model-selected', handleUpdate);
-    return () => {
-      window.removeEventListener('susi-providers-updated', handleUpdate);
-      window.removeEventListener('susi-model-selected', handleUpdate);
-    };
-  }, []);
-
-  const handleModelChange = (newModel: string) => {
-    setSelectedModel(newModel);
-    saveStoredSelectedModel(newModel);
-    const selectedOpt = modelOptions.find((m) => m.id === newModel);
-    addActivity(
-      'request_created',
-      `Active AI model switched to: ${selectedOpt?.label || newModel}`
-    );
-  };
-
-  const activeConnection = connections.find(
-    (c) => c.status === 'connected' && Boolean(c.rawKey && c.rawKey.trim())
-  );
-
-  const addActivity = (
-    type: CodeAssistantActivity['type'],
-    message: string
-  ) => {
-    const now = new Date();
-    const timeStr = now.toTimeString().split(' ')[0];
-    const newAct: CodeAssistantActivity = {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: timeStr,
-      type,
-      message,
-    };
-    setActivities((prev) => [newAct, ...prev.slice(0, 19)]);
-  };
-
-  // Trigger preview reload when switching to preview tab or changing file
-  const handleSwitchToPreview = () => {
-    setActiveViewTab('preview');
-    setPreviewError(false);
-    setIsPreviewLoading(true);
-    setTimeout(() => {
-      setIsPreviewLoading(false);
-    }, 350);
-  };
-
-  const handleReloadPreview = () => {
-    setPreviewError(false);
-    setIsPreviewLoading(true);
-    setPreviewRenderKey((k) => k + 1);
-    setTimeout(() => {
-      setIsPreviewLoading(false);
+    if (!work.updatedAt) return;
+    const timer = setTimeout(() => {
+      const next = [work, ...loadCodeWorks(owner).filter(({ id }) => id !== work.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+      saveCodeWorks(owner, next);
+      setWorks(next);
     }, 400);
-  };
+    return () => clearTimeout(timer);
+  }, [work, owner]);
 
-  // Handle Suggestion Chip Click
-  const handleSelectSuggestion = (cat: string) => {
-    setSelectedCategory(cat);
-    const tmpl = MOCK_CODE_TEMPLATES[cat];
-    if (tmpl) {
-      setRequestText(tmpl.prompt);
-    }
-  };
+  // The newest words stay in view.
+  useEffect(() => {
+    if (followTalk.current) talk.current?.scrollTo({ top: talk.current.scrollHeight });
+  }, [work.turns, live]);
 
-  // Step 1: User Submits "Create Plan"
-  const handleCreatePlan = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const sanitizedPrompt = sanitizeText(requestText);
-    if (!sanitizedPrompt.trim()) return;
+  const change = (update: (before: CodeWork) => Partial<CodeWork>) => setWork((before) => ({ ...before, ...update(before), updatedAt: Date.now() }));
 
-    setWorkflowState('thinking');
-    setActiveViewTab('code');
-    setStatusNotice('Analyzing architecture and building implementation plan...');
-    addActivity('request_created', `Submitted prompt: "${sanitizedPrompt.slice(0, 48)}..."`);
+  const files = live ? mergeFiles(work.files, live.answer.files) : work.files;
+  const path = live?.answer.files.at(-1)?.path ?? (files.some((file) => file.path === picked) ? picked : files[0]?.path);
+  const current = files.find((file) => file.path === path);
+  const canRun = files.some((file) => file.path.endsWith('.html'));
+  const showRun = panel === 'run' && canRun && !live;
+  const turns = live ? [...work.turns, live.turn] : work.turns;
+  const { hint } = CODE_KINDS.find(({ id }) => id === kind)!;
 
-    const isPreset =
-      MOCK_CODE_TEMPLATES[selectedCategory] &&
-      requestText.trim() === MOCK_CODE_TEMPLATES[selectedCategory].prompt.trim();
-
-    let planToUse: ImplementationPlan;
-
-    if (isPreset) {
-      const tmpl = MOCK_CODE_TEMPLATES[selectedCategory];
-      if (tmpl.clarifications && tmpl.clarifications.length > 0 && Object.keys(clarificationAnswers).length === 0) {
-        setTimeout(() => {
-          setWorkflowState('needs_clarification');
-          setStatusNotice('Clarification requested for optimal code generation.');
-          addActivity('clarification_requested', 'AI requested 2 architectural clarifications.');
-        }, 600);
-        return;
-      }
-      planToUse = JSON.parse(JSON.stringify(tmpl.plan));
-    } else {
-      // Dynamic plan generated for custom prompt
-      const words = sanitizedPrompt.split(' ').filter(Boolean);
-      const cleanName = words.slice(0, 3).join('').replace(/[^a-zA-Z0-9]/g, '');
-      const compName = cleanName ? cleanName.charAt(0).toUpperCase() + cleanName.slice(1) : 'CustomComponent';
-
-      planToUse = {
-        summary: `Implement production-ready ${compName} component according to: "${sanitizedPrompt.slice(0, 80)}" with Tailwind CSS and React 19 best practices.`,
-        steps: [
-          `1. Parse specifications: "${sanitizedPrompt.slice(0, 60)}..."`,
-          `2. Structure clean TypeScript interfaces and accessible interactive primitives.`,
-          `3. Style with modern Tailwind utility classes and responsive layouts.`,
-          `4. Stream verified component into isolated sandbox for live testing.`,
-        ],
-        affectedFiles: [`src/components/${compName}.tsx`],
-        suggestedDependencies: ['lucide-react', 'react'],
-        risksAndNotes: [
-          'Preview-only generation: sandbox is strictly isolated from disk.',
-          `Connected model: ${selectedModel === 'auto' ? '⚡ Auto-Pilot' : selectedModel}`,
-        ],
-        proposedFiles: [
-          {
-            name: `${compName}.tsx`,
-            path: `src/components/${compName}.tsx`,
-            language: 'tsx',
-            description: `Generated UI component for "${sanitizedPrompt.slice(0, 40)}"`,
-            code: `// Ready to stream live code from ${selectedModel === 'auto' ? '⚡ Smart Auto-Pilot' : selectedModel}\n// Click "Generate preview" below to start streaming.\n`,
-          },
-        ],
-      };
-    }
-
-    setTimeout(() => {
-      setActivePlan(planToUse);
-      setActiveFileIndex(0);
-      setWorkflowState('plan_ready');
-      setStatusNotice('Implementation plan ready. Click "Generate preview" to stream live code.');
-      addActivity('plan_generated', `Plan created with ${planToUse.affectedFiles.length} affected file(s).`);
-    }, 500);
-  };
-
-  // Handle Clarification Answer
-  const handleAnswerClarification = (qId: string, option: string) => {
-    const updated = { ...clarificationAnswers, [qId]: option };
-    setClarificationAnswers(updated);
-
-    const tmpl = MOCK_CODE_TEMPLATES[selectedCategory] || MOCK_CODE_TEMPLATES['Build a component'];
-    if (tmpl.clarifications && Object.keys(updated).length >= tmpl.clarifications.length) {
-      // Proceed to plan
-      setWorkflowState('thinking');
-      setTimeout(() => {
-        setActivePlan(tmpl.plan);
-        setActiveFileIndex(0);
-        setWorkflowState('plan_ready');
-        setStatusNotice('Plan refined with your clarification inputs.');
-        addActivity('plan_generated', 'Refined plan generated based on clarifications.');
-      }, 700);
-    }
-  };
-
-  // Step 2: Stream Live Code Preview
-  const handleGeneratePreview = async () => {
-    if (!activePlan || !activePlan.proposedFiles[activeFileIndex]) return;
-
-    setWorkflowState('generating_code');
-    setActiveViewTab('code');
-    setStatusNotice('Connecting to AI streaming service...');
-    const currentFile = activePlan.proposedFiles[activeFileIndex];
-    addActivity('preview_generated', `Initiated live code stream for ${currentFile.name}`);
-
-    let accumulatedCode = '';
-
+  const ask = async (wish: string, wishKind: CodeKind) => {
+    if (live || !wish.trim()) return;
+    const controller = new AbortController();
+    abort.current = controller;
+    const turn: CodeTurn = { id: crypto.randomUUID(), kind: wishKind, request: wish.trim(), answer: '', written: [] };
+    let answer: CodeAnswer = { text: '', files: [] };
+    const show = (status: string) => setLive({ turn: { ...turn, answer: answer.text }, answer, status });
+    followTalk.current = true;
+    show('LEX is thinking');
+    setRequest('');
+    let shownAt = 0;
     try {
-      const res = await fetch('/api/ai/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: `You are an expert React UI engineer. Write a complete, standalone, production-quality React component for: "${requestText}".
-File: ${currentFile.name}.
-Requirements:
-1. Export default a React functional component.
-2. Use Tailwind CSS classes with modern aesthetics (soft borders, rounded-2xl, subtle shadows, clean typography).
-3. Import icons from 'lucide-react' if appropriate.
-4. Output ONLY valid TypeScript/JSX code without Markdown fences if possible, or inside a single \`\`\`tsx code block. Do NOT include explanations outside the code block.`,
-          mode: 'code',
-          selectedModel,
-          userProviders: packageActiveProvidersPayload(),
-        }),
+      const raw = await requestAiText(codePrompt(wishKind, wish, work.files), getStoredSelectedModel(), mode, 'code', show, {
+        systemPrompt: CODE_SYSTEM_PROMPT,
+        history: codeHistory(work.turns),
+        signal: controller.signal,
+        onModel: (label) => { turn.model = label; },
+        onText: (text) => {
+          if (Date.now() - shownAt < 120) return;
+          shownAt = Date.now();
+          answer = readCodeAnswer(text, wishKind);
+          show(answer.unfinished ? `LEX is writing ${answer.unfinished}` : 'LEX is writing');
+        },
       });
-
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-
-        for (const part of parts) {
-          const trimmed = part.trim();
-          if (trimmed.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(trimmed.slice(6));
-              if (data.meta) {
-                setStatusNotice(`Streaming from ${data.meta.label} (${data.meta.model})...`);
-              }
-              if (data.status) {
-                setStatusNotice(data.status);
-                addActivity('preview_generated', data.status);
-              }
-              if (data.token) {
-                accumulatedCode += data.token;
-
-                // Clean markdown code blocks if the LLM outputted them
-                let clean = accumulatedCode;
-                if (clean.includes('```tsx')) {
-                  clean = clean.split('```tsx')[1]?.split('```')[0] || clean;
-                } else if (clean.includes('```jsx')) {
-                  clean = clean.split('```jsx')[1]?.split('```')[0] || clean;
-                } else if (clean.includes('```typescript')) {
-                  clean = clean.split('```typescript')[1]?.split('```')[0] || clean;
-                } else if (clean.includes('```')) {
-                  clean = clean.split('```')[1]?.split('```')[0] || clean;
-                }
-
-                setActivePlan((prev) => {
-                  if (!prev) return null;
-                  const newFiles = [...prev.proposedFiles];
-                  newFiles[activeFileIndex] = {
-                    ...newFiles[activeFileIndex],
-                    code: clean.trim(),
-                  };
-                  return {
-                    ...prev,
-                    proposedFiles: newFiles,
-                  };
-                });
-              }
-              if (data.done) {
-                setWorkflowState('preview_ready');
-                setStatusNotice('Preview ready — live code generated successfully.');
-                setPreviewRenderKey((k) => k + 1);
-              }
-            } catch {
-              // Ignore malformed SSE chunk
-            }
-          }
-        }
-      }
-
-      setWorkflowState('preview_ready');
-      setStatusNotice('Preview ready — live code generated successfully.');
-      setPreviewRenderKey((k) => k + 1);
-      addActivity('preview_generated', `Completed streaming for ${currentFile.name}.`);
-    } catch (err: any) {
-      console.warn('Live code streaming error:', err);
-      setWorkflowState('error');
-      setStatusNotice('No active AI key found or endpoint error. Go to Settings → AI Providers to connect your key.');
-      warning('Live Stream Failed', 'Please connect a valid API key (FreeLLMMap, Gemini, etc.) in Settings.');
-      addActivity('preview_generated', `Error: ${err?.message || 'Failed to stream real-time code'}`);
+      answer = readCodeAnswer(raw, wishKind);
+      if (answer.unfinished) turn.problem = `The answer stopped in the middle of ${answer.unfinished}.`;
+    } catch (error) {
+      turn.problem = controller.signal.aborted ? 'Stopped.' : error instanceof Error ? error.message : 'The AI could not answer.';
+      // A half-written file would replace a working one.
+      answer = { ...answer, files: answer.files.filter((file) => file.path !== answer.unfinished), unfinished: undefined };
     }
+    if (abort.current !== controller) return;
+    const done: CodeTurn = { ...turn, answer: answer.text, written: answer.files.map((file) => file.path), unfinished: answer.unfinished };
+    change((before) => ({ title: before.title || titleFromPrompt(turn.request), turns: [...before.turns, done], files: mergeFiles(before.files, answer.files) }));
+    if (answer.files.length) {
+      setPicked((answer.files.find((file) => file.path.endsWith('.html')) ?? answer.files[0]).path);
+      setPanel(!turn.problem && answer.files.some((file) => file.path.endsWith('.html')) ? 'run' : 'code');
+    } else if (turn.problem) {
+      setRequest((typed) => typed || turn.request);
+    }
+    setLive(null);
   };
 
-  // Step 3: Copy Code
-  const handleCopyCode = async () => {
-    if (!activePlan || !activePlan.proposedFiles[activeFileIndex]) return;
-    const currentCode = activePlan.proposedFiles[activeFileIndex].code;
+  const submit = (event?: FormEvent) => { event?.preventDefault(); void ask(request, kind); };
 
+  const open = (next: CodeWork) => {
+    abort.current?.abort();
+    abort.current = null;
+    setLive(null);
+    setWork(next);
+    setPicked(null);
+    setPanel('code');
+    setRequest('');
+  };
+
+  const remove = (id: string) => {
+    const rest = works.filter((item) => item.id !== id);
+    saveCodeWorks(owner, rest);
+    setWorks(rest);
+    if (id === work.id) open(rest[0] ?? newWork());
+  };
+
+  const addFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const chosen = [...(event.target.files ?? [])].slice(0, 12);
+    event.target.value = '';
+    const read = await Promise.all(chosen.map(readAddedFile));
+    const added = read.filter((file): file is ProjectFile => file !== null);
+    if (added.length < chosen.length) showError('Not every file could be added', 'Only text files up to 400 KB can be used.');
+    if (!added.length) return;
+    change((before) => ({ title: before.title || added[0].path, files: mergeFiles(before.files, added) }));
+    setPicked(added[0].path);
+    setPanel('code');
+    field.current?.focus();
+  };
+
+  const copy = async () => {
+    if (!current) return;
     try {
-      await navigator.clipboard.writeText(currentCode);
-      setCopiedFeedback(true);
-      success('Copied to Clipboard', `"${activePlan.proposedFiles[activeFileIndex].name}" copied.`);
-      addActivity('code_copied', `Copied "${activePlan.proposedFiles[activeFileIndex].name}" to clipboard.`);
-      setTimeout(() => setCopiedFeedback(false), 2000);
+      await navigator.clipboard.writeText(current.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1_800);
     } catch {
-      // Fallback
+      showError('Copying did not work', 'Select the text and copy it yourself.');
     }
   };
 
-  // Step 4: Download File
-  const handleDownloadFile = () => {
-    if (!activePlan || !activePlan.proposedFiles[activeFileIndex]) return;
-    const file = activePlan.proposedFiles[activeFileIndex];
-
-    const blob = new Blob([file.code], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    success('File Downloaded', `Downloaded "${file.name}"`);
-    addActivity('file_downloaded', `Downloaded file: "${file.name}".`);
+  const downloadAll = () => {
+    const name = folderName(work.title);
+    save(`${name}.zip`, makeZip(name, files), 'application/zip');
+    success('ZIP saved', `${files.length} files`);
   };
-
-  // Step 5: Approve Changes
-  const handleApproveChanges = () => {
-    setWorkflowState('approved');
-    setStatusNotice('Approved for export. You can copy or download the validated code.');
-    success('Code Approved', 'Code validated and ready for export.');
-    addActivity('export_approved', 'User approved proposed changes for manual export.');
-  };
-
-  // Step 6: Reject Changes
-  const handleRejectChanges = () => {
-    setWorkflowState('rejected');
-    setStatusNotice('Changes discarded.');
-    warning('Plan Discarded', 'Generated implementation plan was reset.');
-    addActivity('changes_rejected', 'Proposed code was discarded.');
-    setTimeout(() => {
-      setWorkflowState('idle');
-      setActivePlan(null);
-      setActiveViewTab('code');
-      setClarificationAnswers({});
-      setStatusNotice('Preview only — no project files were changed.');
-    }, 1000);
-  };
-
-  // Keyboard shortcut: Ctrl+Enter to submit
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      handleCreatePlan();
-    }
-  };
-
-  const currentProposedFile: ProposedFile | undefined =
-    activePlan?.proposedFiles[activeFileIndex];
-
-  // Evaluate UI preview support for the active file
-  const uiSupportStatus = isUiPreviewSupported(currentProposedFile);
-
-  // Generate safe sandbox HTML
-  let sandboxSrcDoc = '';
-  if (currentProposedFile && uiSupportStatus.isSupported) {
-    try {
-      sandboxSrcDoc = generateSafeSandboxHtml(currentProposedFile);
-    } catch {
-      if (!previewError) setPreviewError(true);
-    }
-  }
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto space-y-5 animate-in fade-in duration-200">
-      {/* ========================================================================= */}
-      {/* TOP HEADER CARD                                                           */}
-      {/* ========================================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
-            <Code2 className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">
-                Code Assistant
-              </h1>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200/70">
-                Safe MVP
-              </span>
-            </div>
-            <p className="text-xs text-stone-500">
-              Plan, generate, review, and export code with your connected AI provider.
-            </p>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {(works.length > 1 || work.turns.length > 0) && (
+        <nav aria-label="Earlier work" className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button type="button" onClick={() => { open(newWork()); field.current?.focus(); }} className={`${button} shrink-0`}><Plus className="h-3.5 w-3.5" /> New</button>
+          {works.map((item) => (
+            <span key={item.id} className={`flex shrink-0 items-center rounded-lg border text-[11px] font-semibold ${item.id === work.id ? 'border-amber-400 bg-amber-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'}`}>
+              <button type="button" aria-current={item.id === work.id} onClick={() => open(item)} title={item.title} className="max-w-48 truncate py-1.5 pl-2.5 pr-1">{item.title}</button>
+              <button type="button" onClick={() => remove(item.id)} aria-label={`Delete ${item.title}`} className="p-1.5 text-stone-400 hover:text-rose-700"><Trash2 className="h-3 w-3" /></button>
+            </span>
+          ))}
+        </nav>
+      )}
 
-        {/* Unified Model Selector Dropdown & Provider Status */}
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-          <div className="flex items-center gap-1.5 bg-stone-50 border border-stone-200/90 rounded-xl px-2.5 py-1.5 text-xs shadow-2xs hover:border-amber-400 transition-colors">
-            <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span className="text-stone-400 font-medium hidden md:inline">Model:</span>
-            <select
-              value={selectedModel}
-              onChange={(e) => handleModelChange(e.target.value)}
-              className="bg-transparent font-semibold text-stone-800 text-xs border-none outline-none cursor-pointer pr-1"
-              aria-label="Select AI Model"
-            >
-              <option value="auto">⚡ Auto (Smart Multi-Agent Pilot)</option>
-              {modelOptions
-                .filter((opt) => opt.id !== 'auto')
-                .map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-            </select>
-          </div>
+      <div className={`grid items-start gap-4 ${files.length ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]' : ''}`}>
+        <section aria-label="Talk to LEX" className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900"><FileCode2 className="h-4 w-4 text-amber-600" /> {turns.length ? work.title || 'New code' : 'What code do you need?'}</h2>
+          {!turns.length && <p className="mt-1 text-xs text-stone-600">LEX writes or repairs single files at once. For a whole website or app with research, designs and tests, use &quot;Whole project&quot;.</p>}
 
-          <Link
-            href="/settings/ai-providers"
-            className="flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/80 rounded-xl px-3 py-1.5 text-xs text-stone-600 hover:text-stone-900 transition-colors shadow-2xs"
-            title="Manage API Keys (FreeLLMMap, Gemini, Claude, Groq)"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-stone-400" />
-            <span className="hidden sm:inline">Keys</span>
-            {activeConnection ? (
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
-            ) : (
-              <span className="w-2 h-2 rounded-full bg-amber-400 ml-0.5" />
-            )}
-          </Link>
-
-          {onNavigateToDashboard && (
-            <button
-              onClick={onNavigateToDashboard}
-              className="px-3 py-1.5 text-xs font-semibold text-stone-600 hover:text-stone-900 bg-white hover:bg-stone-50 border border-stone-200 rounded-xl transition-colors cursor-pointer"
-            >
-              ← Dashboard
-            </button>
+          {turns.length > 0 && (
+            <ol ref={talk} className="mt-3 max-h-[44vh] space-y-4 overflow-y-auto pr-1"
+              onScroll={({ currentTarget: list }) => { followTalk.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40; }}>
+              {turns.map((turn, index) => {
+                const isLive = turn.id === live?.turn.id;
+                const isLast = index === turns.length - 1;
+                return (
+                  <li key={turn.id} className="space-y-2">
+                    <p className="ml-6 whitespace-pre-wrap rounded-xl bg-amber-50 px-3 py-2 text-xs text-stone-800 [overflow-wrap:anywhere]">{turn.request.length > 700 ? `${turn.request.slice(0, 700)}…` : turn.request}</p>
+                    {turn.answer && <Markdown text={turn.answer} />}
+                    {turn.written.length > 0 && (
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
+                        Written: {turn.written.map((name) => <button key={name} type="button" onClick={() => { setPicked(name); setPanel('code'); }} className="rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 font-mono text-[10.5px] text-violet-900 hover:bg-violet-100">{name}</button>)}
+                      </p>
+                    )}
+                    {isLive && <p role="status" className="flex items-center gap-2 text-xs text-stone-600"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 motion-reduce:animate-none" /> {live?.status}</p>}
+                    {turn.problem && (
+                      <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs text-rose-900">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{turn.problem}</span>
+                        {isLast && !live && (
+                          <button type="button" className={`${button} ml-auto`}
+                            onClick={() => void ask(turn.unfinished ? `Your last answer stopped in the middle of ${turn.unfinished}. Write ${turn.unfinished} again, complete.` : turn.request, turn.kind)}>
+                            <RotateCcw className="h-3 w-3" /> {turn.unfinished ? 'Finish the file' : 'Try again'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {!isLive && turn.model && <p className="text-[10.5px] text-stone-400">{turn.model}</p>}
+                  </li>
+                );
+              })}
+            </ol>
           )}
-        </div>
-      </div>
 
-      {/* ========================================================================= */}
-      {/* 2-COLUMN MAIN LAYOUT (Desktop)                                            */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* ======================================================================= */}
-        {/* LEFT COLUMN: Request, Clarifications & Plan (5 cols)                    */}
-        {/* ======================================================================= */}
-        <div className="lg:col-span-5 space-y-4">
-          {/* Describe what you want to build Card */}
-          <div className="bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                <h2 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-                  Describe what you want to build
-                </h2>
-              </div>
-              <span className="text-[10px] text-stone-400">Ctrl + Enter to run</span>
+          <form onSubmit={submit} className="mt-4 space-y-3">
+            <div role="group" aria-label="What LEX should do" className="flex flex-wrap gap-1.5">
+              {CODE_KINDS.map(({ id, label }) => (
+                <button key={id} type="button" aria-pressed={kind === id} onClick={() => { setKind(id); field.current?.focus(); }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${kind === id ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100'}`}>{label}</button>
+              ))}
             </div>
-
-            {/* Suggestion Chips */}
-            <div className="flex flex-wrap gap-1.5">
-              {['Build a component', 'Fix an error', 'Explain code', 'Refactor code', 'Add a feature'].map(
-                (cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => handleSelectSuggestion(cat)}
-                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer ${
-                      selectedCategory === cat
-                        ? 'bg-amber-100 border-amber-300 text-amber-900 shadow-2xs'
-                        : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-600'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                )
+            <textarea ref={field} value={request} rows={turns.length ? 3 : 6} maxLength={60_000} aria-label="Your request" onChange={(event) => setRequest(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) submit(); }}
+              placeholder={turns.length ? 'What should change? Or ask something about the code' : hint}
+              className="w-full resize-y rounded-xl border border-stone-200 bg-stone-50 p-3 text-[13px] leading-relaxed text-stone-900 outline-none transition-all placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20" />
+            <div className="flex flex-wrap items-center gap-2">
+              <ModelPicker />
+              <input ref={chooser} type="file" multiple hidden onChange={(event) => void addFiles(event)} />
+              <button type="button" disabled={Boolean(live)} onClick={() => chooser.current?.click()} className={button}><FilePlus2 className="h-3.5 w-3.5" /> Add files</button>
+              {onWholeProject && <button type="button" disabled={!request.trim()} onClick={() => onWholeProject(request)} title="The four agents research, design, write and test it" className={button}><Hammer className="h-3.5 w-3.5" /> Give it to the team</button>}
+              {live ? (
+                <button type="button" onClick={() => abort.current?.abort()} className="ml-auto flex items-center gap-2 rounded-xl bg-stone-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-stone-900"><Square className="h-3.5 w-3.5 fill-current" /> Stop</button>
+              ) : (
+                <button type="submit" disabled={!request.trim()} title="Ctrl + Enter" className="ml-auto flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-amber-600 active:scale-98 disabled:opacity-50"><Sparkles className="h-4 w-4" /> {turns.length ? 'Send' : 'Ask LEX'}</button>
               )}
             </div>
+          </form>
+        </section>
 
-            {/* Multiline Request Input */}
-            <form onSubmit={handleCreatePlan} className="space-y-3">
-              <div className="relative">
-                <textarea
-                  ref={textareaRef}
-                  value={requestText}
-                  onChange={(e) => setRequestText(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Describe your coding task, component, bug, or feature in detail..."
-                  rows={4}
-                  className="w-full bg-stone-50 border border-stone-200 rounded-xl p-3 text-xs text-stone-800 focus:bg-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-hidden transition-all resize-none leading-relaxed"
-                  disabled={workflowState === 'thinking' || workflowState === 'generating_code'}
-                  required
-                />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-stone-400">
-                  {requestText.length} characters
-                </span>
-                <button
-                  type="submit"
-                  disabled={
-                    !requestText.trim() ||
-                    workflowState === 'thinking' ||
-                    workflowState === 'generating_code'
-                  }
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 active:scale-98 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-50 cursor-pointer"
-                >
-                  {workflowState === 'thinking' ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Thinking...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Create plan</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-
-          {/* Clarifying Questions Card (if triggered) */}
-          {workflowState === 'needs_clarification' && (
-            <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3.5 animate-in fade-in">
-              <div className="flex items-center gap-2 text-amber-900 font-bold text-xs">
-                <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Clarifying Questions</span>
-              </div>
-              <p className="text-[11.5px] text-amber-800">
-                Please answer these architecture questions to customize the generated code:
-              </p>
-
-              <div className="space-y-3">
-                {MOCK_CODE_TEMPLATES[selectedCategory]?.clarifications?.map((q) => (
-                  <div key={q.id} className="space-y-1.5 bg-white p-3 rounded-xl border border-amber-200/60">
-                    <p className="text-xs font-semibold text-stone-800">{q.question}</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {q.options.map((opt) => {
-                        const isChosen = clarificationAnswers[q.id] === opt;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => handleAnswerClarification(q.id, opt)}
-                            className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer ${
-                              isChosen
-                                ? 'bg-amber-500 text-white border-amber-600 shadow-2xs'
-                                : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-700'
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+        {files.length > 0 && (
+          <section aria-label="Files" className="min-w-0 space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="View" className="flex rounded-lg border border-stone-200 bg-stone-100 p-0.5">
+                {([['code', 'Code', FileCode2], ['run', 'Run', Play]] as const).map(([id, label, Icon]) => (
+                  <button key={id} type="button" aria-pressed={(showRun ? 'run' : 'code') === id} disabled={id === 'run' && (!canRun || Boolean(live))} onClick={() => setPanel(id)}
+                    title={id === 'run' && !canRun ? 'Only pages (HTML) can run here' : undefined}
+                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40 ${(showRun ? 'run' : 'code') === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500 hover:text-stone-800'}`}>
+                    <Icon className="h-3.5 w-3.5" /> {label}
+                  </button>
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* Implementation Plan Card (when ready or in preview) */}
-          {activePlan && (
-            <div className="bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4 animate-in fade-in">
-              <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-                <div className="flex items-center gap-2">
-                  <ListOrdered className="w-4 h-4 text-blue-600" />
-                  <h3 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-                    Implementation Plan
-                  </h3>
-                </div>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Plan Validated
-                </span>
+              <div className="ml-auto flex items-center gap-1.5">
+                {!showRun && <button type="button" onClick={() => void copy()} className={button}>{copied ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />} {copied ? 'Copied' : 'Copy'}</button>}
+                {!showRun && current && <button type="button" disabled={Boolean(live)} onClick={() => save(current.path.split('/').pop()!, current.content, 'text/plain;charset=utf-8')} className={button}><Download className="h-3 w-3" /> File</button>}
+                {files.length > 1 && <button type="button" disabled={Boolean(live)} onClick={downloadAll} className={button}><Download className="h-3 w-3" /> ZIP</button>}
               </div>
+            </div>
 
-              {/* Summary */}
-              <p className="text-xs text-stone-600 leading-relaxed font-medium">
-                {activePlan.summary}
-              </p>
-
-              {/* Steps List */}
-              <div className="space-y-1.5">
-                <span className="text-[10.5px] font-bold text-stone-500 uppercase tracking-wider block">
-                  Execution Steps
-                </span>
-                <ul className="space-y-1 text-[11.5px] text-stone-700">
-                  {activePlan.steps.map((step, idx) => (
-                    <li key={idx} className="flex items-start gap-1.5">
-                      <span className="text-amber-600 font-bold">•</span>
-                      <span>{step}</span>
+            {showRun ? <ProjectPreview files={files} title={work.title} /> : (
+              <>
+                <ul className="flex flex-wrap gap-1.5" aria-label="File list">
+                  {files.map((file) => (
+                    <li key={file.path} className={`flex items-center rounded-lg border font-mono text-[11px] ${file.path === path ? 'border-violet-300 bg-violet-50 text-violet-950' : 'border-stone-200 bg-white text-stone-600'}`}>
+                      <button type="button" aria-current={file.path === path} onClick={() => setPicked(file.path)} className="max-w-56 truncate py-1 pl-2.5 pr-1">{file.path}</button>
+                      {live ? <span className="w-2" /> : <button type="button" aria-label={`Remove ${file.path}`} onClick={() => change((before) => ({ files: before.files.filter((item) => item.path !== file.path) }))} className="p-1 text-stone-400 hover:text-rose-700"><X className="h-3 w-3" /></button>}
                     </li>
                   ))}
                 </ul>
-              </div>
-
-              {/* Affected Files */}
-              <div className="space-y-1.5">
-                <span className="text-[10.5px] font-bold text-stone-500 uppercase tracking-wider block">
-                  Affected Files
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {activePlan.affectedFiles.map((file, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2 py-0.5 bg-stone-100 border border-stone-200 rounded-md font-mono text-[11px] text-stone-700 flex items-center gap-1"
-                    >
-                      <FileCode className="w-3 h-3 text-stone-500" />
-                      {file}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Suggested Dependencies & Risks */}
-              <div className="p-3 bg-stone-50 border border-stone-200/60 rounded-xl space-y-2 text-[11px]">
-                <div className="flex items-center gap-1.5 text-stone-700 font-semibold">
-                  <PackageCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Dependencies:</span>
-                  <span className="font-normal text-stone-600">
-                    {activePlan.suggestedDependencies.join(', ')}
-                  </span>
-                </div>
-                <div className="flex items-start gap-1.5 text-stone-600">
-                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                  <span>Safety: {activePlan.risksAndNotes[0]}</span>
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="flex items-center justify-between pt-2 border-t border-stone-100">
-                <button
-                  type="button"
-                  onClick={() => textareaRef.current?.focus()}
-                  className="text-xs font-semibold text-stone-500 hover:text-stone-800 transition-colors cursor-pointer"
-                >
-                  Edit request
-                </button>
-                <button
-                  type="button"
-                  onClick={handleGeneratePreview}
-                  disabled={workflowState === 'generating_code'}
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 active:scale-98 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                >
-                  {workflowState === 'generating_code' ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Generating preview...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Generate preview</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* ======================================================================= */}
-        {/* RIGHT COLUMN: Proposed Code Preview (7 cols)                            */}
-        {/* ======================================================================= */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4 flex flex-col justify-between">
-            {/* Header & Tabs */}
-            <div className="space-y-3 pb-3 border-b border-stone-100">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-amber-500 shrink-0" />
-                    <h2 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-                      Proposed Code Preview
-                    </h2>
-                  </div>
-
-                  {/* Compact Tabs: Code / Live Preview */}
-                  <div
-                    role="tablist"
-                    aria-label="Code preview display mode"
-                    className="flex items-center p-0.5 bg-stone-100 rounded-lg border border-stone-200/80"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      id="tab-code"
-                      aria-selected={activeViewTab === 'code'}
-                      aria-controls="panel-code"
-                      tabIndex={activeViewTab === 'code' ? 0 : -1}
-                      onClick={() => setActiveViewTab('code')}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all select-none cursor-pointer ${
-                        activeViewTab === 'code'
-                          ? 'bg-white text-stone-900 shadow-2xs border border-stone-200/70'
-                          : 'text-stone-500 hover:text-stone-800 hover:bg-stone-200/40'
-                      }`}
-                    >
-                      <Code2 className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Code</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="tab"
-                      id="tab-live-preview"
-                      aria-selected={activeViewTab === 'preview'}
-                      aria-controls="panel-live-preview"
-                      tabIndex={activeViewTab === 'preview' ? 0 : -1}
-                      onClick={handleSwitchToPreview}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-all select-none cursor-pointer ${
-                        activeViewTab === 'preview'
-                          ? 'bg-white text-stone-900 shadow-2xs border border-stone-200/70'
-                          : 'text-stone-500 hover:text-stone-800 hover:bg-stone-200/40'
-                      }`}
-                    >
-                      <Eye className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Live Preview</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Status Message Badge */}
-                <div className="flex items-center gap-1.5 self-start sm:self-center">
-                  {workflowState === 'approved' ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 animate-in fade-in">
-                      <CheckCircle2 className="w-3 h-3" /> Approved for export
-                    </span>
-                  ) : workflowState === 'rejected' ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 animate-in fade-in">
-                      <XCircle className="w-3 h-3" /> Changes discarded
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70">
-                      <ShieldCheck className="w-3 h-3" /> Preview Only
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Multi-File Tabs (if available) */}
-              {activePlan && activePlan.proposedFiles.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {activePlan.proposedFiles.map((file, idx) => {
-                    const isSelected = activeFileIndex === idx;
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setActiveFileIndex(idx);
-                          if (activeViewTab === 'preview') {
-                            handleReloadPreview();
-                          }
-                        }}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-mono font-medium flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
-                          isSelected
-                            ? 'bg-amber-500 text-white border-amber-600 shadow-2xs'
-                            : 'bg-stone-50 hover:bg-stone-100 text-stone-600 border-stone-200'
-                        }`}
-                      >
-                        <FileCode className="w-3.5 h-3.5" />
-                        <span>{file.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* TAB CONTENT PANELS */}
-
-            {/* 1. CODE TAB PANEL */}
-            {activeViewTab === 'code' && (
-              <div
-                role="tabpanel"
-                id="panel-code"
-                aria-labelledby="tab-code"
-                className="relative rounded-xl border border-stone-200 bg-[#1e1e1e] text-stone-100 overflow-hidden shadow-xs"
-              >
-                {/* Code Top Bar */}
-                <div className="flex items-center justify-between px-3 py-2 bg-[#2d2d2d] border-b border-stone-700 text-stone-400 text-xs">
-                  <span className="font-mono text-[11px] text-stone-300">
-                    {currentProposedFile?.path || 'components/ProposedComponent.tsx'}
-                  </span>
-                  <span className="text-[10px] font-semibold uppercase text-stone-400">
-                    {currentProposedFile?.language || 'typescript'}
-                  </span>
-                </div>
-
-                {/* Code Monospace Box */}
-                <div className="p-4 overflow-x-auto font-mono text-[11.5px] leading-relaxed max-h-[460px] min-h-[300px]">
-                  {activePlan && currentProposedFile ? (
-                    <pre className="text-stone-200 font-mono whitespace-pre selection:bg-amber-500/40">
-                      <code>{currentProposedFile.code}</code>
-                    </pre>
-                  ) : (
-                    <div className="h-[300px] flex flex-col items-center justify-center text-center p-6 text-stone-400 space-y-2">
-                      <Code2 className="w-8 h-8 text-stone-500 animate-pulse" />
-                      <p className="text-xs font-semibold text-stone-300">
-                        No code preview generated yet
-                      </p>
-                      <p className="text-[11px] text-stone-500 max-w-xs">
-                        Type your request on the left and click &quot;Create plan&quot; to review the architecture and code proposal.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </div>
+                {current && (
+                  <textarea key={current.path} value={current.content} readOnly={Boolean(live)} spellCheck={false} wrap="off" aria-label={`Contents of ${current.path}`}
+                    onChange={(event) => change((before) => ({ files: before.files.map((file) => file.path === current.path ? { ...file, content: event.target.value } : file) }))}
+                    onKeyDown={(event) => {
+                      // Tab indents, as in every code editor. With Escape the keyboard leaves the field.
+                      if (event.key === 'Escape') event.currentTarget.blur();
+                      if (event.key !== 'Tab' || event.shiftKey || live) return;
+                      event.preventDefault();
+                      event.currentTarget.setRangeText('  ', event.currentTarget.selectionStart, event.currentTarget.selectionEnd, 'end');
+                      event.currentTarget.dispatchEvent(new Event('input', { bubbles: true }));
+                    }}
+                    className="block h-[min(65vh,640px)] w-full resize-y rounded-xl border border-stone-800 bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100 outline-none focus:ring-2 focus:ring-amber-500/50" />
+                )}
+              </>
             )}
-
-            {/* 2. LIVE PREVIEW TAB PANEL */}
-            {activeViewTab === 'preview' && (
-              <div
-                role="tabpanel"
-                id="panel-live-preview"
-                aria-labelledby="tab-live-preview"
-                className="relative rounded-xl border border-stone-200 bg-[#fdfbf7] overflow-hidden shadow-xs flex flex-col"
-              >
-                {/* Live Preview Safe Status & Control Bar */}
-                <div className="flex items-center justify-between px-3 py-2 bg-stone-100 border-b border-stone-200 text-stone-600 text-xs">
-                  <div className="flex items-center gap-1.5 font-medium text-[11px] text-stone-600">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Safe preview — runs in an isolated sandbox</span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleReloadPreview}
-                    disabled={!activePlan || !uiSupportStatus.isSupported || isPreviewLoading}
-                    className="p-1 rounded-md text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 transition-colors disabled:opacity-40 cursor-pointer"
-                    aria-label="Reload preview"
-                    title="Reload preview"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${isPreviewLoading ? 'animate-spin text-amber-600' : ''}`}
-                    />
-                  </button>
-                </div>
-
-                {/* Preview Viewport Container */}
-                <div className="relative min-h-[360px] max-h-[460px] h-[440px] w-full flex items-center justify-center overflow-auto bg-stone-50/50">
-                  {/* State A: No Plan / No Code */}
-                  {!activePlan || !currentProposedFile ? (
-                    <div className="flex flex-col items-center justify-center text-center p-6 text-stone-400 space-y-2">
-                      <Code2 className="w-8 h-8 text-stone-400 animate-pulse" />
-                      <p className="text-xs font-semibold text-stone-600">
-                        No code preview generated yet
-                      </p>
-                      <p className="text-[11px] text-stone-500 max-w-xs">
-                        Type your request on the left and click &quot;Create plan&quot; to review the architecture and code proposal.
-                      </p>
-                    </div>
-                  ) : isPreviewLoading ? (
-                    /* State B: Loading State */
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex flex-col items-center justify-center text-center p-6 text-stone-600 space-y-2.5 animate-in fade-in"
-                    >
-                      <RefreshCw className="w-7 h-7 text-amber-500 animate-spin" />
-                      <p className="text-xs font-bold text-stone-700">Building preview…</p>
-                      <p className="text-[11px] text-stone-400">
-                        Rendering in safe isolated sandbox
-                      </p>
-                    </div>
-                  ) : previewError ? (
-                    /* State C: Error State */
-                    <div
-                      role="alert"
-                      aria-live="assertive"
-                      className="flex flex-col items-center justify-center text-center p-6 max-w-md space-y-3 animate-in fade-in"
-                    >
-                      <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
-                        <AlertCircle className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1">
-                        <p className="text-xs font-bold text-stone-800">
-                          Preview could not be created. Review the code and try again.
-                        </p>
-                        <p className="text-[11px] text-stone-500">
-                          The generated code syntax could not be rendered inside the sandbox.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleReloadPreview}
-                        className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                      >
-                        Try again
-                      </button>
-                    </div>
-                  ) : !uiSupportStatus.isSupported ? (
-                    /* State D: Unsupported Backend/Non-UI Code State */
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex flex-col items-center justify-center text-center p-6 max-w-md space-y-3 animate-in fade-in"
-                    >
-                      <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
-                        <Layers className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1">
-                        <p className="text-xs font-bold text-stone-800">
-                          Backend / Non-UI Module
-                        </p>
-                        <p className="text-[11.5px] text-stone-600 leading-relaxed">
-                          Live preview is available for UI code such as HTML, CSS, React components, and frontend pages.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveViewTab('code')}
-                        className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
-                      >
-                        <Code2 className="w-3.5 h-3.5 text-amber-600" />
-                        <span>View code module</span>
-                      </button>
-                    </div>
-                  ) : (
-                    /* State E: Safe Sandboxed Iframe Preview */
-                    <iframe
-                      key={`preview-frame-${activeFileIndex}-${previewRenderKey}`}
-                      title="Code execution safe live preview"
-                      sandbox="allow-scripts"
-                      srcDoc={sandboxSrcDoc}
-                      className="w-full h-full border-0 bg-transparent"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Action Buttons Bar */}
-            <div className="pt-3 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-[11px] text-stone-500 flex items-center gap-1.5 self-start sm:self-center">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>No direct filesystem write. Clean export only.</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 self-end sm:self-center">
-                {/* Copy Button */}
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  disabled={!activePlan}
-                  className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
-                  aria-label="Copy code to clipboard"
-                >
-                  {copiedFeedback ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="text-emerald-700">Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy code</span>
-                    </>
-                  )}
-                </button>
-
-                {/* Download Button */}
-                <button
-                  type="button"
-                  onClick={handleDownloadFile}
-                  disabled={!activePlan}
-                  className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
-                  aria-label="Download generated code file"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download file</span>
-                </button>
-
-                {/* Reject Button */}
-                <button
-                  type="button"
-                  onClick={handleRejectChanges}
-                  disabled={!activePlan}
-                  className="px-3 py-1.5 bg-stone-50 hover:bg-red-50 text-stone-600 hover:text-red-700 border border-stone-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors disabled:opacity-50 cursor-pointer"
-                  aria-label="Reject proposed changes"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Reject</span>
-                </button>
-
-                {/* Approve Button */}
-                <button
-                  type="button"
-                  onClick={handleApproveChanges}
-                  disabled={!activePlan || workflowState === 'approved'}
-                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-50 cursor-pointer"
-                  aria-label="Approve changes for export"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{workflowState === 'approved' ? 'Approved' : 'Approve changes'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* BOTTOM SECTION: Activity History                                          */}
-      {/* ========================================================================= */}
-      <div className="bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
-        <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-amber-500" />
-            <h2 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-              Activity History
-            </h2>
-          </div>
-          <span className="text-[10px] text-stone-400 font-mono">In-Memory Audit Log</span>
-        </div>
-
-        <div className="divide-y divide-stone-100 max-h-40 overflow-y-auto pr-1">
-          {activities.map((act) => (
-            <div
-              key={act.id}
-              className="py-2 flex items-center justify-between text-xs hover:bg-stone-50/50 px-1 rounded-lg transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[10.5px] text-stone-400">[{act.timestamp}]</span>
-                <span className="font-medium text-stone-800">{act.message}</span>
-              </div>
-              <span className="text-[10px] uppercase font-bold text-stone-400">
-                {act.type.replace('_', ' ')}
-              </span>
-            </div>
-          ))}
-        </div>
+          </section>
+        )}
       </div>
     </div>
   );

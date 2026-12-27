@@ -62,6 +62,10 @@ export class WorkspaceFileWriter {
     this.defaultWorkspaceRoot = path.resolve(customWorkspaceRoot || process.cwd());
   }
 
+  public getDefaultWorkspaceRoot(): string {
+    return this.defaultWorkspaceRoot;
+  }
+
   /**
    * Issues an overwrite approval ONLY upon explicit, verified user confirmation.
    * Arbitrary task context or model output cannot invoke this without explicit proof.

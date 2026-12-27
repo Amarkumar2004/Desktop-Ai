@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Code2 } from 'lucide-react';
-import CodeAssistantView from '@/components/views/CodeAssistantView';
+import CodeStudioView from '@/components/views/CodeStudioView';
 
 export default function CodeAssistantPage() {
   return (
@@ -34,7 +34,7 @@ export default function CodeAssistantPage() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        <CodeAssistantView />
+        <CodeStudioView />
       </main>
     </div>
   );

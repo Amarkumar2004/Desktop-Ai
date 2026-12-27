@@ -14,6 +14,10 @@ export class CameraController {
 
   cameraDragging = false;
   cameraFollowing = true;
+  /** The user has chosen what to look at. From then on the view stays with the user. */
+  private userMoved = false;
+  /** Where the last work began. */
+  private workPoint: { x: number; y: number } | null = null;
   mapWidth = 0;
   mapHeight = 0;
 
@@ -63,6 +67,8 @@ export class CameraController {
       cam.setZoom(newFit);
       if (!this.cameraFollowing) {
         cam.centerOn(this.mapWidth / 2, this.mapHeight / 2);
+        this.userMoved = false;
+        if (this.workPoint) this.showPoint(this.workPoint);
       }
     });
     this.initWheel(cam);
@@ -84,6 +90,7 @@ export class CameraController {
       const minZoom = Math.min(this.getFitZoom(cam), 0.55);
       const newZoom = Phaser.Math.Clamp(oldZoom - delta * ZOOM_SENSITIVITY, minZoom, 2.8);
       if (Math.abs(newZoom - oldZoom) < 0.001) return;
+      this.userMoved = true;
 
       const scale = cam.scaleManager.displayScale;
       if (!scale.x || !scale.y) return;
@@ -124,6 +131,7 @@ export class CameraController {
       lastY = pointer.y;
 
       if (Math.abs(dx) > CAMERA_DRAG_THRESHOLD || Math.abs(dy) > CAMERA_DRAG_THRESHOLD) {
+        this.userMoved = true;
         if (this.cameraFollowing) {
           cam.stopFollow();
           this.cameraFollowing = false;
@@ -138,7 +146,28 @@ export class CameraController {
     });
   }
 
+  /**
+   * Moves the view just far enough to show a place where work begins.
+   * Does nothing once the user has moved the view.
+   */
+  showPoint(point: { x: number; y: number }) {
+    this.workPoint = point;
+    if (this.userMoved || this.cameraFollowing) return;
+    const cam = this.scene.cameras.main;
+    const centreX = cam.scrollX + cam.width / 2;
+    const centreY = cam.scrollY + cam.height / 2;
+    // How far the point is outside the middle of the view, with room for the character and its plate.
+    const missing = (distance: number, viewSize: number) => {
+      const room = Math.max(viewSize / 4, viewSize / 2 - 100);
+      return Math.sign(distance) * Math.max(0, Math.abs(distance) - room);
+    };
+    const dx = missing(point.x - centreX, cam.width / cam.zoom);
+    const dy = missing(point.y - centreY, cam.height / cam.zoom);
+    if (dx || dy) cam.pan(centreX + dx, centreY + dy, 900, "Sine.easeInOut", true);
+  }
+
   resumeCameraFollow() {
+    this.userMoved = true;
     if (!this.cameraFollowing) {
       this.scene.cameras.main.startFollow(this.playerSprite, true, CAMERA_LERP, CAMERA_LERP);
       this.cameraFollowing = true;

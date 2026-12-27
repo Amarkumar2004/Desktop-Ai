@@ -1,7 +1,9 @@
+import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
+import { ownVoiceKey } from '@/lib/ai/providerVault';
+import { DEFAULT_LIVE_VOICE, type LiveVoiceName } from './live/shared';
 /**
- * Local Piper-compatible Text-To-Speech (TTS) Engine
- * Synthesizes and plays audio with instant barge-in / cancellation support.
- * Zero paid APIs required.
+ * Speech for the simple voice. The server asks Google or ElevenLabs, and without them the browser
+ * reads the text. Playback can be cancelled at any moment.
  */
 
 import type { ITextToSpeech, VoiceLang } from '@/types/realtimeVoice';
@@ -16,7 +18,8 @@ export interface TTSOptions {
 
 export class TextToSpeech implements ITextToSpeech {
   private isCurrentlySpeaking = false;
-  private currentAbortController: AbortController | null = null;
+  /** The next phrase is made while this one is heard, so there can be two at a time. */
+  private readonly requests = new Set<AbortController>();
   private currentAudio: HTMLAudioElement | null = null;
   private currentSourceNode: AudioBufferSourceNode | null = null;
   private audioContext: AudioContext | null = null;
@@ -25,6 +28,8 @@ export class TextToSpeech implements ITextToSpeech {
   private watchdogTimer: NodeJS.Timeout | null = null;
   private keepAliveInterval: NodeJS.Timeout | null = null;
   private language: VoiceLang = 'hi-IN';
+  /** The same voice as in the live talk. */
+  public voice: LiveVoiceName = DEFAULT_LIVE_VOICE;
 
   constructor(language: VoiceLang = 'hi-IN') {
     this.language = language;
@@ -69,7 +74,11 @@ export class TextToSpeech implements ITextToSpeech {
         voices.find((v) => v.lang.startsWith('en')) ||
         voices[0];
 
-      this.selectedBrowserVoice = hindiVoice || indianVoice || naturalVoice || null;
+      const language = this.language.toLowerCase();
+      const exact = voices.find((voice) => voice.lang.toLowerCase() === language);
+      const related = voices.find((voice) => voice.lang.toLowerCase().split('-')[0] === language.split('-')[0]);
+      this.selectedBrowserVoice = exact || related ||
+        (language.startsWith('hi') ? hindiVoice || indianVoice : undefined) || naturalVoice || null;
     };
 
     pickBestVoice();
@@ -92,18 +101,18 @@ export class TextToSpeech implements ITextToSpeech {
     if (!cleaned) return null;
 
     const controller = new AbortController();
-    this.currentAbortController = controller;
+    this.requests.add(controller);
 
     try {
-      const res = await fetch('/api/voice/tts', {
+      const res = await fetchWithDesktopAuth('/api/voice/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: cleaned,
-          voice: options?.voice || 'hi_IN-kalpana-medium',
-          rate: options?.rate || 1.05,
+          voice: options?.voice || this.voice,
+          apiKey: ownVoiceKey('google_gemini'),
         }),
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
       });
 
       if (!res.ok) {
@@ -119,6 +128,8 @@ export class TextToSpeech implements ITextToSpeech {
         return null;
       }
       return null;
+    } finally {
+      this.requests.delete(controller);
     }
   }
 
@@ -144,7 +155,7 @@ export class TextToSpeech implements ITextToSpeech {
     this.isCurrentlySpeaking = true;
     options?.onStart?.();
 
-    // 1. Try local Piper audio synthesis via API
+    // 1. Ask the server
     try {
       const audioResult = await this.synthesize(cleanText, {
         voice: options?.voice,
@@ -159,7 +170,7 @@ export class TextToSpeech implements ITextToSpeech {
         }
       }
     } catch {
-      // Piper endpoint not running audio buffer, fallback to high-quality browser synthesis
+      // The browser reads the text instead
     }
 
     // 2. High-quality local browser speech synthesis fallback
@@ -287,10 +298,8 @@ export class TextToSpeech implements ITextToSpeech {
     this.clearTimers();
 
     // Abort active fetch requests
-    if (this.currentAbortController) {
-      this.currentAbortController.abort();
-      this.currentAbortController = null;
-    }
+    for (const request of this.requests) request.abort();
+    this.requests.clear();
 
     // Stop Web Audio node
     if (this.currentSourceNode) {

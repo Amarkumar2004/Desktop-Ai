@@ -18,7 +18,8 @@ import {
   saveAgentMemory,
   WorkforceAgentId,
 } from './agentRuntimeService';
-import { updateTask, createTaskStep, updateTaskStep } from './taskService';
+import { updateTask, createTaskStep, updateTaskStep, getTaskSteps } from './taskService';
+import type { TaskStep } from '@/backend/types/database';
 import { executeAiInference } from './aiProviderService';
 import { researchRetrievalService, ResearchRetrievalResult } from './researchRetrievalService';
 import { workspaceFileWriter, FileWriteResult, TrustedOverwriteApproval } from './workspaceFileWriter';
@@ -39,6 +40,20 @@ export interface MultiAgentStepRecord {
   durationMs?: number;
 }
 
+export type AgentProviderChoice =
+  | 'google_gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'groq'
+  | 'openrouter'
+  | 'ollama'
+  | 'auto';
+
+export interface AgentModelSelection {
+  preferredProvider?: AgentProviderChoice;
+  modelOverride?: string;
+}
+
 export interface MultiAgentPipelineInput {
   taskId: string;
   title: string;
@@ -47,6 +62,64 @@ export interface MultiAgentPipelineInput {
   context?: Record<string, unknown>;
   signal?: AbortSignal;
   onProgress?: (step: MultiAgentStepRecord, message?: AgentMessage) => void;
+  /** Server-only callback issuing an authenticated overwrite approval per file when explicitly confirmed. */
+  issueOverwriteApproval?: (filePath: string) => TrustedOverwriteApproval;
+}
+
+export interface WorkspaceCheckReviewInput {
+  taskId: string;
+  title: string;
+  objective: string;
+  userId?: string | null;
+  workspaceRoot: string;
+  checkResult: {
+    action: string;
+    exit_code: number | null;
+    stdout: string;
+    stderr: string;
+    timed_out?: boolean;
+    duration_ms?: number;
+  };
+  artifacts: Array<{ filename: string; content: string; language?: string }>;
+  applyChanges?: boolean;
+  agentModels?: Record<string, AgentModelSelection>;
+  issueOverwriteApproval?: (filePath: string) => TrustedOverwriteApproval;
+  signal?: AbortSignal;
+}
+
+export interface WorkspaceCheckReviewResult {
+  success: boolean;
+  passed: boolean;
+  runId: string;
+  taskId: string;
+  reviewHistory: ReviewHistoryEntry[];
+  artifacts: Array<{ filename: string; content: string; language?: string }>;
+  fileOperations?: FileWriteResult[];
+  verifiedFilesCount: number;
+  euroDiagnosis: string;
+  euroReReview?: string;
+  susiVerification?: {
+    verified: boolean;
+    verificationVerdict: 'VERIFIED_PASS' | 'VERIFIED_FAIL';
+    auditNotes: string;
+  };
+}
+
+export interface ReviewHistoryEntry {
+  version: number;
+  stage: string;
+  reviewer: WorkforceAgentId;
+  status: 'approved' | 'rejected';
+  summary: string;
+  diagnostics?: unknown;
+  timestamp: string;
+}
+
+export interface ArtifactVersionRecord {
+  version: number;
+  artifacts: Array<{ filename: string; content: string; language?: string }>;
+  createdBy: WorkforceAgentId;
+  createdAt: string;
 }
 
 export interface MultiAgentPipelineResult {
@@ -55,6 +128,8 @@ export interface MultiAgentPipelineResult {
   taskId: string;
   status: 'completed' | 'failed' | 'cancelled';
   steps: MultiAgentStepRecord[];
+  reviewHistory?: ReviewHistoryEntry[];
+  artifactVersions?: ArtifactVersionRecord[];
   spyResearch?: {
     findings: string;
     sources: string[];
@@ -101,6 +176,134 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
+/**
+ * Extracts code artifacts from fenced markdown blocks or falls back to deliverable_1.md.
+ */
+function parseCodeArtifacts(
+  rawText: string,
+  emptyErrorMessage: string
+): Array<{ filename: string; content: string; language?: string }> {
+  const parsed: Array<{ filename: string; content: string; language?: string }> = [];
+  const codeBlockRegex = /```([a-zA-Z0-9_\-]+)?\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  let artifactIndex = 1;
+
+  while ((match = codeBlockRegex.exec(rawText)) !== null) {
+    const lang = match[1] || 'text';
+    const code = match[2];
+    const fileMatch = code.match(/^\/\/\s*File:\s*([^\r\n]+)/m);
+    const ext = lang === 'typescript' || lang === 'tsx' ? 'tsx' : lang === 'json' ? 'json' : 'ts';
+    const filename = fileMatch ? fileMatch[1].trim() : `deliverable_${artifactIndex}.${ext}`;
+    parsed.push({ filename, content: code, language: lang });
+    artifactIndex++;
+  }
+
+  if (parsed.length === 0) {
+    if (rawText.trim()) {
+      parsed.push({
+        filename: 'deliverable_1.md',
+        content: rawText,
+        language: 'markdown',
+      });
+    } else {
+      throw new Error(emptyErrorMessage);
+    }
+  }
+
+  return parsed;
+}
+
+/**
+ * Scrubs pipeline context for checkpoint recovery without persisting secret tokens or approval nonces.
+ */
+function extractScrubbedRecoveryContext(
+  objective: string,
+  context: Record<string, unknown>
+): Json {
+  const safeAgentModels =
+    context.agentModels && typeof context.agentModels === 'object'
+      ? (JSON.parse(scrubSensitiveData(JSON.stringify(context.agentModels))) as Record<string, unknown>)
+      : undefined;
+
+  return {
+    objective: scrubSensitiveString(objective),
+    applyChanges: Boolean(context.applyChanges || context.writeToDisk || context.executeFileChanges),
+    workspaceRoot: typeof context.workspaceRoot === 'string' ? context.workspaceRoot.trim() : undefined,
+    explicitOverwriteConfirmed: Boolean(context.explicitOverwriteConfirmed),
+    agentModels: (safeAgentModels || null) as Json,
+  };
+}
+
+/**
+ * Reuses an existing TaskStep on recovery to prevent duplicate step rows across restarts.
+ */
+async function getOrCreatePipelineStep(
+  existingSteps: TaskStep[],
+  taskId: string,
+  stepIndex: number,
+  actionType: string,
+  title: string
+): Promise<TaskStep> {
+  const existing = existingSteps.find((s) => s.step_index === stepIndex);
+  if (existing) {
+    if (existing.status !== 'completed') {
+      const updated = await updateTaskStep(existing.id, {
+        status: 'running',
+        error: null,
+        started_at: new Date().toISOString(),
+      });
+      if (updated) return updated;
+    }
+    return existing;
+  }
+
+  return createTaskStep({
+    task_id: taskId,
+    step_index: stepIndex,
+    action_type: actionType,
+    title,
+    status: 'running',
+    started_at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Writes validated artifacts into the bounded workspace root using only trusted approvals.
+ */
+async function writeArtifactsToWorkspace(
+  artifacts: Array<{ filename: string; content: string; language?: string }>,
+  options: {
+    workspaceRoot: string;
+    taskId: string;
+    userId?: string | null;
+    trustedApproval?: TrustedOverwriteApproval;
+    issueOverwriteApproval?: (filePath: string) => TrustedOverwriteApproval;
+  }
+): Promise<{ fileResults: FileWriteResult[]; verifiedFilesCount: number }> {
+  const fileResults: FileWriteResult[] = [];
+  let verifiedFilesCount = 0;
+
+  for (const art of artifacts) {
+    const approval = options.trustedApproval
+      ? options.trustedApproval
+      : options.issueOverwriteApproval
+      ? options.issueOverwriteApproval(art.filename)
+      : undefined;
+    const writeRes = await workspaceFileWriter.writeFile(art.filename, art.content, {
+      workspaceRoot: options.workspaceRoot,
+      taskId: options.taskId,
+      userId: options.userId || undefined,
+      trustedApproval: approval,
+    });
+    fileResults.push(writeRes);
+    if (writeRes.verified) {
+      verifiedFilesCount += 1;
+    }
+  }
+
+  return { fileResults, verifiedFilesCount };
+}
+
 export class MultiAgentOrchestrator {
   private activePipelines = new Map<string, AbortController>();
 
@@ -121,7 +324,16 @@ export class MultiAgentOrchestrator {
    * Executes the complete 5-stage multi-agent pipeline.
    */
   async executePipeline(input: MultiAgentPipelineInput): Promise<MultiAgentPipelineResult> {
-    const { taskId, title, objective, userId = null, context = {}, signal, onProgress } = input;
+    const {
+      taskId,
+      title,
+      objective,
+      userId = null,
+      context = {},
+      signal,
+      onProgress,
+      issueOverwriteApproval,
+    } = input;
     const steps: MultiAgentStepRecord[] = [];
     let currentStepId: string | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -138,9 +350,10 @@ export class MultiAgentOrchestrator {
       throw new Error('Pipeline cancelled before execution started.');
     }
 
-    // 1. Initialize Agent Run with owner identity
+    // 1. Initialize Agent Run with owner identity & scrubbed recovery context
     let runId: string;
     try {
+      const recoveryContext = extractScrubbedRecoveryContext(objective, context);
       runId = await createAgentRun(
         taskId,
         [
@@ -149,6 +362,7 @@ export class MultiAgentOrchestrator {
           { step: 3, agent: 'EURO', role: 'Analytical Synthesis & Risk Blueprint' },
           { step: 4, agent: 'LEX', role: 'Implementation Deliverables & Execution' },
           { step: 5, agent: 'SUSI', role: 'Structured Verification & Audit' },
+          { step: 0, meta: 'recovery_context', context: recoveryContext },
         ],
         userId
       );
@@ -194,6 +408,18 @@ export class MultiAgentOrchestrator {
       return msg;
     };
 
+    const agentModelConfig = (context.agentModels || {}) as Record<string, AgentModelSelection>;
+
+    const isRecovery = Boolean(context.recovery);
+    const existingCheckpoints: TaskStep[] = isRecovery ? await getTaskSteps(taskId) : [];
+    const checkpoint1 = existingCheckpoints.find((s: TaskStep) => s.step_index === 1 && s.status === 'completed' && s.result);
+    const checkpoint2 = existingCheckpoints.find((s: TaskStep) => s.step_index === 2 && s.status === 'completed' && s.result);
+    const checkpoint3 = existingCheckpoints.find((s: TaskStep) => s.step_index === 3 && s.status === 'completed' && s.result);
+    const checkpoint4 = existingCheckpoints.find((s: TaskStep) => s.step_index === 4 && s.status === 'completed' && s.result);
+
+    const reviewHistory: ReviewHistoryEntry[] = [];
+    const artifactVersions: ArtifactVersionRecord[] = [];
+
     try {
       // -----------------------------------------------------------------------
       // STAGE 1: SUSI (Manager / Planning)
@@ -209,23 +435,14 @@ export class MultiAgentOrchestrator {
       };
       steps.push(stage1Record);
 
-      const dbStep1 = await createTaskStep({
-        task_id: taskId,
-        step_index: 1,
-        action_type: 'MULTI_AGENT_PLAN',
-        title: stage1Record.title,
-        status: 'running',
-        started_at: new Date().toISOString(),
-      });
-      currentStepId = dbStep1.id;
-
-      await logAndEmit(
-        'SUSI',
-        'ALL',
-        'status',
-        `SUSI accepting task "${title}". Decomposing objective into coordinated multi-agent plan for SPY, EURO, and LEX...`,
-        stage1Record
+      const dbStep1 = await getOrCreatePipelineStep(
+        existingCheckpoints,
+        taskId,
+        1,
+        'MULTI_AGENT_PLAN',
+        stage1Record.title
       );
+      currentStepId = dbStep1.id;
 
       const susiPlanPrompt = `You are SUSI, the Master Orchestrator and Manager AI of the SUSI AI multi-agent platform.
 Deconstruct the following user goal into a strict 3-stage execution plan:
@@ -239,12 +456,38 @@ Context: ${scrubSensitiveData(JSON.stringify(context))}
 
 Respond in structured format with clear directives for each agent.`;
 
-      const planResult = await executeAiInference({
-        systemPrompt: 'You are SUSI, the executive manager of an autonomous multi-agent intelligence swarm.',
-        prompt: susiPlanPrompt,
-        temperature: 0.3,
-        signal: activeSignal,
-      });
+      let planResult: { text: string; provider: string; model: string };
+      if (checkpoint1 && (checkpoint1.result as Record<string, unknown>)?.plan) {
+        planResult = {
+          text: String((checkpoint1.result as Record<string, unknown>).plan),
+          provider: 'checkpoint',
+          model: 'checkpoint',
+        };
+        await logAndEmit(
+          'SUSI',
+          'ALL',
+          'status',
+          `SUSI resuming task "${title}" from Stage 1 checkpoint. Restored valid execution plan for SPY, EURO, and LEX.`,
+          stage1Record
+        );
+      } else {
+        await logAndEmit(
+          'SUSI',
+          'ALL',
+          'status',
+          `SUSI accepting task "${title}". Decomposing objective into coordinated multi-agent plan for SPY, EURO, and LEX...`,
+          stage1Record
+        );
+
+        planResult = await executeAiInference({
+          systemPrompt: 'You are SUSI, the executive manager of an autonomous multi-agent intelligence swarm.',
+          prompt: susiPlanPrompt,
+          temperature: 0.3,
+          signal: activeSignal,
+          preferredProvider: agentModelConfig.SUSI?.preferredProvider,
+          modelOverride: agentModelConfig.SUSI?.modelOverride,
+        });
+      }
 
       if (activeSignal.aborted) throw new Error('Pipeline cancelled during planning.');
 
@@ -284,40 +527,65 @@ Respond in structured format with clear directives for each agent.`;
       };
       steps.push(stage2Record);
 
-      const dbStep2 = await createTaskStep({
-        task_id: taskId,
-        step_index: 2,
-        action_type: 'MULTI_AGENT_RESEARCH',
-        title: stage2Record.title,
-        status: 'running',
-        started_at: new Date().toISOString(),
-      });
+      const dbStep2 = await getOrCreatePipelineStep(
+        existingCheckpoints,
+        taskId,
+        2,
+        'MULTI_AGENT_RESEARCH',
+        stage2Record.title
+      );
       currentStepId = dbStep2.id;
 
-      await logAndEmit(
-        'SPY',
-        'SUSI',
-        'status',
-        `SPY initiating genuine search and retrieval for "${title}"...`,
-        stage2Record
-      );
+      let spyResult: { text: string; provider: string; model: string };
+      let retrievalEvidence: ResearchRetrievalResult;
 
-      // 2.1 Genuine Technical Retrieval using researchRetrievalService
-      const retrievalEvidence: ResearchRetrievalResult = await researchRetrievalService.retrieveEvidence(
-        objective || title,
-        { signal: activeSignal, maxResults: 5 }
-      );
+      if (checkpoint2 && (checkpoint2.result as Record<string, unknown>)?.research) {
+        const storedSources = Array.isArray((checkpoint2.result as Record<string, unknown>).sources)
+          ? ((checkpoint2.result as Record<string, unknown>).sources as string[])
+          : [];
+        retrievalEvidence = {
+          query: objective || title,
+          sources: storedSources.map((u) => ({ title: u, url: u, snippet: '', sourceType: 'web' as const })),
+          toolStatus: ((checkpoint2.result as Record<string, unknown>).retrievalStatus as any) || 'retrieved',
+          retrievedAt: new Date().toISOString(),
+        };
+        spyResult = {
+          text: String((checkpoint2.result as Record<string, unknown>).research),
+          provider: 'checkpoint',
+          model: 'checkpoint',
+        };
+        await logAndEmit(
+          'SPY',
+          'SUSI',
+          'status',
+          `SPY restored genuine research findings from checkpoint (${storedSources.length} sources).`,
+          stage2Record
+        );
+      } else {
+        await logAndEmit(
+          'SPY',
+          'SUSI',
+          'status',
+          `SPY initiating genuine search and retrieval for "${title}"...`,
+          stage2Record
+        );
 
-      const verifiedSourcesText =
-        retrievalEvidence.sources.length > 0
-          ? retrievalEvidence.sources
-              .map((s, idx) => `[Source ${idx + 1}] ${s.title}\nURL: ${s.url}\nExcerpt: ${s.snippet}`)
-              .join('\n\n')
-          : `NOTICE: External research retrieval tool status: ${retrievalEvidence.toolStatus.toUpperCase()} (${
-              retrievalEvidence.diagnosticNotes || 'No live web results retrieved'
-            }). You must explicitly report that citations reflect base model training and live web citations are unavailable. Do not fabricate URLs.`;
+        // 2.1 Genuine Technical Retrieval using researchRetrievalService
+        retrievalEvidence = await researchRetrievalService.retrieveEvidence(
+          objective || title,
+          { signal: activeSignal, maxResults: 5 }
+        );
 
-      const spyResearchPrompt = `You are SPY, the Specialized Research & Technical Intelligence Agent of SUSI AI.
+        const verifiedSourcesText =
+          retrievalEvidence.sources.length > 0
+            ? retrievalEvidence.sources
+                .map((s, idx) => `[Source ${idx + 1}] ${s.title}\nURL: ${s.url}\nExcerpt: ${s.snippet}`)
+                .join('\n\n')
+            : `NOTICE: External research retrieval tool status: ${retrievalEvidence.toolStatus.toUpperCase()} (${
+                retrievalEvidence.diagnosticNotes || 'No live web results retrieved'
+              }). You must explicitly report that citations reflect base model training and live web citations are unavailable. Do not fabricate URLs.`;
+
+        const spyResearchPrompt = `You are SPY, the Specialized Research & Technical Intelligence Agent of SUSI AI.
 Your directive from SUSI:
 ${planResult.text}
 
@@ -341,13 +609,16 @@ Provide:
 2. Genuine Citations & Evidence (List only authentic URLs from above or state none)
 3. Technical Prerequisites & Dependencies`;
 
-      const spyResult = await executeAiInference({
-        systemPrompt:
-          'You are SPY, an elite technical intelligence AI agent. Strict factual accuracy. Never generate fictitious citations.',
-        prompt: spyResearchPrompt,
-        temperature: 0.2,
-        signal: activeSignal,
-      });
+        spyResult = await executeAiInference({
+          systemPrompt:
+            'You are SPY, an elite technical intelligence AI agent. Strict factual accuracy. Never generate fictitious citations.',
+          prompt: spyResearchPrompt,
+          temperature: 0.2,
+          signal: activeSignal,
+          preferredProvider: agentModelConfig.SPY?.preferredProvider,
+          modelOverride: agentModelConfig.SPY?.modelOverride,
+        });
+      }
 
       if (activeSignal.aborted) throw new Error('Pipeline cancelled during research.');
 
@@ -407,23 +678,14 @@ Provide:
       };
       steps.push(stage3Record);
 
-      const dbStep3 = await createTaskStep({
-        task_id: taskId,
-        step_index: 3,
-        action_type: 'MULTI_AGENT_ANALYSIS',
-        title: stage3Record.title,
-        status: 'running',
-        started_at: new Date().toISOString(),
-      });
-      currentStepId = dbStep3.id;
-
-      await logAndEmit(
-        'EURO',
-        'SPY',
-        'status',
-        `EURO analyzing SPY's research findings, testing for contradictions, edge cases, and architectural trade-offs...`,
-        stage3Record
+      const dbStep3 = await getOrCreatePipelineStep(
+        existingCheckpoints,
+        taskId,
+        3,
+        'MULTI_AGENT_ANALYSIS',
+        stage3Record.title
       );
+      currentStepId = dbStep3.id;
 
       const euroAnalysisPrompt = `You are EURO, the Senior Research Analysis & Insight Synthesis Agent of SUSI AI.
 You have received the following research intelligence from SPY:
@@ -444,13 +706,39 @@ Format response clearly:
 - Identified Risks & Mitigations
 - Actionable Blueprint for LEX`;
 
-      const euroResult = await executeAiInference({
-        systemPrompt:
-          'You are EURO, an analytical synthesis AI agent specializing in risk assessment, pattern detection, and blueprint architecture.',
-        prompt: euroAnalysisPrompt,
-        temperature: 0.2,
-        signal: activeSignal,
-      });
+      let euroResult: { text: string; provider: string; model: string };
+      if (checkpoint3 && (checkpoint3.result as Record<string, unknown>)?.analysis) {
+        euroResult = {
+          text: String((checkpoint3.result as Record<string, unknown>).analysis),
+          provider: 'checkpoint',
+          model: 'checkpoint',
+        };
+        await logAndEmit(
+          'EURO',
+          'SPY',
+          'status',
+          `EURO restored analytical synthesis & blueprint from checkpoint.`,
+          stage3Record
+        );
+      } else {
+        await logAndEmit(
+          'EURO',
+          'SPY',
+          'status',
+          `EURO analyzing SPY's research findings, testing for contradictions, edge cases, and architectural trade-offs...`,
+          stage3Record
+        );
+
+        euroResult = await executeAiInference({
+          systemPrompt:
+            'You are EURO, an analytical synthesis AI agent specializing in risk assessment, pattern detection, and blueprint architecture.',
+          prompt: euroAnalysisPrompt,
+          temperature: 0.2,
+          signal: activeSignal,
+          preferredProvider: agentModelConfig.EURO?.preferredProvider,
+          modelOverride: agentModelConfig.EURO?.modelOverride,
+        });
+      }
 
       if (activeSignal.aborted) throw new Error('Pipeline cancelled during analysis.');
 
@@ -494,25 +782,69 @@ Format response clearly:
       };
       steps.push(stage4Record);
 
-      const dbStep4 = await createTaskStep({
-        task_id: taskId,
-        step_index: 4,
-        action_type: 'MULTI_AGENT_EXECUTION',
-        title: stage4Record.title,
-        status: 'running',
-        started_at: new Date().toISOString(),
-      });
+      const dbStep4 = await getOrCreatePipelineStep(
+        existingCheckpoints,
+        taskId,
+        4,
+        'MULTI_AGENT_EXECUTION',
+        stage4Record.title
+      );
       currentStepId = dbStep4.id;
 
-      await logAndEmit(
-        'LEX',
-        'EURO',
-        'status',
-        `LEX building implementation deliverables based on EURO's blueprint...`,
-        stage4Record
+      const shouldApplyFiles = Boolean(
+        context.applyChanges || context.writeToDisk || context.executeFileChanges
       );
 
-      const lexExecutionPrompt = `You are LEX, the Lead Implementation & Execution Agent of SUSI AI.
+      let lexResult: { text: string; provider: string; model: string };
+      let artifacts: { filename: string; content: string; language?: string }[] = [];
+      let staticAnalysis = analyzeGeneratedArtifacts([]);
+      let fileResults: FileWriteResult[] = [];
+      let verifiedFilesCount = 0;
+
+      const cp4Result = checkpoint4?.result as Record<string, unknown> | undefined;
+      if (
+        checkpoint4 &&
+        cp4Result &&
+        Array.isArray(cp4Result.artifacts) &&
+        cp4Result.artifacts.length > 0 &&
+        (!shouldApplyFiles ||
+          Number(cp4Result.verifiedFilesCount || 0) ===
+            (Array.isArray(cp4Result.fileOperations) ? cp4Result.fileOperations.length : 0))
+      ) {
+        artifacts = cp4Result.artifacts as Array<{ filename: string; content: string; language?: string }>;
+        lexResult = {
+          text: String(cp4Result.execution || ''),
+          provider: 'checkpoint',
+          model: 'checkpoint',
+        };
+        fileResults = Array.isArray(cp4Result.fileOperations)
+          ? (cp4Result.fileOperations as FileWriteResult[])
+          : [];
+        verifiedFilesCount = Number(cp4Result.verifiedFilesCount || 0);
+        staticAnalysis = analyzeGeneratedArtifacts(artifacts);
+        artifactVersions.push({
+          version: 1,
+          artifacts: artifacts.map((a) => ({ ...a })),
+          createdBy: 'LEX',
+          createdAt: new Date().toISOString(),
+        });
+        await logAndEmit(
+          'LEX',
+          'SUSI',
+          'status',
+          `LEX restored ${artifacts.length} verified deliverable artifact(s) from Stage 4 checkpoint.`,
+          stage4Record
+        );
+      } else {
+        await logAndEmit(
+          'LEX',
+          'EURO',
+          'status',
+          `LEX building implementation deliverables based on EURO's blueprint...`,
+          stage4Record
+        );
+
+        const lexExecutionPrompt = `You are LEX, the Lead Implementation & Execution Agent of SUSI AI.
 EURO has provided the following execution blueprint:
 ----------------------------------------
 ${euroResult.text}
@@ -533,54 +865,59 @@ Provide:
 2. Complete Implementation Artifacts (Code / Config / Steps)
 3. Verification & Validation Steps`;
 
-      let lexResult = await executeAiInference({
-        systemPrompt:
-          'You are LEX, a lead implementation engineer and execution AI agent. Produce clean, production-grade code and solutions.',
-        prompt: lexExecutionPrompt,
-        temperature: 0.25,
-        signal: activeSignal,
-      });
+        lexResult = await executeAiInference({
+          systemPrompt:
+            'You are LEX, a lead implementation engineer and execution AI agent. Produce clean, production-grade code and solutions.',
+          prompt: lexExecutionPrompt,
+          temperature: 0.25,
+          signal: activeSignal,
+          preferredProvider: agentModelConfig.LEX?.preferredProvider,
+          modelOverride: agentModelConfig.LEX?.modelOverride,
+        });
 
-      if (activeSignal.aborted) throw new Error('Pipeline cancelled during execution.');
+        if (activeSignal.aborted) throw new Error('Pipeline cancelled during execution.');
 
-      // Extract artifacts from code blocks
-      const artifacts: { filename: string; content: string; language?: string }[] = [];
-      const codeBlockRegex = /```([a-zA-Z0-9_\-]+)?\n([\s\S]*?)```/g;
-      let match;
-      let artifactIndex = 1;
-      while ((match = codeBlockRegex.exec(lexResult.text)) !== null) {
-        const lang = match[1] || 'text';
-        const code = match[2];
-          const fileMatch = code.match(/^\/\/\s*File:\s*([^\r\n]+)/m);
-        const filename = fileMatch
-          ? fileMatch[1].trim()
-          : `deliverable_${artifactIndex}.${lang === 'typescript' || lang === 'tsx' ? 'tsx' : lang === 'json' ? 'json' : 'ts'}`;
-        artifacts.push({ filename, content: code, language: lang });
-        artifactIndex++;
-      }
-
-      // EURO's deterministic review gate: parse generated source before any disk write.
-      if (artifacts.length === 0) {
-        throw new Error('LEX produced no parseable file artifacts; refusing to report implementation success.');
-      }
-      let staticAnalysis = analyzeGeneratedArtifacts(artifacts);
-      const maxLexCorrectionPasses = 2;
-      let lexCorrectionPass = 0;
-
-      while (!staticAnalysis.passed && lexCorrectionPass < maxLexCorrectionPasses) {
-        lexCorrectionPass += 1;
-        await logAndEmit(
-          'EURO',
-          'LEX',
-          'status',
-          `EURO found static-analysis errors. Sending bounded correction pass ${lexCorrectionPass}/${maxLexCorrectionPasses} to LEX: ${staticAnalysis.summary}`,
-          stage3Record,
-          { correctionPass: lexCorrectionPass, diagnostics: staticAnalysis.diagnostics as unknown as Json }
+        // Extract artifacts from code blocks
+        artifacts = parseCodeArtifacts(
+          lexResult.text,
+          'LEX produced no parseable file artifacts; refusing to report implementation success.'
         );
 
-        const correction = await executeAiInference({
-          systemPrompt: 'You are LEX. Correct the supplied artifacts exactly. Return complete corrected files in fenced code blocks with // File: paths. Do not claim tests or builds were run.',
-          prompt: `EURO static-analysis findings (pass ${lexCorrectionPass}):
+        artifactVersions.push({
+          version: 1,
+          artifacts: artifacts.map((a) => ({ ...a })),
+          createdBy: 'LEX',
+          createdAt: new Date().toISOString(),
+        });
+
+        staticAnalysis = analyzeGeneratedArtifacts(artifacts);
+        reviewHistory.push({
+          version: 1,
+          stage: 'EURO_STATIC_ANALYSIS',
+          reviewer: 'EURO',
+          status: staticAnalysis.passed ? 'approved' : 'rejected',
+          summary: staticAnalysis.summary,
+          diagnostics: staticAnalysis.diagnostics,
+          timestamp: new Date().toISOString(),
+        });
+
+        const maxLexCorrectionPasses = 2;
+        let lexCorrectionPass = 0;
+
+        while (!staticAnalysis.passed && lexCorrectionPass < maxLexCorrectionPasses) {
+          lexCorrectionPass += 1;
+          await logAndEmit(
+            'EURO',
+            'LEX',
+            'status',
+            `EURO found static-analysis errors. Sending bounded correction pass ${lexCorrectionPass}/${maxLexCorrectionPasses} to LEX: ${staticAnalysis.summary}`,
+            stage3Record,
+            { correctionPass: lexCorrectionPass, diagnostics: staticAnalysis.diagnostics as unknown as Json }
+          );
+
+          const correction = await executeAiInference({
+            systemPrompt: 'You are LEX. Correct the supplied artifacts exactly. Return complete corrected files in fenced code blocks with // File: paths. Do not claim tests or builds were run.',
+            prompt: `EURO static-analysis findings (pass ${lexCorrectionPass}):
 ${JSON.stringify(staticAnalysis.diagnostics, null, 2)}
 
 Original objective: ${title} — ${objective}
@@ -589,68 +926,62 @@ Previous deliverables:
 ${lexResult.text}
 
 Return corrected complete artifacts only. Preserve every required file path and include the complete file contents.`,
-          temperature: 0.1,
-          signal: activeSignal,
-        });
-        if (activeSignal.aborted) throw new Error('Pipeline cancelled during LEX correction.');
-
-        lexResult = correction;
-        artifacts.length = 0;
-        artifactIndex = 1;
-        codeBlockRegex.lastIndex = 0;
-        while ((match = codeBlockRegex.exec(lexResult.text)) !== null) {
-          const lang = match[1] || 'text';
-          const code = match[2];
-          const fileMatch = code.match(/^\/\/\s*File:\s*([^\r\n]+)/m);
-          const filename = fileMatch
-            ? fileMatch[1].trim()
-            : `deliverable_${artifactIndex}.${lang === 'typescript' || lang === 'tsx' ? 'tsx' : lang === 'json' ? 'json' : 'ts'}`;
-          artifacts.push({ filename, content: code, language: lang });
-          artifactIndex++;
-        }
-
-        if (artifacts.length === 0) {
-          throw new Error(`LEX correction pass ${lexCorrectionPass} returned no parseable file artifacts.`);
-        }
-        staticAnalysis = analyzeGeneratedArtifacts(artifacts);
-      }
-
-      await logAndEmit(
-        'EURO',
-        'LEX',
-        staticAnalysis.passed ? 'result' : 'error',
-        `EURO static analysis: ${staticAnalysis.summary}`,
-        stage3Record,
-        { checked: staticAnalysis.checked, passed: staticAnalysis.passed, diagnostics: staticAnalysis.diagnostics as unknown as Json }
-      );
-
-      // Check whether actual workspace file writes were explicitly requested
-      const shouldApplyFiles = Boolean(
-        context.applyChanges || context.writeToDisk || context.executeFileChanges
-      );
-
-      const fileResults: FileWriteResult[] = [];
-      let verifiedFilesCount = 0;
-
-      if (shouldApplyFiles) {
-        if (typeof context.workspaceRoot !== 'string' || !context.workspaceRoot.trim()) {
-          throw new Error('Workspace file application requires an explicitly selected workspaceRoot; refusing to write into the server working directory.');
-        }
-        for (const art of artifacts) {
-          const writeRes = await workspaceFileWriter.writeFile(art.filename, art.content, {
-            workspaceRoot: context.workspaceRoot,
-            taskId,
-            userId: userId || undefined,
-            trustedApproval: context.trustedApproval as TrustedOverwriteApproval | undefined,
+            temperature: 0.1,
+            signal: activeSignal,
+            preferredProvider: agentModelConfig.LEX?.preferredProvider,
+            modelOverride: agentModelConfig.LEX?.modelOverride,
           });
-          fileResults.push(writeRes);
-          if (writeRes.verified) {
-            verifiedFilesCount++;
-          }
+          if (activeSignal.aborted) throw new Error('Pipeline cancelled during LEX correction.');
+
+          lexResult = correction;
+          artifacts = parseCodeArtifacts(
+            lexResult.text,
+            `LEX correction pass ${lexCorrectionPass} returned no parseable file artifacts.`
+          );
+          artifactVersions.push({
+            version: lexCorrectionPass + 1,
+            artifacts: artifacts.map((a) => ({ ...a })),
+            createdBy: 'LEX',
+            createdAt: new Date().toISOString(),
+          });
+          staticAnalysis = analyzeGeneratedArtifacts(artifacts);
+          reviewHistory.push({
+            version: lexCorrectionPass + 1,
+            stage: 'EURO_STATIC_ANALYSIS',
+            reviewer: 'EURO',
+            status: staticAnalysis.passed ? 'approved' : 'rejected',
+            summary: staticAnalysis.summary,
+            diagnostics: staticAnalysis.diagnostics,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        await logAndEmit(
+          'EURO',
+          'LEX',
+          staticAnalysis.passed ? 'result' : 'error',
+          `EURO static analysis: ${staticAnalysis.summary}`,
+          stage3Record,
+          { checked: staticAnalysis.checked, passed: staticAnalysis.passed, diagnostics: staticAnalysis.diagnostics as unknown as Json }
+        );
+
+        if (shouldApplyFiles) {
+          const resolvedWorkspaceRoot = (typeof context.workspaceRoot === 'string' && context.workspaceRoot.trim())
+            ? context.workspaceRoot.trim()
+            : workspaceFileWriter.getDefaultWorkspaceRoot();
+          const writeOutcome = await writeArtifactsToWorkspace(artifacts, {
+            workspaceRoot: resolvedWorkspaceRoot,
+            taskId,
+            userId,
+            trustedApproval: context.trustedApproval as TrustedOverwriteApproval | undefined,
+            issueOverwriteApproval,
+          });
+          fileResults = writeOutcome.fileResults;
+          verifiedFilesCount = writeOutcome.verifiedFilesCount;
         }
       }
 
-      let executionMode = shouldApplyFiles
+      let executionMode: 'artifacts_generated' | 'file_write_applied' | 'file_write_partial_or_rejected' = shouldApplyFiles
         ? verifiedFilesCount === fileResults.length && fileResults.length > 0
           ? 'file_write_applied'
           : 'file_write_partial_or_rejected'
@@ -710,14 +1041,13 @@ Return corrected complete artifacts only. Preserve every required file path and 
       };
       steps.push(stage5Record);
 
-      const dbStep5 = await createTaskStep({
-        task_id: taskId,
-        step_index: 5,
-        action_type: 'MULTI_AGENT_VERIFICATION',
-        title: stage5Record.title,
-        status: 'running',
-        started_at: new Date().toISOString(),
-      });
+      const dbStep5 = await getOrCreatePipelineStep(
+        existingCheckpoints,
+        taskId,
+        5,
+        'MULTI_AGENT_VERIFICATION',
+        stage5Record.title
+      );
       currentStepId = dbStep5.id;
 
       await logAndEmit(
@@ -770,6 +1100,8 @@ You MUST end your output with a strict JSON evaluation block in exactly this for
         prompt: susiVerifyPrompt,
         temperature: 0.1,
         signal: activeSignal,
+        preferredProvider: agentModelConfig.SUSI?.preferredProvider,
+        modelOverride: agentModelConfig.SUSI?.modelOverride,
       });
 
       if (activeSignal.aborted) throw new Error('Pipeline cancelled during verification.');
@@ -841,26 +1173,34 @@ ${artifacts.map((item) => `FILE: ${item.filename}\\n${item.content}`).join('\\n\
 Return the corrected complete files with their original paths.`,
           temperature: 0.1,
           signal: activeSignal,
+          preferredProvider: agentModelConfig.LEX?.preferredProvider,
+          modelOverride: agentModelConfig.LEX?.modelOverride,
         });
         if (activeSignal.aborted) throw new Error('Pipeline cancelled during SUSI-directed LEX correction.');
 
         lexResult = correction;
-        artifacts.length = 0;
-        artifactIndex = 1;
-        codeBlockRegex.lastIndex = 0;
-        while ((match = codeBlockRegex.exec(lexResult.text)) !== null) {
-          const lang = match[1] || 'text';
-          const code = match[2];
-          const fileMatch = code.match(/^\/\/\s*File:\s*([^\r\n]+)/m);
-          const filename = fileMatch ? fileMatch[1].trim() : `deliverable_${artifactIndex}.${lang === 'typescript' || lang === 'tsx' ? 'tsx' : lang === 'json' ? 'json' : 'ts'}`;
-          artifacts.push({ filename, content: code, language: lang });
-          artifactIndex += 1;
-        }
-        if (!artifacts.length) {
-          throw new Error(`LEX SUSI correction pass ${susiCorrectionPass} returned no complete file artifacts.`);
-        }
+        artifacts = parseCodeArtifacts(
+          lexResult.text,
+          `LEX SUSI correction pass ${susiCorrectionPass} returned no complete file artifacts.`
+        );
+        const nextVersion = artifactVersions.length + 1;
+        artifactVersions.push({
+          version: nextVersion,
+          artifacts: artifacts.map((a) => ({ ...a })),
+          createdBy: 'LEX',
+          createdAt: new Date().toISOString(),
+        });
 
         staticAnalysis = analyzeGeneratedArtifacts(artifacts);
+        reviewHistory.push({
+          version: nextVersion,
+          stage: 'EURO_STATIC_ANALYSIS',
+          reviewer: 'EURO',
+          status: staticAnalysis.passed ? 'approved' : 'rejected',
+          summary: staticAnalysis.summary,
+          diagnostics: staticAnalysis.diagnostics,
+          timestamp: new Date().toISOString(),
+        });
         await logAndEmit(
           'EURO',
           'LEX',
@@ -879,18 +1219,18 @@ Return the corrected complete files with their original paths.`,
         }
 
         if (shouldApplyFiles) {
-          fileResults.length = 0;
-          verifiedFilesCount = 0;
-          for (const art of artifacts) {
-            const writeRes = await workspaceFileWriter.writeFile(art.filename, art.content, {
-              workspaceRoot: context.workspaceRoot as string,
-              taskId,
-              userId: userId || undefined,
-              trustedApproval: context.trustedApproval as TrustedOverwriteApproval | undefined,
-            });
-            fileResults.push(writeRes);
-            if (writeRes.verified) verifiedFilesCount += 1;
-          }
+          const resolvedWorkspaceRoot = (typeof context.workspaceRoot === 'string' && context.workspaceRoot.trim())
+            ? context.workspaceRoot.trim()
+            : workspaceFileWriter.getDefaultWorkspaceRoot();
+          const writeOutcome = await writeArtifactsToWorkspace(artifacts, {
+            workspaceRoot: resolvedWorkspaceRoot,
+            taskId,
+            userId,
+            trustedApproval: context.trustedApproval as TrustedOverwriteApproval | undefined,
+            issueOverwriteApproval,
+          });
+          fileResults = writeOutcome.fileResults;
+          verifiedFilesCount = writeOutcome.verifiedFilesCount;
         }
         allRequestedFilesSucceeded = staticAnalysis.passed &&
           (!shouldApplyFiles || (verifiedFilesCount === fileResults.length && fileResults.length > 0));
@@ -933,12 +1273,31 @@ Revised files:
 ${artifacts.map((item) => `FILE: ${item.filename}\\n${item.content}`).join('\\n\\n')}`,
           temperature: 0.1,
           signal: activeSignal,
+          preferredProvider: agentModelConfig.EURO?.preferredProvider,
+          modelOverride: agentModelConfig.EURO?.modelOverride,
         });
         const euroReviewMatch = euroReview.text.match(/\{[\s\S]*"review"[\s\S]*\}/);
         let euroReviewPassed = false;
+        let euroReviewFindings = euroReview.text.slice(0, 500);
         if (euroReviewMatch) {
-          try { euroReviewPassed = JSON.parse(euroReviewMatch[0]).review === 'PASS'; } catch { euroReviewPassed = false; }
+          try {
+            const parsedEuro = JSON.parse(euroReviewMatch[0]);
+            euroReviewPassed = parsedEuro.review === 'PASS';
+            if (typeof parsedEuro.findings === 'string' && parsedEuro.findings.trim()) {
+              euroReviewFindings = parsedEuro.findings.trim();
+            }
+          } catch {
+            euroReviewPassed = false;
+          }
         }
+        reviewHistory.push({
+          version: artifactVersions.length,
+          stage: 'EURO_AI_RE_REVIEW',
+          reviewer: 'EURO',
+          status: euroReviewPassed ? 'approved' : 'rejected',
+          summary: euroReviewFindings,
+          timestamp: new Date().toISOString(),
+        });
         if (!euroReviewPassed) {
           parsedVerdict = { verdict: 'VERIFIED_FAIL', acceptanceCriteriaMet: false, evidenceCredible: false, auditNotes: `EURO re-review did not approve the correction: ${euroReview.text.slice(0, 500)}` };
           hasPassVerdict = false;
@@ -961,6 +1320,8 @@ Read-back verified: ${verifiedFilesCount}/${fileResults.length}
 Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCredible, fileOperationsVerified, auditNotes, executiveSummary.`,
           temperature: 0.1,
           signal: activeSignal,
+          preferredProvider: agentModelConfig.SUSI?.preferredProvider,
+          modelOverride: agentModelConfig.SUSI?.modelOverride,
         });
         parsedVerdict = null;
         try {
@@ -980,6 +1341,16 @@ Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCred
       const finalVerdictString: 'VERIFIED_PASS' | 'VERIFIED_FAIL' = isVerified ? 'VERIFIED_PASS' : 'VERIFIED_FAIL';
       const auditNotes = parsedVerdict?.auditNotes || (isVerified ? 'All criteria satisfied.' : 'Verification failed: missing, unsupported, or rejected criteria/evidence.');
       const executiveSummary = parsedVerdict?.executiveSummary || susiVerifyResult.text;
+
+      reviewHistory.push({
+        version: artifactVersions.length,
+        stage: 'SUSI_VERIFICATION',
+        reviewer: 'SUSI',
+        status: isVerified ? 'approved' : 'rejected',
+        summary: auditNotes,
+        diagnostics: parsedVerdict,
+        timestamp: new Date().toISOString(),
+      });
 
       stage5Record.status = isVerified ? 'completed' : 'failed';
       stage5Record.summary = isVerified
@@ -1036,6 +1407,8 @@ Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCred
         taskId,
         status: isVerified ? 'completed' : 'failed',
         steps,
+        reviewHistory,
+        artifactVersions,
         spyResearch: {
           findings: spyResult.text,
           sources: authenticSourceUrls,
@@ -1106,6 +1479,314 @@ Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCred
         steps,
         error: errorMsg,
       };
+    }
+  }
+
+  /**
+   * Feeds actual native workspace build/typecheck/test stdout, stderr, and exit_code into
+   * EURO for failure diagnosis -> LEX correction -> workspace write -> EURO AI re-review -> SUSI verification.
+   */
+  async reviewWorkspaceCheckAndCorrect(
+    input: WorkspaceCheckReviewInput
+  ): Promise<WorkspaceCheckReviewResult> {
+    const {
+      taskId,
+      title,
+      objective,
+      userId = null,
+      workspaceRoot,
+      checkResult,
+      applyChanges = true,
+      agentModels = {},
+      issueOverwriteApproval,
+      signal,
+    } = input;
+
+    let currentArtifacts = input.artifacts.map((a) => ({ ...a }));
+    const reviewHistory: ReviewHistoryEntry[] = [];
+    const scrubOutput = (text: string) => scrubSensitiveString(text || '').slice(0, 6000);
+
+    const runId = await createAgentRun(
+      taskId,
+      [
+        { step: 1, agent: 'EURO', role: 'Native Check Review' },
+        { step: 2, agent: 'LEX', role: 'Failure Correction' },
+        { step: 3, agent: 'EURO', role: 'Correction Re-Review' },
+        { step: 4, agent: 'SUSI', role: 'Final Check Verification' },
+      ],
+      userId
+    );
+    await updateAgentRun(runId, { status: 'running' });
+
+    const checkPassed = checkResult.exit_code === 0 && !checkResult.timed_out;
+    const formattedCheckOutput = [
+      `Command action: ${checkResult.action}`,
+      `Exit code: ${checkResult.exit_code ?? 'null'} (timed_out=${Boolean(checkResult.timed_out)})`,
+      `STDOUT:\n${scrubOutput(checkResult.stdout)}`,
+      `STDERR:\n${scrubOutput(checkResult.stderr)}`,
+    ].join('\n\n');
+
+    try {
+      await recordAgentMessage({
+        runId,
+        taskId,
+        fromAgent: 'SUSI',
+        toAgent: 'EURO',
+        type: 'assignment',
+        content: `EURO reviewing native workspace "${checkResult.action}" result (exit code ${checkResult.exit_code}).`,
+        metadata: { action: checkResult.action, exit_code: checkResult.exit_code },
+      });
+
+      const euroDiagResult = await executeAiInference({
+        systemPrompt:
+          'You are EURO, an independent software verification and architecture reviewer. Inspect real build/test command stdout, stderr, exit_code, and workspace artifacts. Never fabricate passes.',
+        prompt: `Task: ${title} — ${objective}
+Workspace root: ${workspaceRoot}
+
+Actual command execution output:
+${formattedCheckOutput}
+
+Current artifacts:
+${currentArtifacts.map((a) => `FILE: ${a.filename}\n${a.content}`).join('\n\n')}
+
+Identify concrete root causes if exit_code != 0 (or confirm clean execution if exit_code == 0), and specify exact code fixes needed.`,
+        temperature: 0.1,
+        signal,
+        preferredProvider: agentModels.EURO?.preferredProvider,
+        modelOverride: agentModels.EURO?.modelOverride,
+      });
+
+      reviewHistory.push({
+        version: 1,
+        stage: 'EURO_NATIVE_CHECK_REVIEW',
+        reviewer: 'EURO',
+        status: checkPassed ? 'approved' : 'rejected',
+        summary: scrubOutput(euroDiagResult.text).slice(0, 600),
+        diagnostics: {
+          action: checkResult.action,
+          exit_code: checkResult.exit_code,
+          timed_out: Boolean(checkResult.timed_out),
+        },
+        timestamp: new Date().toISOString(),
+      });
+
+      if (checkPassed) {
+        await updateAgentRun(runId, { status: 'completed', completed: true });
+        await recordAgentMessage({
+          runId,
+          taskId,
+          fromAgent: 'EURO',
+          toAgent: 'SUSI',
+          type: 'result',
+          content: `EURO confirmed "${checkResult.action}" passed (exit code 0): ${euroDiagResult.text.slice(0, 400)}`,
+        });
+        return {
+          success: true,
+          passed: true,
+          runId,
+          taskId,
+          reviewHistory,
+          artifacts: currentArtifacts,
+          verifiedFilesCount: 0,
+          euroDiagnosis: euroDiagResult.text,
+          susiVerification: {
+            verified: true,
+            verificationVerdict: 'VERIFIED_PASS',
+            auditNotes: `Native check "${checkResult.action}" exited 0 and EURO confirmed results.`,
+          },
+        };
+      }
+
+      // Check failed: route EURO diagnosis to LEX for bounded correction
+      await updateAgentRun(runId, { status: 'running' });
+      await recordAgentMessage({
+        runId,
+        taskId,
+        fromAgent: 'EURO',
+        toAgent: 'LEX',
+        type: 'handoff',
+        content: `EURO detected "${checkResult.action}" failure (exit code ${checkResult.exit_code}). Requesting LEX correction.`,
+      });
+
+      const lexFixResult = await executeAiInference({
+        systemPrompt:
+          'You are LEX. Fix the exact compiler, typecheck, or test failures reported in the command output. Return complete corrected files in fenced code blocks with // File: relative/path headers. Never claim checks re-ran.',
+        prompt: `Task: ${title} — ${objective}
+
+Native check failure:
+${formattedCheckOutput}
+
+EURO diagnosis:
+${euroDiagResult.text}
+
+Current files:
+${currentArtifacts.map((a) => `FILE: ${a.filename}\n${a.content}`).join('\n\n')}
+
+Return the complete corrected file(s) with their // File: path headers.`,
+        temperature: 0.1,
+        signal,
+        preferredProvider: agentModels.LEX?.preferredProvider,
+        modelOverride: agentModels.LEX?.modelOverride,
+      });
+
+      currentArtifacts = parseCodeArtifacts(
+        lexFixResult.text,
+        'LEX failed to produce corrected file artifacts for native check failure.'
+      );
+
+      const staticCheck = analyzeGeneratedArtifacts(currentArtifacts);
+      reviewHistory.push({
+        version: 2,
+        stage: 'EURO_STATIC_ANALYSIS',
+        reviewer: 'EURO',
+        status: staticCheck.passed ? 'approved' : 'rejected',
+        summary: staticCheck.summary,
+        diagnostics: staticCheck.diagnostics,
+        timestamp: new Date().toISOString(),
+      });
+
+      let fileOperations: FileWriteResult[] = [];
+      let verifiedFilesCount = 0;
+      if (applyChanges && staticCheck.passed) {
+        const writeOutcome = await writeArtifactsToWorkspace(currentArtifacts, {
+          workspaceRoot,
+          taskId,
+          userId,
+          issueOverwriteApproval,
+        });
+        fileOperations = writeOutcome.fileResults;
+        verifiedFilesCount = writeOutcome.verifiedFilesCount;
+      }
+
+      const filesSucceeded =
+        staticCheck.passed &&
+        (!applyChanges || (fileOperations.length > 0 && verifiedFilesCount === fileOperations.length));
+
+      await updateAgentRun(runId, { status: 'running' });
+      const euroReReviewResult = await executeAiInference({
+        systemPrompt:
+          'You are EURO, independent reviewer. Verify whether LEX’s corrected files directly resolve the reported command stderr/stdout errors. End with JSON {"review":"PASS"|"FAIL","findings":"..."}. Note that native checks must still be re-run by the user if exit verification is required.',
+        prompt: `Original failure output:
+${formattedCheckOutput}
+
+Previous EURO diagnosis:
+${euroDiagResult.text}
+
+Static analysis: ${staticCheck.summary}
+Files written to workspace: ${applyChanges ? `${verifiedFilesCount}/${fileOperations.length}` : 'not written'}
+
+Corrected files from LEX:
+${currentArtifacts.map((a) => `FILE: ${a.filename}\n${a.content}`).join('\n\n')}`,
+        temperature: 0.1,
+        signal,
+        preferredProvider: agentModels.EURO?.preferredProvider,
+        modelOverride: agentModels.EURO?.modelOverride,
+      });
+
+      const euroJsonMatch = euroReReviewResult.text.match(/\{[\s\S]*"review"[\s\S]*\}/);
+      let euroReReviewPassed = false;
+      let euroReReviewFindings = euroReReviewResult.text.slice(0, 500);
+      if (euroJsonMatch) {
+        try {
+          const parsed = JSON.parse(euroJsonMatch[0]);
+          euroReReviewPassed = parsed.review === 'PASS';
+          if (typeof parsed.findings === 'string' && parsed.findings.trim()) {
+            euroReReviewFindings = parsed.findings.trim();
+          }
+        } catch {
+          euroReReviewPassed = false;
+        }
+      }
+
+      reviewHistory.push({
+        version: 2,
+        stage: 'EURO_AI_RE_REVIEW',
+        reviewer: 'EURO',
+        status: euroReReviewPassed && filesSucceeded ? 'approved' : 'rejected',
+        summary: euroReReviewFindings,
+        timestamp: new Date().toISOString(),
+      });
+
+      const susiVerify = await executeAiInference({
+        systemPrompt:
+          'You are SUSI, final authority. Return one JSON object {"verdict":"VERIFIED_PASS"|"VERIFIED_FAIL","auditNotes":"..."}. Approve only if EURO re-review passed and files wrote cleanly.',
+        prompt: `Native check "${checkResult.action}" failed with exit_code ${checkResult.exit_code}.
+LEX produced ${currentArtifacts.length} file(s), staticAnalysis=${staticCheck.passed}, filesWritten=${verifiedFilesCount}/${fileOperations.length}.
+EURO re-review (${euroReReviewPassed ? 'PASS' : 'FAIL'}): ${euroReReviewFindings}`,
+        temperature: 0.1,
+        signal,
+        preferredProvider: agentModels.SUSI?.preferredProvider,
+        modelOverride: agentModels.SUSI?.modelOverride,
+      });
+
+      let susiPassed = false;
+      let auditNotes = euroReReviewFindings;
+      try {
+        const fenced = susiVerify.text.match(/```json\s*([\s\S]*?)\s*```/);
+        const raw = fenced?.[1] || susiVerify.text.match(/\{[\s\S]*"verdict"[\s\S]*\}/)?.[0];
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          susiPassed = parsed.verdict === 'VERIFIED_PASS';
+          if (typeof parsed.auditNotes === 'string' && parsed.auditNotes.trim()) {
+            auditNotes = parsed.auditNotes.trim();
+          }
+        }
+      } catch {
+        susiPassed = false;
+      }
+
+      const finalSuccess = Boolean(filesSucceeded && euroReReviewPassed && susiPassed);
+      reviewHistory.push({
+        version: 2,
+        stage: 'SUSI_VERIFICATION',
+        reviewer: 'SUSI',
+        status: finalSuccess ? 'approved' : 'rejected',
+        summary: auditNotes,
+        timestamp: new Date().toISOString(),
+      });
+
+      await updateAgentRun(runId, {
+        status: finalSuccess ? 'completed' : 'failed',
+        completed: true,
+      });
+      await recordAgentMessage({
+        runId,
+        taskId,
+        fromAgent: 'SUSI',
+        toAgent: 'ALL',
+        type: finalSuccess ? 'result' : 'error',
+        content: `Native check remediation ${finalSuccess ? 'COMPLETED' : 'FAILED'}: ${auditNotes}`,
+      });
+
+      return {
+        success: finalSuccess,
+        passed: finalSuccess,
+        runId,
+        taskId,
+        reviewHistory,
+        artifacts: currentArtifacts,
+        fileOperations: applyChanges ? fileOperations : undefined,
+        verifiedFilesCount,
+        euroDiagnosis: euroDiagResult.text,
+        euroReReview: euroReReviewResult.text,
+        susiVerification: {
+          verified: finalSuccess,
+          verificationVerdict: finalSuccess ? 'VERIFIED_PASS' : 'VERIFIED_FAIL',
+          auditNotes,
+        },
+      };
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      await updateAgentRun(runId, { status: 'failed', completed: true }).catch(() => {});
+      await recordAgentMessage({
+        runId,
+        taskId,
+        fromAgent: 'EURO',
+        toAgent: 'ALL',
+        type: 'error',
+        content: `Native check review failed: ${errorMsg}`,
+      }).catch(() => {});
+      throw err;
     }
   }
 }

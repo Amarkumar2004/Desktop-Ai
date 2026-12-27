@@ -49,6 +49,18 @@ export interface WorkerCtx {
   activityTimer: Phaser.Time.TimerEvent | null;
   interactionLocked: boolean;
 
+  // Work for the agent team
+  /** The team directs this character. Wandering and the seat status keep out of its way. */
+  onDuty: boolean;
+  /** Walks faster than when strolling. */
+  hurry: boolean;
+  /** What the character does at its workplace. */
+  workAnim: string | null;
+  /** Stands still because the boss is near. */
+  paused: boolean;
+  /** Set for the four agents: the task they are on, for the menu of the character. */
+  teamTask: { taskId: string | null; running: boolean } | null;
+
   // Task state
   _status: WorkerStatus;
   assignedRunId: string | null;

@@ -45,7 +45,7 @@ export function getAvailableProviders(): ProviderConfig[] {
       name: 'Google Gemini',
       apiKey: geminiKey,
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-      defaultModel: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+      defaultModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
     });
   }
 
@@ -102,6 +102,11 @@ export function getAvailableProviders(): ProviderConfig[] {
 }
 
 let providerDiscoveryCache: { expiresAt: number; providers: Array<ProviderConfig & { models: string[]; available: boolean; diagnostic?: string }> } | null = null;
+
+/** Clears cached provider discovery results so newly started daemons or keys are detected immediately. */
+export function clearProviderDiscoveryCache(): void {
+  providerDiscoveryCache = null;
+}
 
 /** Discover real models from configured cloud providers and the local Ollama daemon. */
 export async function discoverAvailableProviders(signal?: AbortSignal): Promise<Array<ProviderConfig & { models: string[]; available: boolean; diagnostic?: string }>> {
@@ -279,6 +284,27 @@ async function callGemini(
 
     if (!res.ok) {
       const errText = await res.text().catch(() => res.statusText);
+      // If temporary 503 high demand or 429 rate limit spike on primary model, fallback to gemini-3.5-flash-lite
+      if ((res.status === 503 || res.status === 429) && cleanModel !== 'gemini-3.5-flash-lite') {
+        try {
+          const fallbackUrl = `${provider.baseUrl}/models/gemini-3.5-flash-lite:generateContent?key=${provider.apiKey}`;
+          const fallbackRes = await fetch(fallbackUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: combinedSignal,
+          });
+          if (fallbackRes.ok) {
+            const fbData = await fallbackRes.json();
+            const fbText = fbData?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('');
+            if (fbText && fbText.trim()) {
+              return fbText.trim();
+            }
+          }
+        } catch {
+          // Ignore fallback error and throw original error
+        }
+      }
       throw new Error(`[Google Gemini] HTTP ${res.status}: ${errText.slice(0, 300)}`);
     }
 
@@ -365,6 +391,10 @@ export async function executeAiInference(options: AiInferenceOptions): Promise<A
   // Filter or prioritize providers based on preferredProvider option
   const candidates = [...allProviders];
   if (options.preferredProvider && options.preferredProvider !== 'auto') {
+    const hasPreferred = candidates.some((p) => p.id === options.preferredProvider);
+    if (!hasPreferred) {
+      errors.push(`[${options.preferredProvider}] Preferred provider is not available or not configured.`);
+    }
     candidates.sort((a, b) => {
       if (a.id === options.preferredProvider) return -1;
       if (b.id === options.preferredProvider) return 1;
@@ -382,7 +412,11 @@ export async function executeAiInference(options: AiInferenceOptions): Promise<A
       continue;
     }
 
-    const model = options.modelOverride || provider.defaultModel;
+    const applyModelOverride =
+      !options.preferredProvider ||
+      options.preferredProvider === 'auto' ||
+      provider.id === options.preferredProvider;
+    const model = (applyModelOverride ? options.modelOverride : undefined) || provider.defaultModel;
     const temp = options.temperature ?? 0.3;
 
     try {

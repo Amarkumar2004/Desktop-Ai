@@ -654,6 +654,10 @@ describe('NewsUserPrefs Storage & Filters', () => {
     expect(parsed[0].source).toBe('The Economic Times');
     expect(parsed[0].sourceUrl).toBe('https://economictimes.indiatimes.com');
     expect(parsed[0].summary).toBe('New chip fabrication facility approved in Gujarat.');
+
+    // Google puts the newspaper behind the headline. It says nothing about the story.
+    const [withPaper] = parseRssXml(mockXml.replace('Semiconductor Mission]]>', 'Semiconductor Mission - The Economic Times]]>'));
+    expect(withPaper.title).toBe('India Launches National Semiconductor Mission');
   });
 
   it('20. Cross-Tab Synchronization handles storage events for read, deleted, and bookmarked states', () => {

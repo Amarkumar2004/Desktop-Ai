@@ -1,6 +1,6 @@
 'use client';
 
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useId } from 'react';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -28,7 +28,9 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
     },
     ref
   ) => {
-    const inputId = id || name;
+    const ownId = useId();
+    const inputId = id ?? ownId;
+    const hintId = `${ownId}-hint`;
 
     return (
       <div className={`flex flex-col gap-1.5 w-full ${containerClassName}`}>
@@ -51,6 +53,8 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             name={name}
             disabled={disabled}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error || helperText ? hintId : undefined}
             className={`
               w-full text-xs font-medium text-stone-900 placeholder:text-stone-400 bg-white
               border rounded-xl transition-all duration-150 py-2.5 outline-none
@@ -73,11 +77,11 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           )}
         </div>
         {error ? (
-          <p className="text-[11px] font-medium text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
+          <p id={hintId} className="text-[11px] font-medium text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
             {error}
           </p>
         ) : helperText ? (
-          <p className="text-[11px] text-stone-500">{helperText}</p>
+          <p id={hintId} className="text-[11px] text-stone-500">{helperText}</p>
         ) : null}
       </div>
     );

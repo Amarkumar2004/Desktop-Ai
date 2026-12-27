@@ -64,6 +64,35 @@ export function makeAnims(
   }));
 }
 
+/** What a character does at its workplace. */
+export type WorkMove = "type" | "read" | "write" | "try" | "sit";
+
+/** Frames that show a character at work: row, first column, number of frames, frames per second. */
+const WORK_FRAMES: Record<string, readonly [number, number, number, number]> = {
+  "type-right": [9, 0, 12, 7],
+  "type-up": [9, 12, 12, 7],
+  "type-left": [9, 24, 12, 7],
+  "type-down": [9, 36, 12, 7],
+  "read-down": [7, 0, 12, 5],
+  "write-up": [13, 6, 6, 5],
+  "try-left": [13, 12, 6, 5],
+  "sit-right": [5, 0, 6, 4],
+  "sit-left": [5, 6, 6, 4],
+};
+
+/** The rows of a sheet that the walking, standing and working characters need. */
+export const USED_ROWS = [1, 2, ...new Set(Object.values(WORK_FRAMES).map(([row]) => row))];
+
+export function makeWorkAnims(spriteKey: string): AnimDef[] {
+  return Object.entries(WORK_FRAMES).map(([move, [row, column, count, frameRate]]) => ({
+    key: `${spriteKey}:${move}`,
+    start: row * SHEET_COLUMNS + column,
+    end: row * SHEET_COLUMNS + column + count - 1,
+    frameRate,
+    repeat: -1,
+  }));
+}
+
 // Boss anims (legacy format without spriteKey prefix for backward compat)
 function rowAnims(prefix: string, row: number, frameRate: number): AnimDef[] {
   return directions.map((dir, i) => ({

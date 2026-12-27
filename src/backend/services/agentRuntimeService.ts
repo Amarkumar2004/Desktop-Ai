@@ -1,4 +1,5 @@
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
 import type { Json, AgentRun, AgentMessage, AgentMemory } from '@/backend/types/database';
 import { scrubSensitiveString, scrubSensitiveData } from './credentialScrubber';
 
@@ -136,14 +137,99 @@ function persistLocalMessages(): void {
   } catch {}
 }
 
-// Initial hydration
+function getSusiDir(): string {
+  if (typeof window !== 'undefined') return '';
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const os = require('os');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    return path.join(process.env.LOCALAPPDATA || os.homedir(), '.susi');
+  } catch {
+    return '';
+  }
+}
+
+function loadDiskStore(): void {
+  if (typeof window !== 'undefined') return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const dir = getSusiDir();
+    if (!dir) return;
+    const storePath = path.join(dir, 'agent_runtime_store.json');
+    if (!fs.existsSync(storePath)) return;
+    const raw = fs.readFileSync(storePath, 'utf8');
+    if (!raw.trim()) return;
+    const data = JSON.parse(raw);
+    if (Array.isArray(data.runs)) {
+      data.runs.forEach((r: IsolatedAgentRun) => memoryAgentRuns.set(r.id, r));
+    }
+    if (data.messages && typeof data.messages === 'object') {
+      Object.entries(data.messages).forEach(([runId, msgs]) => {
+        memoryAgentMessages.set(runId, msgs as IsolatedAgentMessage[]);
+      });
+    }
+    if (data.memory && typeof data.memory === 'object') {
+      Object.entries(data.memory).forEach(([key, mem]) => {
+        memoryAgentMemory.set(key, mem as IsolatedAgentMemory);
+      });
+    }
+  } catch (err) {
+    console.warn('[agentRuntimeService] Could not load disk store:', err);
+  }
+}
+
+function persistDiskStore(): void {
+  if (typeof window !== 'undefined') return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const dir = getSusiDir();
+    if (!dir) return;
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    const storePath = path.join(dir, 'agent_runtime_store.json');
+    const runs = Array.from(memoryAgentRuns.values());
+    const messages: Record<string, IsolatedAgentMessage[]> = {};
+    memoryAgentMessages.forEach((msgs, runId) => {
+      messages[runId] = msgs;
+    });
+    const memory: Record<string, IsolatedAgentMemory> = {};
+    memoryAgentMemory.forEach((mem, key) => {
+      memory[key] = mem;
+    });
+    const payload = JSON.stringify({ runs, messages, memory }, null, 2);
+    try {
+      const tempPath = `${storePath}.tmp.${Date.now()}`;
+      fs.writeFileSync(tempPath, payload, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tempPath, storePath);
+    } catch {
+      fs.writeFileSync(storePath, payload, { encoding: 'utf8', mode: 0o600 });
+    }
+  } catch (err) {
+    console.warn('[agentRuntimeService] Failed to persist disk store:', err);
+  }
+}
+
+// Initial hydration from client local storage or desktop disk store
 hydrateLocalStores();
+loadDiskStore();
 
 /**
  * Returns authenticated Supabase client context.
  * In anonymous/unauthenticated mode, returns null so data remains strictly local to this installation.
  */
 async function getAuthenticatedContext() {
+  const serverCtx = getActiveServerSupabaseContext();
+  if (serverCtx) {
+    return serverCtx;
+  }
   if (!isSupabaseConfigured()) return null;
   const supabase = createClient();
   if (!supabase) return null;
@@ -159,11 +245,22 @@ async function getAuthenticatedContext() {
   }
 }
 
+function generateUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 /**
  * Creates an agent run. Persists to Supabase if authenticated, or keeps strictly local to this installation if anonymous.
  */
 export async function createAgentRun(taskId: string, plan: Json = [], ownerId?: string | null): Promise<string> {
-  const runId = `run_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const runId = generateUuid();
   const now = new Date().toISOString();
   const currentInstallation = getVerifiedInstallationId();
 
@@ -204,6 +301,7 @@ export async function createAgentRun(taskId: string, plan: Json = [], ownerId?: 
 
   memoryAgentRuns.set(newRun.id, newRun);
   persistLocalRuns();
+  persistDiskStore();
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('susi-agent-run-updated', { detail: { run: newRun } }));
@@ -271,6 +369,7 @@ export async function updateAgentRun(
 
   memoryAgentRuns.set(runId, updated);
   persistLocalRuns();
+  persistDiskStore();
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('susi-agent-run-updated', { detail: { run: updated } }));
@@ -289,7 +388,7 @@ export async function recordAgentMessage(input: {
   content: string;
   metadata?: Json;
 }): Promise<AgentMessage> {
-  const msgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const msgId = generateUuid();
   const now = new Date().toISOString();
   const currentInstallation = getVerifiedInstallationId();
 
@@ -338,6 +437,7 @@ export async function recordAgentMessage(input: {
   existingList.push(newMsg);
   memoryAgentMessages.set(input.runId, existingList);
   persistLocalMessages();
+  persistDiskStore();
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('susi-agent-message-added', { detail: { message: newMsg } }));
@@ -409,6 +509,125 @@ export async function getAgentRunsForTask(taskId: string): Promise<AgentRun[]> {
 }
 
 /**
+ * Retrieves recent agent runs with caller/installation isolation.
+ */
+export async function getRecentAgentRuns(options?: {
+  userId?: string;
+  limit?: number;
+  matchesOwner?: (ownerId: string | null | undefined, installationId?: string) => boolean;
+}): Promise<AgentRun[]> {
+  const limit = options?.limit ?? 20;
+  const authCtx = await getAuthenticatedContext();
+  if (authCtx) {
+    const { data, error } = await authCtx.supabase
+      .from('agent_runs')
+      .select('*')
+      .eq('user_id', authCtx.userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      throw new Error(`Failed to retrieve agent runs from database: ${error.message} (${error.code})`);
+    }
+    if (data) {
+      data.forEach((r: AgentRun) => memoryAgentRuns.set(r.id, r));
+      return data;
+    }
+    return [];
+  }
+
+  const currentInstallation = getVerifiedInstallationId();
+  return Array.from(memoryAgentRuns.values())
+    .filter((r) => {
+      const installationMatch = !r.installation_id || r.installation_id === currentInstallation;
+      if (!installationMatch) return false;
+      if (options?.matchesOwner) {
+        return options.matchesOwner(r.user_id, r.installation_id);
+      }
+      return !options?.userId || r.user_id === options.userId;
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, limit);
+}
+
+const activeRecoveryClaims = new Set<string>();
+
+/**
+ * Atomically claims a stale non-terminal agent run so concurrent recovery triggers cannot
+ * start duplicate resume executions. Returns true only to the single caller that transitions the run.
+ */
+export async function claimStaleAgentRun(
+  runId: string,
+  staleBeforeIso: string,
+  nextStatus: AgentRun['status'] = 'failed'
+): Promise<boolean> {
+  if (activeRecoveryClaims.has(runId)) {
+    return false;
+  }
+  activeRecoveryClaims.add(runId);
+
+  try {
+    const now = new Date().toISOString();
+    const staleMs = new Date(staleBeforeIso).getTime();
+    const currentInstallation = getVerifiedInstallationId();
+
+    const authCtx = await getAuthenticatedContext();
+    if (authCtx) {
+      const { data, error } = await authCtx.supabase
+        .from('agent_runs')
+        .update({
+          status: nextStatus,
+          updated_at: now,
+          completed_at: now,
+        })
+        .eq('id', runId)
+        .eq('user_id', authCtx.userId)
+        .in('status', ['queued', 'planning', 'running'])
+        .lte('updated_at', staleBeforeIso)
+        .select('*');
+
+      if (error || !data || data.length === 0) {
+        return false;
+      }
+
+      const claimedRow = data[0] as AgentRun;
+      memoryAgentRuns.set(runId, {
+        ...claimedRow,
+        installation_id: currentInstallation,
+      });
+      persistLocalRuns();
+      persistDiskStore();
+      return true;
+    }
+
+    const existing = memoryAgentRuns.get(runId);
+    if (!existing) return false;
+    if (existing.installation_id && existing.installation_id !== currentInstallation) {
+      return false;
+    }
+    if (!['queued', 'planning', 'running'].includes(existing.status)) {
+      return false;
+    }
+    if (new Date(existing.updated_at).getTime() > staleMs) {
+      return false;
+    }
+
+    const updated: IsolatedAgentRun = {
+      ...existing,
+      status: nextStatus,
+      updated_at: now,
+      completed_at: now,
+    };
+    memoryAgentRuns.set(runId, updated);
+    persistLocalRuns();
+    persistDiskStore();
+    return true;
+  } finally {
+    activeRecoveryClaims.delete(runId);
+  }
+}
+
+/**
  * Retrieves all messages for a specific run.
  */
 export async function getAgentMessages(runId: string): Promise<AgentMessage[]> {
@@ -446,7 +665,7 @@ export async function saveAgentMemory(agentId: WorkforceAgentId, memoryKey: stri
 
   const memKey = `${currentInstallation}_${agentId}_${memoryKey}`;
   const memItem: IsolatedAgentMemory = {
-    id: `mem_${Date.now()}`,
+    id: generateUuid(),
     user_id: null,
     agent_id: agentId,
     memory_key: memoryKey,
@@ -474,6 +693,7 @@ export async function saveAgentMemory(agentId: WorkforceAgentId, memoryKey: stri
   }
 
   memoryAgentMemory.set(memKey, memItem);
+  persistDiskStore();
   return true;
 }
 

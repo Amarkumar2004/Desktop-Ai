@@ -6,9 +6,12 @@ import {
   saveStoredProviderConnections,
   getStoredProviderConnections,
   hydrateSecureCredentials,
-  STORAGE_KEY_PROVIDERS,
+  setBrowserProviderOwner,
 } from '@/lib/ai/providerVault';
 import type { ProviderConnectionMetadata } from '@/types/aiProviders';
+
+const rpc = vi.hoisted(() => vi.fn());
+vi.mock('@/backend/supabase/client', () => ({ createClient: () => ({ rpc }) }));
 
 describe('Windows Credential Manager Integration (P0 Verification)', () => {
   const mockCredStore = new Map<string, string>();
@@ -17,6 +20,7 @@ describe('Windows Credential Manager Integration (P0 Verification)', () => {
   beforeEach(() => {
     mockCredStore.clear();
     storageMock.clear();
+    rpc.mockReset();
 
     const localStorageMock = {
       getItem: (k: string) => storageMock.get(k) || null,
@@ -39,6 +43,8 @@ describe('Windows Credential Manager Integration (P0 Verification)', () => {
     (globalThis as any).CustomEvent = class CustomEvent {
       constructor(public type: string, public detail?: any) {}
     };
+
+    setBrowserProviderOwner(null);
 
     // Mock Tauri IPC bridge
     (window as any).__TAURI__ = {
@@ -100,77 +106,62 @@ describe('Windows Credential Manager Integration (P0 Verification)', () => {
     expect(mockCredStore.has('susi-ai:conn_to_delete')).toBe(false);
   });
 
-  it('4. saveStoredProviderConnections awaits persistence and throws explicitly on write failure', async () => {
-    // Simulate Credential Manager write failure
-    (window as any).__TAURI__.invoke = vi.fn().mockRejectedValue(new Error('Access Denied to Credential Store'));
+  const connection: ProviderConnectionMetadata = {
+    id: 'conn-account',
+    workspaceId: '',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
+    maskedKeySuffix: '1234',
+    rawKey: 'fake-test-secret-1234',
+    selectedModel: 'gpt-4o',
+    availableModels: ['gpt-4o'],
+    status: 'connected',
+    capabilities: { voice: true, chat: true, code: true },
+    createdAt: '2026-12-17T00:00:00Z',
+  };
 
-    const mockConn: ProviderConnectionMetadata = {
-      id: 'conn_fail_test',
-      workspaceId: 'default',
-      provider: 'openai',
-      providerLabel: 'OpenAI Test',
-      maskedKeySuffix: '••••1234',
-      rawKey: 'sk-test-failing-key',
-      selectedModel: 'gpt-4o',
-      availableModels: [],
-      status: 'connected',
-      capabilities: { voice: true, chat: true, code: true },
-      createdAt: new Date().toISOString(),
-    };
+  it('saves and restores database keys for the same account only', async () => {
+    const rows = new Map<string, { revision: string; connections: ProviderConnectionMetadata[] }>();
+    rpc.mockImplementation(async (command, args) => {
+      if (command === 'read_provider_connections') {
+        return { data: rows.get(args.p_owner) ?? { revision: '', connections: [] } };
+      }
+      rows.set(args.p_owner, { revision: '1', connections: args.p_connections });
+      return { data: '1' };
+    });
 
-    await expect(saveStoredProviderConnections([mockConn])).rejects.toThrow();
+    setBrowserProviderOwner('account-a');
+    await hydrateSecureCredentials();
+    await saveStoredProviderConnections([connection], 'account-a');
+    expect(storageMock.size).toBe(0);
+    setBrowserProviderOwner('account-b');
+    expect(await hydrateSecureCredentials()).toEqual([]);
+    await expect(saveStoredProviderConnections([connection], 'account-a')).rejects.toThrow();
+    setBrowserProviderOwner(null);
+    expect(getStoredProviderConnections()).toEqual([]);
+    setBrowserProviderOwner('account-a');
+    expect(await hydrateSecureCredentials()).toEqual([connection]);
+    await saveStoredProviderConnections([], 'account-a');
+    expect(rows.get('account-a')?.connections).toEqual([]);
   });
 
-  it('5. Verifies plaintext API keys are NEVER saved to localStorage', async () => {
-    const mockConn: ProviderConnectionMetadata = {
-      id: 'conn_openai_secure',
-      workspaceId: 'default',
-      provider: 'openai',
-      providerLabel: 'OpenAI Secure',
-      maskedKeySuffix: '••••8888',
-      rawKey: 'sk-proj-SUPER_CONFIDENTIAL_KEY_NEVER_LEAK',
-      selectedModel: 'gpt-4o',
-      availableModels: [],
-      status: 'connected',
-      capabilities: { voice: true, chat: true, code: true },
-      createdAt: new Date().toISOString(),
-    };
-
-    await saveStoredProviderConnections([mockConn]);
-
-    const storedRaw = localStorage.getItem(STORAGE_KEY_PROVIDERS);
-    expect(storedRaw).toBeDefined();
-    // Raw secret must NOT be in persistent storage
-    expect(storedRaw).not.toContain('SUPER_CONFIDENTIAL_KEY_NEVER_LEAK');
-    // But metadata is saved
-    expect(storedRaw).toContain('OpenAI Secure');
-    // Secret was persisted in Windows Credential Manager
-    expect(mockCredStore.get('susi-ai:conn_openai_secure')).toBe('sk-proj-SUPER_CONFIDENTIAL_KEY_NEVER_LEAK');
+  it('ignores an in-flight credential read after switching accounts', async () => {
+    let finish: (value: unknown) => void = () => {};
+    rpc.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    setBrowserProviderOwner('account-a');
+    const reading = hydrateSecureCredentials();
+    setBrowserProviderOwner('account-b');
+    finish({ data: { revision: '1', connections: [connection] } });
+    expect(await reading).toEqual([]);
+    expect(getStoredProviderConnections()).toEqual([]);
   });
 
-  it('6. Credentials survive application restart and are rehydrated from Windows Credential Manager', async () => {
-    const mockConn: ProviderConnectionMetadata = {
-      id: 'conn_restart_test',
-      workspaceId: 'default',
-      provider: 'google_gemini',
-      providerLabel: 'Google Gemini',
-      maskedKeySuffix: '••••5555',
-      rawKey: 'AIzaSy_RESTART_PERSISTENCE_SECRET',
-      selectedModel: 'gemini-1.5-pro',
-      availableModels: [],
-      status: 'connected',
-      capabilities: { voice: true, chat: true, code: true },
-      createdAt: new Date().toISOString(),
-    };
-
-    await saveStoredProviderConnections([mockConn]);
-
-    // Simulate complete browser restart by reloading storage without in-memory rawKey
-    const connectionsBeforeHydrate = getStoredProviderConnections();
-    expect(connectionsBeforeHydrate[0].rawKey).toBe('AIzaSy_RESTART_PERSISTENCE_SECRET');
-
-    // Simulate fresh window/restart
-    const rehydrated = await hydrateSecureCredentials();
-    expect(rehydrated[0].rawKey).toBe('AIzaSy_RESTART_PERSISTENCE_SECRET');
+  it('reports a database save failure without publishing the credential', async () => {
+    setBrowserProviderOwner('account-a');
+    rpc.mockResolvedValueOnce({ data: { revision: '', connections: [] } });
+    await hydrateSecureCredentials();
+    rpc.mockResolvedValueOnce({ error: { code: '42501' } });
+    await expect(saveStoredProviderConnections([connection], 'account-a')).rejects.toThrow();
+    expect(getStoredProviderConnections()).toEqual([]);
   });
 });

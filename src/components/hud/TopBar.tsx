@@ -14,10 +14,25 @@ interface TopBarProps {
   onSeatClick?: (seatId: string) => void;
 }
 
+function isSeatActive(status: SeatState["status"]): boolean {
+  return (
+    status === "running" ||
+    status === "returning" ||
+    status === "working" ||
+    status === "reviewing"
+  );
+}
+
 function seatDotColor(seat: SeatState): string {
   if (!seat.assigned) return "gray";
-  if (seat.status === "running" || seat.status === "returning") return "yellow";
-  if (seat.status === "failed") return "red";
+  if (
+    isSeatActive(seat.status) ||
+    seat.status === "queued" ||
+    seat.status === "waiting"
+  ) {
+    return "yellow";
+  }
+  if (seat.status === "failed" || seat.status === "interrupted") return "red";
   return "green";
 }
 
@@ -45,18 +60,20 @@ export default function TopBar({
             key={seat.seatId}
             type="button"
             className={`topbar-agent-pill ${
-              seat.status === "running" || seat.status === "returning"
-                ? "topbar-agent-pill--active"
-                : ""
+              isSeatActive(seat.status) ? "topbar-agent-pill--active" : ""
             }`}
             onClick={() => onSeatClick?.(seat.seatId)}
-            title={`${seat.label} — ${seat.status}`}
+            title={`${seat.label} — ${seat.status === "empty" ? "free" : seat.status}${typeof seat.progress === "number" ? ` (${seat.progress}%)` : ""}${seat.taskSnippet && seat.status !== "empty" ? ` · ${seat.taskSnippet}` : ""}${seat.updatedAt ? ` · ${new Date(seat.updatedAt).toLocaleTimeString()}` : ""}`}
           >
             <div className="topbar-agent-pill__avatar">
               <CharacterPortrait spritePath={seat.spritePath} name={seat.label} />
             </div>
             <span className="topbar-agent-pill__name">{seat.label}</span>
-            <span className={`pixel-dot pixel-dot--${seatDotColor(seat)}`} />
+            {isSeatActive(seat.status) && typeof seat.progress === "number" ? (
+              <span className="topbar-agent-pill__percent">{Math.round(seat.progress)}%</span>
+            ) : (
+              <span className={`pixel-dot pixel-dot--${seatDotColor(seat)}`} />
+            )}
           </button>
         ))}
         {assignedSeats.length === 0 && (

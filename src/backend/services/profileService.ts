@@ -1,5 +1,10 @@
 import type { Profile } from '../types/database';
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
+
+function getSupabaseClient() {
+  return getActiveServerSupabaseContext()?.supabase ?? createClient();
+}
 
 const DEFAULT_PROFILE: Profile = {
   id: 'local-user',
@@ -18,7 +23,7 @@ const DEFAULT_PROFILE: Profile = {
  */
 export async function getProfileById(userId: string): Promise<Profile | null> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('profiles')
@@ -41,6 +46,26 @@ export async function getProfileById(userId: string): Promise<Profile | null> {
 }
 
 /**
+ * Retrieves the currently authenticated user's profile.
+ */
+export async function getCurrentProfile(): Promise<Profile | null> {
+  if (!isSupabaseConfigured()) {
+    return DEFAULT_PROFILE;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+
+  try {
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) return null;
+    return await getProfileById(user.id);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Updates an existing user profile in Supabase.
  */
 export async function updateProfile(
@@ -48,7 +73,7 @@ export async function updateProfile(
   updates: Partial<Profile>
 ): Promise<Profile> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('profiles')
@@ -76,7 +101,7 @@ export async function upsertProfile(
   profile: Partial<Profile> & { id: string }
 ): Promise<Profile> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('profiles')

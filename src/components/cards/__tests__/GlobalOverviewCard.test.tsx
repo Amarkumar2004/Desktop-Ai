@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import GlobalOverviewCard, { MapPinSymbol } from '../GlobalOverviewCard';
-import { CountryHighlight } from '@/lib/countryDetection';
+import GlobalOverviewCard from '../GlobalOverviewCard';
+import { MapPinSymbol, placeMarks } from '../NewsMap';
+import { COUNTRY_REGISTRY, type CountryHighlight } from '@/lib/countryDetection';
 
 describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
   it('MapPinSymbol renders the exact teardrop pin SVG path and center dots', () => {
@@ -97,12 +98,10 @@ describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
     expect(markup).not.toContain('r="3.5" fill="#F97316"');
     expect(markup).not.toContain('r="2.5" fill="#0284C7"');
 
-    // Retains country pill badge hovering right above the pin
-    expect(markup).toContain('transform="translate(0, -14)"');
-    expect(markup).toContain('IN');
-    expect(markup).toContain('5');
-    expect(markup).toContain('US');
-    expect(markup).toContain('12');
+    // Each pin has a pill with the country and its number of stories, and says the same to a screen reader
+    expect(markup).toMatch(/>IN<\/text><text[^>]*>5<\/text>/);
+    expect(markup).toMatch(/>US<\/text><text[^>]*>12<\/text>/);
+    expect(markup).toContain('aria-label="United States, 12 stories"');
 
     // Retains glowing beacon for countries with new articles
     expect(markup).toContain('animate-ping');
@@ -168,5 +167,41 @@ describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
     // Selection dashed halo on the selected hotspot
     expect(markup).toContain('stroke-dasharray="3 2"');
     expect(markup).toContain('country-spot-JP');
+  });
+
+  const spot = (code: string, articleCount: number): CountryHighlight => {
+    const { code3, name, flag, x, y } = COUNTRY_REGISTRY[code];
+    return { code, code3, name, flag, x, y, articleCount, recentHeadlines: [], hasNewArticles: false };
+  };
+  const EUROPE_AND_ASIA = ['UA', 'RU', 'DE', 'FR', 'GB', 'IT', 'PL', 'CH', 'IL', 'PS', 'LB', 'SY', 'IR', 'SA', 'AE', 'IN', 'PK', 'BD', 'CN', 'JP'];
+
+  it('joins only countries that share a story, from pin to pin', () => {
+    const link = (from: string, to: string) => ({ from, to, storyCount: 2, headlines: ['One story about both'] });
+    const markup = renderToStaticMarkup(
+      <GlobalOverviewCard highlightedCountries={[spot('IN', 9), spot('US', 7), spot('RU', 5), spot('UA', 4)]} countryLinks={[link('RU', 'UA'), link('CU', 'US')]} />
+    );
+    // India and the United States have the most stories, but none together. Cuba has no pin.
+    expect([...markup.matchAll(/data-news-link="([^"]+)"/g)].map(([, pair]) => pair)).toEqual(['RU-UA']);
+    const [, startX, startY, endX, endY] = markup.match(/<path d="M ([\d.]+) ([\d.]+) Q \S+ \S+ ([\d.]+) ([\d.]+)"/)!;
+    for (const [code, x, y] of [['RU', startX, startY], ['UA', endX, endY]]) {
+      const pin = markup.slice(markup.indexOf(`id="country-spot-${code}"`));
+      expect(pin).toContain(`translate(${x} ${y})`);
+    }
+  });
+
+  it.each([['the card', 278, false], ['a phone', 340, false], ['the large window', 1040, true]] as const)('keeps pins and labels apart in %s', (_, width, large) => {
+    const unit = 800 / width;
+    const marks = placeMarks(EUROPE_AND_ASIA.map((code, index) => spot(code, 30 - index)), unit, large);
+    const pins = marks.filter(({ isPin }) => isPin);
+    const boxes = pins.flatMap(({ code, mapX, mapY, label }) => [
+      { code, left: mapX - 3 * unit, right: mapX + 3 * unit, top: mapY - 10 * unit, bottom: mapY },
+      ...(label ? [{ code: `${code} label`, left: label.x - label.width / 2, right: label.x + label.width / 2, top: label.y - 4 * unit, bottom: label.y + 4 * unit }] : []),
+    ]);
+    const clashes = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom && b.code.endsWith('label')).map((b) => `${a.code} / ${b.code}`));
+    expect(clashes).toEqual([]);
+    expect(marks).toHaveLength(EUROPE_AND_ASIA.length);
+    // The country with the most stories stays where it is, and most pins can be read.
+    expect(pins.find(({ code }) => code === 'UA')?.isDisplaced).toBe(false);
+    expect(pins.filter(({ label }) => label).length).toBeGreaterThan(pins.length / 2);
   });
 });

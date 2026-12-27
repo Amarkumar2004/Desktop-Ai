@@ -1,12 +1,14 @@
 {
   "name": "ai",
-  "version": "0.1.0",
+  "version": "0.1.22",
   "private": true,
   "scripts": {
     "dev": "tsx server.ts",
     "dev:next": "next dev",
     "build": "next build",
     "start": "next start",
+    "desktop:build": "tauri build --bundles msi",
+    "desktop:stage": "node scripts/stage-desktop.mjs",
     "lint": "eslint",
     "test": "vitest run"
   },

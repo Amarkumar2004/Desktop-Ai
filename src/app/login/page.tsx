@@ -1,9 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Mail, ArrowRight } from 'lucide-react';
+import { safeAuthRedirect } from '@/lib/auth/redirect';
+import { signInWithGoogleOnDesktop } from '@/lib/desktop/googleSignIn';
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { useSearchParams } from 'next/navigation';
+import { Mail, ArrowRight, ShieldAlert, Monitor } from 'lucide-react';
 import AuthCardLayout from '@/components/account/AuthCardLayout';
 import Input from '@/components/account/ui/Input';
 import PasswordField from '@/components/account/ui/PasswordField';
@@ -11,20 +14,35 @@ import Button from '@/components/account/ui/Button';
 import Alert from '@/components/account/ui/Alert';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useToast } from '@/lib/toast/ToastContext';
+import { createClient as createSupabaseClient } from '@/backend/supabase/client';
 
-export default function LoginPage() {
-  const router = useRouter();
-  const { login } = useAuth();
-  const { success, error: toastError } = useToast();
+function LoginForm() {
+  const searchParams = useSearchParams();
+  const nextUrl = safeAuthRedirect(searchParams.get('next'));
+  const { login, isConfigured } = useAuth();
+  const { error: toastError } = useToast();
 
-  const [email, setEmail] = useState('alex.rivera@susi.ai');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
 
   const [isLoading, setIsLoading] = useState(false);
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
-  const [generalError, setGeneralError] = useState('');
+  const [generalError, setGeneralError] = useState(searchParams.has('authError') ? 'Sign-in could not be completed. Try again.' : '');
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [waitingForGoogle, setWaitingForGoogle] = useState(false);
+  const pendingGoogle = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pendingGoogle.current?.abort(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/auth/providers', { signal: controller.signal })
+      .then(async (response) => { if (response.ok) setGoogleEnabled((await response.json()).google === true); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,12 +55,12 @@ export default function LoginPage() {
     if (!email.trim()) {
       setEmailError('Please enter your work email address.');
       hasErr = true;
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setEmailError('Please enter a valid email address.');
       hasErr = true;
     }
 
-    if (!password && email !== 'alex.rivera@susi.ai') {
+    if (!password) {
       setPasswordError('Please enter your password.');
       hasErr = true;
     }
@@ -51,13 +69,13 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
-      const res = await login(email, password);
+      const res = await login(email.trim(), password);
       if (res.success) {
-        success('Welcome back!', `Signed in as ${email}`);
-        router.push('/');
+        window.location.replace(nextUrl);
       } else {
-        setGeneralError(res.error || 'Authentication failed. Please check your credentials.');
-        toastError('Authentication Failed', res.error || 'Please check your email and password.');
+        const errorMsg = res.error || 'Authentication failed. Please check your credentials.';
+        setGeneralError(errorMsg);
+        toastError('Authentication Failed', errorMsg);
       }
     } catch {
       setGeneralError('An unexpected error occurred. Please try again.');
@@ -67,14 +85,49 @@ export default function LoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (!isConfigured) {
+      setGeneralError('Supabase is not configured. Running in offline desktop mode.');
+      return;
+    }
+
     setIsLoading(true);
     try {
-      await login('google.user@susi.ai');
-      success('Signed in with Google', 'Redirecting to your workspace...');
-      router.push('/');
-    } catch {
-      setGeneralError('Google sign in failed');
+      if (isNativeDesktop()) {
+        const controller = new AbortController();
+        pendingGoogle.current = controller;
+        setWaitingForGoogle(true);
+        await signInWithGoogleOnDesktop(controller.signal);
+        window.location.replace(nextUrl);
+        return;
+      }
+
+      const supabase = createSupabaseClient();
+      if (!supabase) {
+        setGeneralError('Unable to initialize Supabase client.');
+        return;
+      }
+
+      const callback = new URL('/auth/callback', window.location.origin);
+      document.cookie = 'susi_oauth_next=' + encodeURIComponent(nextUrl) + '; Path=/auth/callback; SameSite=Lax; Max-Age=600' + (location.protocol === 'https:' ? '; Secure' : '');
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: callback.href,
+        },
+      });
+
+      if (error) {
+        setGeneralError(error.message);
+        toastError('Google Sign-In Failed', error.message);
+      }
+    } catch (err) {
+      if (pendingGoogle.current?.signal.aborted) return;
+      const msg = err instanceof Error ? err.message : 'Google sign in failed';
+      setGeneralError(msg);
+      toastError('OAuth Error', msg);
     } finally {
+      pendingGoogle.current = null;
+      setWaitingForGoogle(false);
       setIsLoading(false);
     }
   };
@@ -84,6 +137,25 @@ export default function LoginPage() {
       title="Welcome back"
       subtitle="Sign in to manage your AI workforce."
     >
+      {/* Offline Desktop Notice when Supabase is unconfigured */}
+      {!isConfigured && (
+        <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+          <Monitor className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold text-amber-950">Offline Desktop Mode Active</p>
+            <p className="text-[11.5px] text-amber-800 leading-relaxed">
+              Supabase authentication credentials are not configured. Local desktop AI operations, voice commands, and offline agent swarms run directly on your workstation.
+            </p>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 font-bold text-amber-700 hover:text-amber-800 underline mt-1"
+            >
+              Continue to Desktop Hub →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* General Error Banner */}
       {generalError && (
         <Alert
@@ -160,6 +232,7 @@ export default function LoginPage() {
         </Button>
       </form>
 
+      {googleEnabled && <>
       {/* Divider */}
       <div className="relative my-4">
         <div className="absolute inset-0 flex items-center">
@@ -204,7 +277,17 @@ export default function LoginPage() {
         >
           Sign in with Google
         </Button>
+        {waitingForGoogle && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600" role="status">
+            <span>Choose your Google account in your browser and keep SUSI AI open.</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => pendingGoogle.current?.abort()}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
+
+      </>}
 
       {/* New to SUSI AI */}
       <div className="pt-2 text-center text-xs text-stone-600">
@@ -217,5 +300,13 @@ export default function LoginPage() {
         </Link>
       </div>
     </AuthCardLayout>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <React.Suspense fallback={<div className="min-h-screen bg-[#FDFBF7]" />}>
+      <LoginForm />
+    </React.Suspense>
   );
 }

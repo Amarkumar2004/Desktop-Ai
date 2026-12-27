@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import { beginDesktopSignup, waitForDesktopConfirmation } from '@/lib/desktop/emailConfirmation';
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { User, Mail, Building2, Check, ArrowRight, Shield } from 'lucide-react';
+import { User, Mail, Building2, Check, ArrowRight, Monitor } from 'lucide-react';
 import AuthCardLayout from '@/components/account/AuthCardLayout';
 import Input from '@/components/account/ui/Input';
 import PasswordField from '@/components/account/ui/PasswordField';
@@ -13,8 +14,7 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { useToast } from '@/lib/toast/ToastContext';
 
 export default function SignupPage() {
-  const router = useRouter();
-  const { signup } = useAuth();
+  const { signup, isConfigured } = useAuth();
   const { success, error: toastError } = useToast();
 
   const [fullName, setFullName] = useState('');
@@ -28,9 +28,27 @@ export default function SignupPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [successBanner, setSuccessBanner] = useState(false);
+  const [confirmationBanner, setConfirmationBanner] = useState(false);
+
+  const [desktop, setDesktop] = useState(false);
+  const [confirmationId, setConfirmationId] = useState<string | null>(null);
+  useEffect(() => setDesktop(isNativeDesktop()), []);
+  useEffect(() => {
+    if (!confirmationId) return;
+    const controller = new AbortController();
+    void waitForDesktopConfirmation(confirmationId, controller.signal).then(() => {
+      if (!controller.signal.aborted) window.location.replace('/');
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setErrors({ general: error instanceof Error ? error.message : 'Automatic sign-in could not finish.' });
+        setConfirmationId(null);
+      }
+    });
+    return () => controller.abort();
+  }, [confirmationId]);
 
   // Real-time password requirement checks
-  const hasMinLength = password.length >= 8;
+  const hasMinLength = password.length >= 8 && new TextEncoder().encode(password).length <= 72;
   const hasUppercase = /[A-Z]/.test(password);
   const hasNumber = /[0-9]/.test(password);
 
@@ -41,7 +59,7 @@ export default function SignupPage() {
     if (!fullName.trim()) newErrors.fullName = 'Please enter your full name.';
     if (!email.trim()) {
       newErrors.email = 'Please enter your work email.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       newErrors.email = 'Please enter a valid work email address.';
     }
     if (!workspaceName.trim()) newErrors.workspaceName = 'Please enter a workspace name.';
@@ -64,29 +82,66 @@ export default function SignupPage() {
 
     setIsLoading(true);
     try {
-      const res = await signup({
-        fullName,
-        email,
-        workspaceName,
+      const details = {
+        fullName: fullName.trim(),
+        email: email.trim(),
+        workspaceName: workspaceName.trim(),
         password,
-      });
+      };
+      if (isNativeDesktop()) {
+        const result = await beginDesktopSignup(details);
+        if (result.signedIn) {
+          window.location.replace('/');
+          return;
+        }
+        setPassword('');
+        setConfirmPassword('');
+        setConfirmationId(result.id);
+        setConfirmationBanner(true);
+        return;
+      }
+      const res = await signup(details);
 
       if (res.success) {
         setSuccessBanner(true);
         success('Workspace created!', `Welcome to SUSI AI, ${fullName}`);
-        setTimeout(() => {
-          router.push('/');
-        }, 1200);
+        window.location.replace('/');
+      } else if (res.emailConfirmationRequired) {
+        setPassword('');
+        setConfirmPassword('');
+        setConfirmationBanner(true);
+        success('Confirmation Email Dispatched', 'Check your inbox to verify your account.');
       } else {
         toastError('Signup Failed', res.error || 'Unable to create account');
         setErrors({ general: res.error || 'Registration failed' });
       }
-    } catch {
-      toastError('Error', 'An unexpected error occurred during signup');
+    } catch (error) {
+      setErrors({ general: error instanceof Error ? error.message : 'An unexpected error occurred during signup.' });
     } finally {
       setIsLoading(false);
     }
   };
+
+  if (confirmationBanner) {
+    return (
+      <AuthCardLayout title="Confirm your email"
+        subtitle={'Open the confirmation link sent to ' + email.trim() + '.'}
+        backHref="/login" backLabel="Back to sign in">
+        {errors.general && <Alert variant="error" title="Automatic sign-in unavailable">{errors.general}</Alert>}
+        <p className="text-sm text-stone-600">{desktop && confirmationId
+          ? 'Open the link on this PC and leave SUSI AI open. The app will finish signing you in and open your workspace.'
+          : 'Once your email is confirmed, you can return to SUSI AI and sign in with your password.'}</p>
+        <div className="mt-4 flex flex-wrap gap-4 text-sm">
+          <Link className="font-semibold text-amber-700 underline" href="/login">Go to sign-in</Link>
+          <button type="button" className="font-semibold text-stone-700 underline" onClick={() => {
+            setConfirmationId(null);
+            setConfirmationBanner(false);
+            setErrors({});
+          }}>Start over</button>
+        </div>
+      </AuthCardLayout>
+    );
+  }
 
   return (
     <AuthCardLayout
@@ -96,6 +151,25 @@ export default function SignupPage() {
       backLabel="← Sign In"
       maxWidth="max-w-lg"
     >
+      {/* Offline Desktop Notice when Supabase is unconfigured */}
+      {!isConfigured && (
+        <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+          <Monitor className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold text-amber-950">Offline Desktop Mode Active</p>
+            <p className="text-[11.5px] text-amber-800 leading-relaxed">
+              Supabase cloud authentication is not configured on this machine. You can use all local desktop AI tools and agent swarms directly without registration.
+            </p>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 font-bold text-amber-700 hover:text-amber-800 underline mt-1"
+            >
+              Continue to Desktop Hub →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {successBanner && (
         <Alert
           variant="success"
@@ -150,6 +224,7 @@ export default function SignupPage() {
           error={errors.email}
           disabled={isLoading}
           leftIcon={<Mail className="w-4 h-4" />}
+          autoComplete="email"
           required
         />
 
@@ -157,29 +232,28 @@ export default function SignupPage() {
         <Input
           label="Workspace Name"
           type="text"
-          placeholder="e.g. Acme AI Swarm"
+          placeholder="Acme Operations Hub"
           value={workspaceName}
           onChange={(e) => setWorkspaceName(e.target.value)}
           error={errors.workspaceName}
           disabled={isLoading}
           leftIcon={<Building2 className="w-4 h-4" />}
-          helperText="You can invite team members and link agents after setup."
+          helperText="You can invite team members to this workspace later."
           required
         />
 
         {/* Password */}
-        <div className="space-y-1">
-          <PasswordField
-            label="Password"
-            placeholder="Create a strong password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            error={errors.password}
-            disabled={isLoading}
-            showStrength
-            required
-          />
-        </div>
+        <PasswordField
+          label="Password"
+          placeholder="Create a strong password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          error={errors.password}
+          disabled={isLoading}
+          autoComplete="new-password"
+          showStrength
+          required
+        />
 
         {/* Confirm Password */}
         <PasswordField
@@ -189,16 +263,16 @@ export default function SignupPage() {
           onChange={(e) => setConfirmPassword(e.target.value)}
           error={errors.confirmPassword}
           disabled={isLoading}
+          autoComplete="new-password"
           required
         />
 
-        {/* Password Requirements Helper Card */}
-        <div className="p-3.5 bg-stone-50/90 border border-stone-200/80 rounded-xl space-y-2 select-none">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
-            <Shield className="w-3.5 h-3.5 text-amber-600" />
-            <span>Password Requirements</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+        {/* Password Requirements Badges */}
+        <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2">
+          <p className="text-[11px] font-bold text-stone-600 uppercase tracking-wider">
+            Password requirements:
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-xs">
             <div className="flex items-center gap-1.5">
               <span
                 className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
@@ -221,7 +295,7 @@ export default function SignupPage() {
                 <Check className="w-2.5 h-2.5" />
               </span>
               <span className={hasUppercase ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
-                Uppercase letter
+                One uppercase
               </span>
             </div>
 

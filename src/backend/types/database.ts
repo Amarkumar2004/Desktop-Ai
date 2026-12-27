@@ -255,6 +255,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      read_provider_connections: {
+        Args: { p_owner: string };
+        Returns: Json;
+      };
+      write_provider_connections: {
+        Args: { p_owner: string; p_revision: string; p_connections: Json };
+        Returns: string;
+      };
       is_workspace_member: {
         Args: { p_workspace_id: string; p_user_id: string };
         Returns: boolean;

@@ -6,7 +6,9 @@ import { spawn } from 'child_process';
 import { z } from 'zod';
 import { SecurityValidator } from '@/lib/security/securityValidator';
 import { auditLogger } from '@/lib/security/auditLogger';
+import { checkManagedDesktopAction } from '@/backend/services/desktopPermissions';
 import { validateDesktopAuth } from '@/lib/security/desktopAuth';
+import { BrowserAutomationEngine } from '@/backend/browser/BrowserAutomationEngine';
 
 // =============================================================================
 // 1. RATE LIMITING & ORIGIN / CSRF SECURITY
@@ -87,6 +89,8 @@ const ActionTypeSchema = z.enum([
   'POWER_CONTROL',
   'OPEN_SPECIAL_FOLDER',
   'SYSTEM_INFO',
+  'BROWSER_ACTION',
+  'BROWSE_WEB',
 ]);
 
 const ActionRequestSchema = z.object({
@@ -270,7 +274,19 @@ export async function POST(req: NextRequest) {
   }
 
   const { actionType, payload } = parseResult.data;
-  const workspaceDir = process.cwd();
+  if (process.env.SUSI_MANAGED_DESKTOP === '1' &&
+      !['SYSTEM_INFO', 'GET_FILE_INFO', 'READ_FILE', 'INSPECT_FILE'].includes(actionType)) {
+    return NextResponse.json({
+      success: false,
+      error: 'Run Windows actions from SUSI Voice or the Live Console.',
+      code: 'NATIVE_DESKTOP_ACTION_REQUIRED',
+    }, { status: 403 });
+  }
+  const permission = checkManagedDesktopAction(actionType, payload);
+  if (!permission.allowed) {
+    return NextResponse.json({ success: false, error: permission.reason, code: 'DESKTOP_PERMISSION_REQUIRED' }, { status: 403 });
+  }
+  const workspaceDir = permission.workspace || process.cwd();
 
   try {
     // -------------------------------------------------------------------------
@@ -565,6 +581,30 @@ export async function POST(req: NextRequest) {
         success: true,
         message: `Opened URL "${parsedUrl.toString()}".`,
         url: parsedUrl.toString(),
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTION: BROWSE_WEB / BROWSER_ACTION (Deep Headless DOM & Content Extraction)
+    // -------------------------------------------------------------------------
+    if (actionType === 'BROWSER_ACTION' || actionType === 'BROWSE_WEB') {
+      const url = String(payload.url || payload.target || '').trim();
+      const captureScreenshot = Boolean(payload.captureScreenshot || payload.screenshot);
+
+      if (!url) {
+        return NextResponse.json(
+          { success: false, error: 'Target URL is required for browser automation.', code: 'MISSING_URL' },
+          { status: 400 }
+        );
+      }
+
+      const result = await BrowserAutomationEngine.navigateAndExtract(url, { captureScreenshot });
+      return NextResponse.json({
+        success: result.success,
+        data: result,
+        message: result.success
+          ? `Successfully navigated to "${result.title}" (${result.headings.length} headings, ${result.links.length} links).`
+          : `Browser navigation error: ${result.error}`,
       });
     }
 

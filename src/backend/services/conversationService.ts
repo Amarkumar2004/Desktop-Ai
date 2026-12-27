@@ -1,5 +1,10 @@
 import type { Conversation, Message } from '../types/database';
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
+
+function getSupabaseClient() {
+  return getActiveServerSupabaseContext()?.supabase ?? createClient();
+}
 
 export interface CreateConversationInput {
   userId: string;
@@ -25,7 +30,7 @@ export async function createConversation(
   const title = input.title || 'New Conversation';
 
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('conversations')
@@ -63,7 +68,7 @@ export async function createConversation(
  */
 export async function getConversations(userId: string): Promise<Conversation[]> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('conversations')
@@ -90,7 +95,7 @@ export async function getConversationById(
   conversationId: string
 ): Promise<Conversation | null> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('conversations')
@@ -114,24 +119,14 @@ export async function getConversationById(
  * Deletes a conversation and its messages cascading in Supabase.
  */
 export async function deleteConversation(conversationId: string): Promise<boolean> {
-  if (isSupabaseConfigured()) {
-    const supabase = createClient();
-    if (supabase) {
-      const { error } = await supabase
-        .from('conversations')
-        .delete()
-        .eq('id', conversationId);
-
-      if (error) {
-        console.error('[conversationService] Error deleting conversation:', error.message);
-        throw new Error(`Failed to delete conversation: ${error.message} (${error.code})`);
-      }
-
-      return true;
-    }
-  }
-
-  return true;
+  const supabase = getSupabaseClient();
+  if (!supabase || !isSupabaseConfigured()) throw new Error('Database connection is unavailable.');
+  const { data: auth, error: authError } = await supabase.auth.getUser();
+  if (authError || !auth.user) throw new Error('Sign in before deleting a session.');
+  const { data, error } = await supabase.from('conversations').delete()
+    .eq('id', conversationId).eq('user_id', auth.user.id).select('id').maybeSingle();
+  if (error) throw new Error('Could not delete this session from the database. Try again.');
+  return Boolean(data);
 }
 
 /**
@@ -139,7 +134,7 @@ export async function deleteConversation(conversationId: string): Promise<boolea
  */
 export async function addMessage(input: AddMessageInput): Promise<Message> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('messages')
@@ -184,7 +179,7 @@ export async function addMessage(input: AddMessageInput): Promise<Message> {
  */
 export async function getMessages(conversationId: string): Promise<Message[]> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('messages')

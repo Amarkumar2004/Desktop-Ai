@@ -1,5 +1,10 @@
 import type { Workspace, WorkspaceMember } from '../types/database';
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
+
+function getSupabaseClient() {
+  return getActiveServerSupabaseContext()?.supabase ?? createClient();
+}
 
 const DEFAULT_WORKSPACE: Workspace = {
   id: 'default-workspace',
@@ -16,7 +21,7 @@ const DEFAULT_WORKSPACE: Workspace = {
  */
 export async function getUserWorkspaces(userId: string): Promise<Workspace[]> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('workspaces')
@@ -50,7 +55,7 @@ export async function createWorkspace(data: {
   const plan = data.plan || 'starter';
 
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data: created, error } = await supabase
         .from('workspaces')
@@ -91,11 +96,48 @@ export async function createWorkspace(data: {
 }
 
 /**
+ * Ensures that an authenticated user has at least one default workspace.
+ * If none exists, creates one and assigns owner membership.
+ */
+export async function ensureDefaultWorkspace(
+  userId: string,
+  workspaceName?: string
+): Promise<Workspace> {
+  if (!userId) {
+    return DEFAULT_WORKSPACE;
+  }
+
+  try {
+    const existing = await getUserWorkspaces(userId);
+    if (existing && existing.length > 0 && existing[0].id !== DEFAULT_WORKSPACE.id) {
+      return existing[0];
+    }
+
+    const cleanName = (workspaceName && workspaceName.trim()) || 'Personal Workspace';
+    const baseSlug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'workspace';
+    const uniqueSlug = `${baseSlug}-${userId.replace(/-/g, '').slice(0, 8)}-${Date.now().toString(36)}`;
+
+    return await createWorkspace({
+      name: cleanName,
+      slug: uniqueSlug,
+      owner_id: userId,
+      plan: 'starter',
+    });
+  } catch (err) {
+    console.warn('[workspaceService] Failed to ensure default workspace, falling back:', err);
+    return DEFAULT_WORKSPACE;
+  }
+}
+
+/**
  * Retrieves members of a specific workspace.
  */
 export async function getWorkspaceMembers(workspaceId: string): Promise<WorkspaceMember[]> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('workspace_members')
@@ -133,7 +175,7 @@ export async function addWorkspaceMember(
   role: 'owner' | 'admin' | 'member' | 'viewer' = 'member'
 ): Promise<WorkspaceMember> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('workspace_members')

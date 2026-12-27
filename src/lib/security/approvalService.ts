@@ -13,10 +13,7 @@ const AFFIRMATIVE_KEYWORDS = [
   'ha',
   'yes',
   'allow',
-  'kar do',
-  'kar dijiye',
   'bhej do',
-  'karo',
   'theek hai',
   'manzoor hai',
   'permission granted',
@@ -27,11 +24,14 @@ const AFFIRMATIVE_KEYWORDS = [
 
 const NEGATIVE_KEYWORDS = [
   'nahi',
+  'nahin',
   'na',
   'no',
+  'not',
+  'never',
   'deny',
   'cancel',
-  'mat karo',
+  'mat',
   'rok do',
   'rehne do',
   'reject',
@@ -39,7 +39,31 @@ const NEGATIVE_KEYWORDS = [
   'stop',
   'don\'t',
   'mana hai',
+  'नहीं',
+  'नही',
+  'ना',
+  'मत',
+  'रोक दो',
+  'रहने दो',
+  'कैंसल',
+  'कैंसिल',
+  'रद्द',
+  'मना है',
 ];
+
+// Speech recognition writes Hindi replies in Devanagari with varying spellings.
+function normalizeReply(transcript: string): string {
+  return transcript.normalize('NFC').replace(/\u093C/g, '').replace(/ँ/g, 'ं').replace(/’/g, "'").toLowerCase().trim();
+}
+
+// "हां" or "ठीक है" must open the reply, so a passing mention never approves.
+const HINDI_APPROVAL = /^(?:(?:जी|अरे|बिल्कुल)[\s,]+)?(?:हां|हा|यस|ओके|ठीक है|मंजूर है|अनुमति है|इजाजत है)(?=[\s,.!।]|$)/u;
+// "कर दो" ends most commands ("volume kam kar do"), so it approves only on its own.
+const BARE_APPROVAL = /^(?:karo|kar do|kar dijiye|जी|करो|कर दो|कर दीजिए|कर दीजिये|भेज दो)[\s,.!।]*$/u;
+
+function containsKeyword(reply: string, keywords: string[]): boolean {
+  return keywords.some((keyword) => new RegExp(`(^|[\\s,])${keyword}([\\s,.!।]|$)`, 'i').test(reply));
+}
 
 export class ApprovalService {
   /**
@@ -60,25 +84,18 @@ export class ApprovalService {
       return { handled: false };
     }
 
-    const clean = transcript.toLowerCase().trim();
+    const clean = normalizeReply(transcript);
 
     // Check for explicit rejection first
-    const isNegative = NEGATIVE_KEYWORDS.some((kw) => {
-      const regex = new RegExp(`(^|\\s)${kw}(\\s|$|\\.|!)`, 'i');
-      return regex.test(clean);
-    });
-
-    if (isNegative) {
+    if (containsKeyword(clean, NEGATIVE_KEYWORDS)) {
       console.log(`[ApprovalService] Voice DENIAL recognized: "${clean}"`);
       permissionManager.deny(activeReq.id, 'VOICE');
       return { handled: true, decision: 'DENIED', requestId: activeReq.id };
     }
 
     // Check for explicit approval
-    const isAffirmative = AFFIRMATIVE_KEYWORDS.some((kw) => {
-      const regex = new RegExp(`(^|\\s)${kw}(\\s|$|\\.|!)`, 'i');
-      return regex.test(clean);
-    });
+    const isAffirmative = containsKeyword(clean, AFFIRMATIVE_KEYWORDS)
+      || HINDI_APPROVAL.test(clean) || BARE_APPROVAL.test(clean);
 
     if (isAffirmative) {
       console.log(`[ApprovalService] Voice APPROVAL recognized: "${clean}"`);

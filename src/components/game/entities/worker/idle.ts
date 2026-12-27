@@ -46,8 +46,9 @@ export function stopIdleActivity(ctx: WorkerCtx) {
 }
 
 export function scheduleWander(ctx: WorkerCtx) {
-  stopIdleActivity(ctx);
+  // The timer of a new character may end when it already walks to its work.
   if (!ctx.canWander || ctx._status !== "idle") return;
+  stopIdleActivity(ctx);
 
   const delay = Phaser.Math.Between(WANDER_MIN_DELAY, WANDER_MAX_DELAY);
   if (ctx.wanderTimer) ctx.wanderTimer.destroy();
@@ -91,7 +92,8 @@ function wanderToPoi(ctx: WorkerCtx) {
 
   ctx.onArrival = () => {
     if (ctx._status !== "idle" || !ctx.canWander) return;
-    ctx.showBubble(poiBubbleText(poi.name), POI_STAY_MIN);
+    // The plate of an agent already shows that it is free. A bubble would cover those at work.
+    if (!ctx.teamTask) ctx.showBubble(poiBubbleText(poi.name), POI_STAY_MIN);
 
     const stayDuration = Phaser.Math.Between(POI_STAY_MIN, POI_STAY_MAX);
     if (ctx.activityTimer) {

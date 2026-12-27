@@ -4,14 +4,23 @@
  */
 
 export type AiProviderId =
-  | 'freellm'
   | 'google_gemini'
-  | 'openai'
-  | 'anthropic'
+  | 'freellmapi'
   | 'groq'
   | 'openrouter'
-  | 'vertex_ai'
+  | 'nvidia'
+  | 'cohere'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'xai'
+  | 'mistral'
+  | 'cerebras'
+  | 'together'
+  | 'fireworks'
   | 'huggingface'
+  | 'ollama_cloud'
+  | 'vertex_ai'
   | 'custom_openai';
 
 export type ProviderCapability = 'voice' | 'chat' | 'code';
@@ -21,12 +30,34 @@ export type ProviderConnectionStatus = 'connected' | 'not_connected' | 'needs_at
 export interface AiProviderConfig {
   id: AiProviderId;
   name: string;
-  category: 'Major LLM' | 'High-Speed' | 'Open Source / Gateway' | 'Custom';
+  /** Who answers and receives the key, as used in a sentence. */
+  company: string;
   description: string;
-  defaultModels: string[];
-  placeholderKeyFormat: string;
-  requiresBaseUrl?: boolean;
-  defaultBaseUrl?: string;
+  /** Which of the three request formats the service speaks. */
+  dialect: 'openai' | 'gemini' | 'anthropic';
+  baseUrl: string;
+  /** The user may give another address, for example when the program runs on another port. */
+  ownAddress?: boolean;
+  /** What keys of this service look like. Left out when they have no mark of their own. */
+  keyForm?: RegExp;
+  keyExample: string;
+  /** Where the user creates a key. */
+  keyPage?: string;
+  keyPageLabel?: string;
+  /** What can be used there without paying. */
+  free?: string;
+  /** Nothing there costs money by default, so Auto may use more models than the chosen one. */
+  allFree?: boolean;
+  /** Good models for demanding work and for short answers, best first. */
+  careful: string[];
+  quick: string[];
+}
+
+/** One model that the user's key can use. */
+export interface ProviderModel {
+  id: string;
+  name?: string;
+  free?: boolean;
 }
 
 export interface ProviderConnectionMetadata {
@@ -36,7 +67,7 @@ export interface ProviderConnectionMetadata {
   providerLabel: string;
   displayName?: string;
   maskedKeySuffix: string; // e.g. "••••1234"
-  rawKey?: string; // Stored strictly in client local vault for BYOK dispatch
+  rawKey?: string; // In memory for the authenticated account's BYOK requests.
   baseUrl?: string;
   selectedModel: string;
   availableModels: string[];

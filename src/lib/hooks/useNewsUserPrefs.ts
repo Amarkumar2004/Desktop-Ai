@@ -27,7 +27,7 @@
  * in Deleted until permanent expiry at 12 hours.
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 
 export const LS_READ_IDS           = 'susi_news_read_ids';
 export const LS_DELETED_IDS        = 'susi_news_deleted_ids';
@@ -54,7 +54,9 @@ export interface BookmarkRecord {
   summary?: string;
 }
 
-export function lsLoadSet(key: string, storage?: Storage): Set<string> {
+type NewsStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+export function lsLoadSet(key: string, storage?: NewsStorage): Set<string> {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return new Set();
   try {
@@ -66,7 +68,7 @@ export function lsLoadSet(key: string, storage?: Storage): Set<string> {
   return new Set();
 }
 
-export function lsSaveSet(key: string, set: Set<string>, storage?: Storage): void {
+export function lsSaveSet(key: string, set: Set<string>, storage?: NewsStorage): void {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return;
   try {
@@ -74,7 +76,7 @@ export function lsSaveSet(key: string, set: Set<string>, storage?: Storage): voi
   } catch {}
 }
 
-export function lsLoadDeletedRecords(storage?: Storage, now = Date.now()): Map<string, number> {
+export function lsLoadDeletedRecords(storage?: NewsStorage, now = Date.now()): Map<string, number> {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return new Map();
 
@@ -113,7 +115,7 @@ export function lsLoadDeletedRecords(storage?: Storage, now = Date.now()): Map<s
   return recordMap;
 }
 
-export function lsSaveDeletedRecords(records: Map<string, number>, storage?: Storage): void {
+export function lsSaveDeletedRecords(records: Map<string, number>, storage?: NewsStorage): void {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return;
   try {
@@ -123,7 +125,7 @@ export function lsSaveDeletedRecords(records: Map<string, number>, storage?: Sto
   } catch {}
 }
 
-export function lsLoadBookmarkedRecords(storage?: Storage): Map<string, BookmarkRecord> {
+export function lsLoadBookmarkedRecords(storage?: NewsStorage): Map<string, BookmarkRecord> {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return new Map();
 
@@ -144,7 +146,7 @@ export function lsLoadBookmarkedRecords(storage?: Storage): Map<string, Bookmark
   return map;
 }
 
-export function lsSaveBookmarkedRecords(records: Map<string, BookmarkRecord>, storage?: Storage): void {
+export function lsSaveBookmarkedRecords(records: Map<string, BookmarkRecord>, storage?: NewsStorage): void {
   const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return;
   try {
@@ -193,13 +195,18 @@ export interface UseNewsUserPrefsReturn {
   getDeletedAt: (id: string) => number | undefined;
 }
 
-export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
-  const [readIds, setReadIds] = useState<Set<string>>(() => lsLoadSet(LS_READ_IDS));
+export function useNewsUserPrefs(accountId?: string): UseNewsUserPrefsReturn {
+  const namespace = accountId ? `susi-news:${accountId}:` : '';
+  const storage = useMemo<NewsStorage | undefined>(() => typeof window === 'undefined' ? undefined : ({
+    getItem: (key) => localStorage.getItem(namespace + key),
+    setItem: (key, value) => localStorage.setItem(namespace + key, value),
+  }), [namespace]);
+  const [readIds, setReadIds] = useState<Set<string>>(() => lsLoadSet(LS_READ_IDS, storage));
   const [deletedRecords, setDeletedRecords] = useState<Map<string, number>>(() =>
-    lsLoadDeletedRecords()
+    lsLoadDeletedRecords(storage)
   );
   const [bookmarkedRecords, setBookmarkedRecords] = useState<Map<string, BookmarkRecord>>(() =>
-    lsLoadBookmarkedRecords()
+    lsLoadBookmarkedRecords(storage)
   );
 
   // Cross-Tab Synchronization via Window Storage Event
@@ -209,23 +216,23 @@ export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
     const handleStorage = (e: StorageEvent) => {
       if (!e.key) return;
 
-      if (e.key === LS_READ_IDS) {
+      if (e.key === namespace + LS_READ_IDS) {
         try {
-          const updated = lsLoadSet(LS_READ_IDS);
+          const updated = lsLoadSet(LS_READ_IDS, storage);
           setReadIds(updated);
         } catch {}
       }
 
-      if (e.key === LS_DELETED_RECORDS || e.key === LS_DELETED_IDS) {
+      if (e.key === namespace + LS_DELETED_RECORDS || e.key === namespace + LS_DELETED_IDS) {
         try {
-          const updatedRecords = lsLoadDeletedRecords();
+          const updatedRecords = lsLoadDeletedRecords(storage);
           setDeletedRecords(updatedRecords);
         } catch {}
       }
 
-      if (e.key === LS_BOOKMARKED_RECORDS) {
+      if (e.key === namespace + LS_BOOKMARKED_RECORDS) {
         try {
-          const updatedBookmarks = lsLoadBookmarkedRecords();
+          const updatedBookmarks = lsLoadBookmarkedRecords(storage);
           setBookmarkedRecords(updatedBookmarks);
         } catch {}
       }
@@ -233,7 +240,7 @@ export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [namespace, storage]);
 
   // Periodic deadline cleanup: remove records older than 12 hours
   useEffect(() => {
@@ -250,7 +257,7 @@ export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
           }
         }
         if (hasExpired) {
-          lsSaveDeletedRecords(next);
+          lsSaveDeletedRecords(next, storage);
           return next;
         }
         return prev;
@@ -261,47 +268,47 @@ export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
     // Run cleanup check every 5 minutes
     const intervalId = setInterval(cleanupExpiredDeletions, 5 * 60 * 1000);
     return () => clearInterval(intervalId);
-  }, []);
+  }, [storage]);
 
   const markRead = useCallback((id: string) => {
     setReadIds((prev) => {
       if (prev.has(id)) return prev;
       const next = new Set(prev);
       next.add(id);
-      lsSaveSet(LS_READ_IDS, next);
+      lsSaveSet(LS_READ_IDS, next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const markUnread = useCallback((id: string) => {
     setReadIds((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Set(prev);
       next.delete(id);
-      lsSaveSet(LS_READ_IDS, next);
+      lsSaveSet(LS_READ_IDS, next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const deleteArticle = useCallback((id: string) => {
     setDeletedRecords((prev) => {
       if (prev.has(id)) return prev;
       const next = new Map(prev);
       next.set(id, Date.now());
-      lsSaveDeletedRecords(next);
+      lsSaveDeletedRecords(next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const restoreArticle = useCallback((id: string) => {
     setDeletedRecords((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Map(prev);
       next.delete(id);
-      lsSaveDeletedRecords(next);
+      lsSaveDeletedRecords(next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const toggleBookmark = useCallback((article: {
     id: string;
@@ -330,20 +337,20 @@ export function useNewsUserPrefs(): UseNewsUserPrefsReturn {
           summary: article.summary,
         });
       }
-      lsSaveBookmarkedRecords(next);
+      lsSaveBookmarkedRecords(next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const removeBookmark = useCallback((id: string) => {
     setBookmarkedRecords((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Map(prev);
       next.delete(id);
-      lsSaveBookmarkedRecords(next);
+      lsSaveBookmarkedRecords(next, storage);
       return next;
     });
-  }, []);
+  }, [storage]);
 
   const isRead = useCallback((id: string) => readIds.has(id), [readIds]);
   const isDeleted = useCallback((id: string) => deletedRecords.has(id), [deletedRecords]);

@@ -1,23 +1,33 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal, Trash2, CornerDownLeft, CheckCircle2, Mic, Bot, Sparkles, AlertTriangle } from 'lucide-react';
+import { Terminal, Trash2, CornerDownLeft, CheckCircle2, Mic, Bot, AlertTriangle } from 'lucide-react';
 import { ApprovalService } from '@/lib/security/approvalService';
 import { PermissionRequest } from '@/lib/security/types';
+import type { PcTaskEvent } from '@/lib/desktop/pcControlQueue';
+
+export function formatPcTaskLog(timestamp: string, event: PcTaskEvent) {
+  const text = event.state === 'Received' ? event.command.text : event.message;
+  return `${timestamp} [PC #${event.taskId} · ${event.command.source}] ${event.state}${text ? ` · ${text}` : ''}`;
+}
 
 interface ConsoleCardProps {
   logs: string[];
   onClear: () => void;
   onRunCommand: (cmd: string) => void;
+  activePcTask: PcTaskEvent | null;
+  onStopPcTask: (taskId: number) => void;
+  onPcApproval: (taskId: number, approvalId: number, approved: boolean) => void;
 }
 
-export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCardProps) {
+export default function ConsoleCard({ logs, onClear, onRunCommand, activePcTask, onStopPcTask, onPcApproval }: ConsoleCardProps) {
   const [inputVal, setInputVal] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [pendingPerm, setPendingPerm] = useState<PermissionRequest | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pcApprovalId = activePcTask?.approvalId;
 
   useEffect(() => {
     return ApprovalService.onPermissionChange((req) => {
@@ -103,7 +113,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
           <span className="flex items-center gap-1 font-bold text-amber-700 shrink-0 select-none text-[10px]">
             <Mic className="w-3 h-3 text-amber-600" /> YOU:
           </span>
-          <span className="font-medium break-all leading-snug">{cleanText || log}</span>
+          <span className="font-medium wrap-anywhere leading-snug">{cleanText || log}</span>
         </div>
       );
     }
@@ -119,7 +129,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
           <span className="flex items-center gap-1 font-bold text-blue-700 shrink-0 select-none text-[10px]">
             <Bot className="w-3 h-3 text-blue-600" /> SUSI:
           </span>
-          <span className="font-normal break-all leading-relaxed">{cleanText || log}</span>
+          <span className="font-normal wrap-anywhere leading-relaxed">{cleanText || log}</span>
         </div>
       );
     }
@@ -129,7 +139,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
       return (
         <div key={index} className="flex items-start gap-1 py-0.5 group">
           <span className="text-amber-500 font-bold select-none text-[10px] mt-0.5">&gt;</span>
-          <span className="font-semibold text-stone-900 break-all leading-snug">
+          <span className="font-semibold text-stone-900 wrap-anywhere leading-snug">
             {log.startsWith('>') ? log.slice(1).trim() : log}
           </span>
         </div>
@@ -144,7 +154,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
           className="flex items-start gap-1.5 py-0.5 px-1.5 my-0.5 rounded-md bg-emerald-50/60 border border-emerald-100 text-emerald-800 text-[10.5px]"
         >
           <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0 mt-0.5" />
-          <span className="font-mono leading-snug break-all">{log}</span>
+          <span className="font-mono leading-snug wrap-anywhere">{log}</span>
         </div>
       );
     }
@@ -156,7 +166,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
           key={index}
           className="flex items-start gap-1.5 py-0.5 px-1.5 my-0.5 rounded-md bg-purple-50/60 border border-purple-100 text-purple-800 text-[10.5px]"
         >
-          <span className="font-mono leading-snug break-all">{log}</span>
+          <span className="font-mono leading-snug wrap-anywhere">{log}</span>
         </div>
       );
     }
@@ -164,7 +174,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
     // 6. Errors
     if (isError) {
       return (
-        <div key={index} className="text-rose-600 pl-2 leading-relaxed break-all font-mono text-[10.5px]">
+        <div key={index} className="text-rose-600 pl-2 leading-relaxed wrap-anywhere font-mono text-[10.5px]">
           {log}
         </div>
       );
@@ -172,7 +182,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
 
     // 7. Standard logs
     return (
-      <div key={index} className={`pl-2 leading-relaxed break-all whitespace-pre-wrap ${isResult ? 'text-stone-700 font-medium' : 'text-stone-500'}`}>
+      <div key={index} className={`pl-2 leading-relaxed wrap-anywhere whitespace-pre-wrap ${isResult ? 'text-stone-700 font-medium' : 'text-stone-500'}`}>
         {log}
       </div>
     );
@@ -230,6 +240,42 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
         </div>
       </div>
 
+      {activePcTask && (
+        <div className="my-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-stone-800">
+          <div className="flex items-center justify-between gap-2">
+            <span>PC Control · {activePcTask.state}</span>
+            <button
+              type="button"
+              onClick={() => onStopPcTask(activePcTask.taskId)}
+              className="rounded border border-red-200 bg-white px-2 py-1 font-semibold text-red-700 hover:bg-red-50"
+            >
+              Stop
+            </button>
+          </div>
+          {activePcTask.state === 'WaitingApproval' && pcApprovalId !== undefined && (
+            <div className="mt-1">
+              <p className="break-words">{activePcTask.message}</p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => onPcApproval(activePcTask.taskId, pcApprovalId, false)}
+                  className="rounded border border-stone-300 bg-white px-2 py-1 font-semibold hover:bg-stone-100"
+                >
+                  Deny
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPcApproval(activePcTask.taskId, pcApprovalId, true)}
+                  className="rounded bg-stone-900 px-2 py-1 font-semibold text-white hover:bg-stone-700"
+                >
+                  Approve
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Interactive Chat Action Approval Card */}
       {pendingPerm && pendingPerm.status === 'PENDING' && (
         <div className="my-2 p-2.5 rounded-xl border border-amber-500/40 bg-amber-50/90 shadow-sm flex flex-col gap-1.5 animate-in fade-in">
@@ -248,7 +294,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand }: ConsoleCard
               {pendingPerm.riskLevel} RISK
             </span>
           </div>
-          <div className="text-[10.5px] font-mono text-stone-800 bg-white p-1.5 rounded border border-stone-200 break-all select-all">
+          <div className="text-[10.5px] font-mono text-stone-800 bg-white p-1.5 rounded border border-stone-200 wrap-anywhere select-all">
             {pendingPerm.target}
           </div>
           {pendingPerm.metadata?.fileSize && (

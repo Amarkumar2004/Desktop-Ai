@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, forwardRef } from 'react';
+import React, { forwardRef, useId, useState } from 'react';
 import { Eye, EyeOff, Lock } from 'lucide-react';
 
 export interface PasswordFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -60,7 +60,9 @@ const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
     ref
   ) => {
     const [showPassword, setShowPassword] = useState(false);
-    const inputId = id || name;
+    const ownId = useId();
+    const inputId = id ?? ownId;
+    const hintId = `${ownId}-hint`;
     const strVal = typeof value === 'string' ? value : '';
     const strength = checkPasswordStrength(strVal);
 
@@ -85,6 +87,8 @@ const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
             type={showPassword ? 'text' : 'password'}
             value={value}
             disabled={disabled}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error || helperText ? hintId : undefined}
             className={`
               w-full text-xs font-medium text-stone-900 placeholder:text-stone-400 bg-white
               border rounded-xl transition-all duration-150 py-2.5 outline-none pl-9 pr-10
@@ -142,11 +146,11 @@ const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
         )}
 
         {error ? (
-          <p className="text-[11px] font-medium text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
+          <p id={hintId} className="text-[11px] font-medium text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
             {error}
           </p>
         ) : helperText ? (
-          <p className="text-[11px] text-stone-500">{helperText}</p>
+          <p id={hintId} className="text-[11px] text-stone-500">{helperText}</p>
         ) : null}
       </div>
     );

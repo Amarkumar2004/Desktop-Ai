@@ -1,9 +1,11 @@
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 /**
  * Local Whisper-based Speech-To-Text (STT) Client Engine
  * Integrates Microphone Capture, Audio Recording, Local Whisper STT Endpoint,
  * and live interim transcription fallback.
  */
 
+import { transcribeRecording } from './transcribeRecording';
 import type { ISpeechToText, VoiceLang } from '@/types/realtimeVoice';
 
 interface IWindowSpeechRecognition {
@@ -43,7 +45,10 @@ export class SpeechToText implements ISpeechToText {
   private isRecording = false;
   private micEnabled = false;
   private sessionId = 0;
+  private nextSessionId = 0;
   private speechEndTriggered = false;
+  private offline = false;
+  private microphoneId = '';
   private language: VoiceLang = 'hi-IN';
 
   private interimTranscript = '';
@@ -59,11 +64,24 @@ export class SpeechToText implements ISpeechToText {
     }
   }
 
+  public setOffline(offline: boolean): void {
+    this.offline = offline;
+    if (offline && this.recognition) {
+      this.recognition.onend = null;
+      this.recognition.abort();
+      this.recognition = null;
+    }
+  }
+
   public setLanguage(lang: VoiceLang): void {
     this.language = lang;
     if (this.recognition) {
       this.recognition.lang = lang;
     }
+  }
+
+  public setMicrophone(deviceId: string): void {
+    this.microphoneId = deviceId;
   }
 
   public setHandlers(handlers: STTEventHandlers): void {
@@ -74,7 +92,7 @@ export class SpeechToText implements ISpeechToText {
     return this.micEnabled;
   }
 
-  public async getMicrophoneStream(): Promise<MediaStream> {
+  public async getMicrophoneStream(sessionId = this.sessionId): Promise<MediaStream> {
     if (this.mediaStream && this.mediaStream.active) {
       return this.mediaStream;
     }
@@ -93,31 +111,43 @@ export class SpeechToText implements ISpeechToText {
           autoGainControl: true,
           channelCount: 1,
           sampleRate: 16000,
+          ...(this.microphoneId ? { deviceId: { exact: this.microphoneId } } : {}),
         },
       });
 
-      this.mediaStream = stream;
-      this.handlers.onAudioStream?.(stream);
+      if (this.sessionId === sessionId) {
+        this.mediaStream = stream;
+        this.handlers.onAudioStream?.(stream);
+      } else {
+        stream.getTracks().forEach((track) => track.stop());
+      }
       return stream;
     } catch (err: unknown) {
       const error = err as Error;
+      if (this.sessionId !== sessionId) throw error;
       if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
         this.handlers.onError?.(error, 'MIC_PERMISSION_DENIED');
       } else {
-        this.handlers.onError?.(error, 'AUDIO_DEVICE_ERROR');
+        const message = error.name === 'OverconstrainedError' || error.name === 'NotFoundError'
+          ? new Error('The selected microphone is unavailable. Choose a different microphone input.', { cause: error })
+          : error;
+        this.handlers.onError?.(message, 'AUDIO_DEVICE_ERROR');
+        throw message;
       }
       throw error;
     }
   }
 
   public async startListening(): Promise<void> {
-    if (this.isRecording) return;
+    if (this.micEnabled) return;
+    const sessionId = ++this.nextSessionId;
 
     try {
       this.micEnabled = true;
-      this.sessionId = Date.now();
+      this.sessionId = sessionId;
       this.speechEndTriggered = false;
-      const stream = await this.getMicrophoneStream();
+      const stream = await this.getMicrophoneStream(sessionId);
+      if (this.sessionId !== sessionId) return;
       this.isRecording = true;
       this.audioChunks = [];
       this.interimTranscript = '';
@@ -142,20 +172,24 @@ export class SpeechToText implements ISpeechToText {
         this.mediaRecorder = recorder;
         recorder.start(100);
       } catch (recErr) {
+        if (this.offline || isNativeDesktop()) throw new Error('Could not start the microphone recorder.', { cause: recErr });
         console.warn('MediaRecorder setup note:', recErr);
       }
 
       // 2. Start Web Speech recognition for low-latency live feedback stream
       this.startInterimRecognition();
     } catch (err) {
+      if (this.sessionId !== sessionId) return;
       this.isRecording = false;
       this.micEnabled = false;
+      this.mediaStream?.getTracks().forEach((track) => track.stop());
+      this.mediaStream = null;
       throw err;
     }
   }
 
   private startInterimRecognition(): void {
-    if (typeof window === 'undefined' || !this.micEnabled) return;
+    if (this.offline || isNativeDesktop() || typeof window === 'undefined' || !this.micEnabled) return;
     const currentSessionId = this.sessionId;
     const win = window as unknown as IWindowSpeechRecognition;
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
@@ -228,7 +262,14 @@ export class SpeechToText implements ISpeechToText {
           console.warn('[STT] SpeechRecognition event error:', e.error);
         }
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          this.handlers.onError?.(new Error('Microphone permission denied'), 'MIC_PERMISSION_DENIED');
+          // Restarting would only be refused again, several times a second.
+          rec.onend = null;
+          if (this.recognition === rec) this.recognition = null;
+          // The microphone itself is already open here, so a refused browser speech
+          // service only costs live captions. Whisper still gets the recording.
+          if (this.mediaRecorder?.state !== 'recording') {
+            this.handlers.onError?.(new Error('Microphone permission denied'), 'MIC_PERMISSION_DENIED');
+          }
         }
       };
 
@@ -256,7 +297,7 @@ export class SpeechToText implements ISpeechToText {
     }
   }
 
-  public async stopListening(): Promise<string> {
+  public async stopListening({ transcribe = true } = {}): Promise<string> {
     console.log('[STT] Explicit stop listening called. Releasing microphone stream and tracks.');
     this.isRecording = false;
     this.micEnabled = false;
@@ -292,7 +333,7 @@ export class SpeechToText implements ISpeechToText {
           resolve();
         }
       });
-      if (this.audioChunks.length > 0) {
+      if (transcribe && this.audioChunks.length > 0) {
         audioBlob = new Blob(this.audioChunks, { type: this.mediaRecorder.mimeType || 'audio/webm' });
       }
     }
@@ -304,6 +345,7 @@ export class SpeechToText implements ISpeechToText {
       this.mediaStream = null;
     }
 
+    if (!transcribe) return '';
     const fallbackSpokenText = (this.finalTranscript + ' ' + this.interimTranscript).trim();
 
     // If audio blob is available, attempt Whisper transcription
@@ -317,35 +359,30 @@ export class SpeechToText implements ISpeechToText {
         }
       } catch (err) {
         console.warn('Whisper STT request note:', err);
+        if (this.offline || isNativeDesktop()) {
+          const timeout = err instanceof Error && err.name === 'TimeoutError';
+          this.handlers.onError?.(new Error(timeout
+            ? 'Writing down the words took too long. Try a shorter sentence.'
+            : 'The microphone recording could not be transcribed. Try again.'), 'STT_CAPTURE_FAILED');
+        }
       }
     }
 
     if (fallbackSpokenText) {
       this.handlers.onTranscript?.(fallbackSpokenText, true);
+      return fallbackSpokenText;
     }
+
     return fallbackSpokenText;
   }
 
   public async transcribe(audioBlob: Blob, language?: string): Promise<{ text: string; language?: string }> {
-    const formData = new FormData();
-    formData.append('audio', audioBlob, 'speech.webm');
-    formData.append('language', language || this.language);
-
-    const res = await fetch('/api/voice/stt', {
-      method: 'POST',
-      body: formData,
-      signal: AbortSignal.timeout(6000),
-    });
-
-    if (!res.ok) {
-      throw new Error(`STT server returned status ${res.status}`);
+    const { text, guidance } = await transcribeRecording(audioBlob, language || this.language, this.offline);
+    // Browsers recognise speech on their own, so only the desktop app and offline mode need the hint.
+    if (!text && guidance && (this.offline || isNativeDesktop())) {
+      this.handlers.onError?.(new Error(guidance), 'STT_BACKEND_REQUIRED');
     }
-
-    const data = await res.json();
-    return {
-      text: data.text || '',
-      language: data.language || language,
-    };
+    return { text, language };
   }
 
   public cleanup(): void {

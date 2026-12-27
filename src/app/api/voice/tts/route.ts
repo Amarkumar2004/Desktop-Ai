@@ -1,109 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { makeSpeech } from '@/backend/services/speech';
+import { authorizeVoiceRequest } from '@/lib/security/voiceApiAuth';
+import { DEFAULT_LIVE_VOICE, isLiveVoice } from '@/lib/voice/live/shared';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-/**
- * POST /api/voice/tts
- * Server-side ElevenLabs Text-to-Speech API integration with browser fallback.
- * Securely reads ELEVENLABS_API_KEY without exposing it to client JavaScript.
- */
+/** Every account may use this ElevenLabs voice, also on the free plan. */
+const FREE_VOICE = 'EXAVITQu4vr4xnSDxMaL';
+const PLACEHOLDER = /your_|xxx/i;
+
+const wish = z.object({
+  text: z.string().trim().min(1).max(5_000),
+  /** One of Google's voices. */
+  voice: z.string().max(100).optional(),
+  /** An ElevenLabs voice, in place of the configured one. */
+  voiceId: z.string().trim().regex(/^\w{6,64}$/).optional(),
+  /** The user's own Gemini key. Without it the key of this installation is used, if there is one. */
+  apiKey: z.string().trim().max(400).optional(),
+});
+
+const keyFrom = (...names: string[]) => names.map((name) => process.env[name]?.trim() ?? '').find((key) => key.length > 5 && !PLACEHOLDER.test(key));
+
+/** POST /api/voice/tts: speaks a text. Without a speech service it says so, and the browser reads the text. */
 export async function POST(req: NextRequest) {
-  try {
-    let body: any;
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-    }
+  const denied = await authorizeVoiceRequest(req);
+  if (denied) return denied;
+  const body: unknown = await req.json().catch(() => undefined);
+  if (body === undefined) return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  const parsed = wish.safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: 'A text with at most 5,000 characters is required' }, { status: 400 });
 
-    const text = (body.text || '').trim();
-    if (!text) {
-      return NextResponse.json({ error: 'Text parameter is required' }, { status: 400 });
-    }
-
-    const rawApiKey = process.env.ELEVENLABS_API_KEY || '';
-    const apiKey = rawApiKey.trim();
-    const hasKey = apiKey.length > 5;
-    const isPlaceholder = !hasKey || apiKey.includes('YOUR_') || apiKey.includes('your_') || apiKey.includes('xxx');
-
-    // Safe diagnostics: never print key value or secret headers
-    console.log(`[ElevenLabs TTS] Key check: exists=${hasKey}, isPlaceholder=${isPlaceholder}, length=${apiKey.length}`);
-
-    const requestedVoice = (body.voiceId || body.voice || '').trim();
-    const configuredVoiceId = (process.env.ELEVENLABS_VOICE_ID || 'sTuFDs5r9KT8f6JSiJbq').trim();
-    const voiceId = (requestedVoice && requestedVoice.length > 5 && !requestedVoice.includes('kalpana'))
-      ? requestedVoice
-      : configuredVoiceId;
-
-    if (hasKey && !isPlaceholder) {
-      const voiceCandidates = [voiceId];
-      // Fallback premade voice for free plans if configured library voice requires paid plan
-      if (voiceId !== 'EXAVITQu4vr4xnSDxMaL') {
-        voiceCandidates.push('EXAVITQu4vr4xnSDxMaL');
-      }
-
-      let lastErrorText = '';
-
-      for (const currentVoice of voiceCandidates) {
-        try {
-          console.log(`[ElevenLabs TTS] Requesting speech synthesis for voiceId "${currentVoice}" (text length: ${text.length})`);
-          const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${currentVoice}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'xi-api-key': apiKey,
-              Accept: 'audio/mpeg',
-            },
-            body: JSON.stringify({
-              text,
-              model_id: 'eleven_multilingual_v2',
-              voice_settings: {
-                stability: 0.5,
-                similarity_boost: 0.75,
-              },
-            }),
-            signal: AbortSignal.timeout(15000),
-          });
-
-          if (response.ok) {
-            const audioArrayBuffer = await response.arrayBuffer();
-            if (audioArrayBuffer.byteLength > 0) {
-              console.log(`[ElevenLabs TTS] Successfully synthesized ${audioArrayBuffer.byteLength} bytes of audio using voice "${currentVoice}".`);
-              return new Response(audioArrayBuffer, {
-                headers: {
-                  'Content-Type': 'audio/mpeg',
-                  'Cache-Control': 'no-cache',
-                },
-              });
-            }
-          } else {
-            lastErrorText = await response.text();
-            console.warn(`[ElevenLabs TTS] API returned status ${response.status} for voice "${currentVoice}": ${lastErrorText.slice(0, 150)}`);
-            // If error is paid plan requirement (402), try fallback premade voice in loop
-            if (response.status !== 402) {
-              break;
-            }
-          }
-        } catch (err: any) {
-          lastErrorText = err?.message || 'Network request failed';
-          console.warn(`[ElevenLabs TTS] Request failed for voice "${currentVoice}": ${lastErrorText}`);
-        }
-      }
-
-      return NextResponse.json({
-        fallback: true,
-        message: `ElevenLabs synthesis failed: ${lastErrorText.slice(0, 120)}. Using browser SpeechSynthesis fallback.`,
-      });
-    }
-
-    // Return JSON indicating browser SpeechSynthesis fallback should be used if key is missing/placeholder
-    return NextResponse.json({
-      fallback: true,
-      message: 'ELEVENLABS_API_KEY environment variable is missing or invalid. Using browser SpeechSynthesis fallback.',
-    });
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : 'TTS synthesis failed';
-    return NextResponse.json({ error: errorMsg }, { status: 500 });
-  }
+  const { text, voice, voiceId, apiKey } = parsed.data;
+  const speech = await makeSpeech({
+    text,
+    voice: isLiveVoice(voice) ? voice : DEFAULT_LIVE_VOICE,
+    geminiKey: apiKey || keyFrom('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
+    elevenLabsKey: keyFrom('ELEVENLABS_API_KEY'),
+    elevenLabsVoices: [...new Set([voiceId ?? process.env.ELEVENLABS_VOICE_ID?.trim(), FREE_VOICE].filter((id): id is string => !!id))],
+  }, req.signal);
+  if ('reason' in speech) return NextResponse.json({ fallback: true, message: `${speech.reason} The browser reads the text.` });
+  return new Response(speech.audio, { headers: { 'Content-Type': speech.type, 'Cache-Control': 'no-store', 'X-Speech-Maker': speech.maker } });
 }

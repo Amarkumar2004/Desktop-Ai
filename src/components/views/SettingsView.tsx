@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { desktopSetupEnabled, isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import {
   Settings,
   User,
@@ -26,13 +27,25 @@ export default function SettingsView({
   onNavigateToAccount,
   onNavigateToDashboard,
 }: SettingsViewProps) {
+  const [showDesktopSetup, setShowDesktopSetup] = useState(false);
+  useEffect(() => setShowDesktopSetup(desktopSetupEnabled && isNativeDesktop()), []);
   const settingsSections = [
+    ...(showDesktopSetup ? [{
+      id: 'desktop-setup',
+      title: 'Desktop Setup',
+      description: 'Set up local AI, change PC permissions, or test your microphone.',
+      icon: Shield,
+      badge: 'Windows',
+      href: '/setup',
+      onClick: undefined,
+      accentColor: 'text-stone-600 bg-stone-100 border-stone-200',
+    }] : []),
     {
       id: 'ai-providers',
       title: 'AI Providers & API Keys',
-      description: 'Connect Gemini, OpenAI, Claude, Groq & custom endpoints (BYOK architecture).',
+      description: 'Paste a key from Gemini, ChatGPT, Groq, FreeLLMAPI or another service and choose its model.',
       icon: KeyRound,
-      badge: 'BYOK Architecture',
+      badge: 'Your own keys',
       href: '/settings/ai-providers',
       onClick: onNavigateToAiProviders,
       accentColor: 'text-amber-600 bg-amber-100/80 border-amber-200/80',

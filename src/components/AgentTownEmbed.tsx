@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, type CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import { StudioProvider } from "@/lib/store";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -32,13 +32,13 @@ export default function AgentTownEmbed({ fullHeight = false }: AgentTownEmbedPro
 
   const content = (
     <div
-      className={`relative w-full overflow-hidden rounded-xl border border-stone-800 shadow-2xl transition-all ${
+      className={
         isFullscreen
-          ? "fixed inset-0 z-50 rounded-none border-none h-screen w-screen"
-          : fullHeight
-          ? "h-full min-h-[460px]"
-          : "h-[440px] lg:h-[490px]"
-      }`}
+          ? "fixed inset-0 z-50 overflow-hidden"
+          : `relative w-full overflow-hidden rounded-xl border border-stone-800 shadow-2xl transition-all ${
+              fullHeight ? "h-full min-h-[460px]" : "h-[440px] lg:h-[490px]"
+            }`
+      }
       style={{ background: "var(--pixel-bg, #1a1814)" }}
     >
       {/* Game Canvas Container */}
@@ -48,8 +48,11 @@ export default function AgentTownEmbed({ fullHeight = false }: AgentTownEmbedPro
         </GameErrorBoundary>
       </div>
 
-      {/* Floating HUD overlay */}
-      <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 20 }}>
+      {/* Floating HUD overlay. Its top bar leaves room for the fullscreen button. */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{ zIndex: 20, "--town-top-right": "50px" } as CSSProperties}
+      >
         <GameHud />
       </div>
 

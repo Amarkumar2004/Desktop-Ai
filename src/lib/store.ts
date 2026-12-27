@@ -11,8 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import React from "react";
-import type { SeatState, TaskItem, GatewayConfig, ChatMessage } from "@/types/game";
+import type { SeatState, SeatStatus, TaskItem, GatewayConfig, ChatMessage } from "@/types/game";
 import type { StudioSnapshot } from "@/types/game";
+import { agentOfSeat, seatTeam } from "./agentTeam/townSeats";
+import type { AgentRuntimeState } from "./agentTeam/types";
 import { gameEvents } from "./events";
 import {
   type PersistedSeatConfig,
@@ -64,6 +66,18 @@ export function useStudio(): StudioContextValue {
   if (!ctx) throw new Error("useStudio must be used within StudioProvider");
   return ctx;
 }
+
+/** How the state of an agent is shown on its seat. */
+const SEAT_STATUS: Record<AgentRuntimeState["status"], SeatStatus> = {
+  idle: "empty",
+  queued: "queued",
+  working: "working",
+  waiting: "waiting",
+  reviewing: "reviewing",
+  completed: "completed",
+  failed: "failed",
+  interrupted: "interrupted",
+};
 
 // ── Provider ───────────────────────────────────────────
 
@@ -184,29 +198,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   // ── Bridge authenticated SUSI runtime records into Agent Town's real seat lifecycle ──
   useEffect(() => {
     const unsubscribe = gameEvents.on("susi-runtime-updated", (agents) => {
-      const currentSeats = seatsRef.current;
       for (const agent of agents) {
-        const normalized = agent.id.toLowerCase();
-        const seat = currentSeats.find((candidate) =>
-          candidate.seatType === "agent" &&
-          [candidate.label, candidate.roleTitle, candidate.agentConfig?.identity?.name, candidate.agentConfig?.agentId]
-            .some((value) => typeof value === "string" && value.toLowerCase().includes(normalized)),
-        );
+        const seat = seatsRef.current.find((candidate) => agentOfSeat(candidate) === agent.id);
         if (!seat) continue;
-        const status = agent.status === "working" ? "running"
-          : agent.status === "ready" ? "done"
-          : agent.status === "error" ? "failed"
-          : "empty";
-        dispatchRef.current({
-          type: "PATCH_SEAT_RUNTIME",
-          seatId: seat.seatId,
-          patch: {
-            status,
-            runId: agent.runId || undefined,
-            taskSnippet: agent.taskSnippet || undefined,
-            startedAt: agent.updatedAt || undefined,
-          },
-        });
+        const status = SEAT_STATUS[agent.status];
+        // A task that the gateway runs on this seat is not in these records.
+        if (status === "empty" && (seat.status === "running" || seat.status === "returning")) continue;
+        const patch = {
+          status,
+          runId: agent.runId || undefined,
+          taskId: agent.taskId || undefined,
+          taskSnippet: agent.taskSnippet || undefined,
+          startedAt: agent.updatedAt || undefined,
+          updatedAt: agent.updatedAt || undefined,
+          progress: status === "empty" ? undefined : agent.progress,
+        };
+        const keys = Object.keys(patch) as Array<keyof typeof patch>;
+        if (keys.every((key) => patch[key] === seat[key])) continue;
+        dispatchRef.current({ type: "PATCH_SEAT_RUNTIME", seatId: seat.seatId, patch });
       }
     });
     return unsubscribe;
@@ -215,8 +224,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   // ── Seat sync: merge discovered seats with persisted configs ──
   useEffect(() => {
     const unsub = gameEvents.on("seats-discovered", (discovered) => {
-      const mergedSeats = mergeDiscoveredSeats(discovered, seatConfigRef.current, seatsRef.current);
-      dispatchRef.current({ type: "SYNC_SEATS", seats: mergedSeats });
+      const seats = seatTeam(
+        mergeDiscoveredSeats(discovered, seatConfigRef.current, seatsRef.current),
+      );
+      dispatchRef.current({ type: "SYNC_SEATS", seats });
 
       for (const task of tasksRef.current) {
         if (
@@ -279,7 +290,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     saveSessions(state.sessions);
   }, [state.tasks, state.chatMessages, state.sessions]);
 
+  const savedSeatsRef = useRef("");
   useEffect(() => {
+    // The map loads asynchronously. Keep the saved assignments until it reports seats.
+    if (state.seats.length === 0) return;
     const configs: PersistedSeatConfig[] = state.seats.map((seat) => ({
       seatId: seat.seatId,
       label: seat.label,
@@ -291,15 +305,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       agentConfig: seat.agentConfig,
     }));
     seatConfigRef.current = configs;
-    saveSeatConfigs(configs);
     gameEvents.emit("seat-configs-updated", state.seats);
+
+    // The live state of a seat changes every few seconds. Save only when its setup changed.
+    const roster = JSON.stringify({ seats: configs });
+    if (roster === savedSeatsRef.current) return;
+    savedSeatsRef.current = roster;
+    saveSeatConfigs(configs);
 
     // Sync worker roster to server for auggie MCP dispatch
     if (typeof window !== "undefined") {
       fetch("/api/internal/seat-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seats: configs }),
+        body: roster,
       }).catch(() => {
         /* ignore — endpoint only exists in auggie mode */
       });

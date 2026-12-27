@@ -1,5 +1,10 @@
 import type { UserSettings } from '../types/database';
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
+
+function getSupabaseClient() {
+  return getActiveServerSupabaseContext()?.supabase ?? createClient();
+}
 
 const STORAGE_KEY_SETTINGS = 'susi_ai_user_settings_v2';
 
@@ -41,7 +46,7 @@ export function saveStoredUserSettings(settings: UserSettings): void {
  */
 export async function getUserSettings(userId: string): Promise<UserSettings> {
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('user_settings')
@@ -80,7 +85,7 @@ export async function updateUserSettings(
   };
 
   if (isSupabaseConfigured()) {
-    const supabase = createClient();
+    const supabase = getSupabaseClient();
     if (supabase) {
       const { data, error } = await supabase
         .from('user_settings')

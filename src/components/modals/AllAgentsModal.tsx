@@ -76,11 +76,9 @@ export default function AllAgentsModal({
                 </div>
                 <div className="text-[11px] truncate">
                   <span className="font-semibold text-stone-700">Current Task:</span>{' '}
-                  {agent.currentTask}
+                  {agent.currentTask || 'No task recorded'}
                 </div>
                 <div className="flex items-center justify-between text-[10.5px] font-medium pt-1 text-stone-500">
-                  <span>Efficiency: <b className="text-stone-800">{agent.efficiency}%</b></span>
-                  <span>Memory: <b className="text-stone-800">{agent.memoryUsage}</b></span>
                 </div>
               </div>
             </div>

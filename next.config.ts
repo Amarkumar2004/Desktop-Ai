@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 
+const isDesktopBuild = process.env.SUSI_DESKTOP_BUILD === '1';
 const isProd = process.env.NODE_ENV === 'production';
 
 const cspHeader = `
@@ -8,12 +9,12 @@ const cspHeader = `
   style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
   img-src 'self' blob: data: https://*.supabase.co https://images.unsplash.com https://api.dicebear.com;
   font-src 'self' https://fonts.gstatic.com;
-  connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://localhost:* http://localhost:*;
+  connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com ws://localhost:* http://localhost:*;
   object-src 'none';
   base-uri 'self';
   form-action 'self';
   frame-ancestors 'none';
-  ${isProd ? 'upgrade-insecure-requests;' : ''}
+  ${isProd && !isDesktopBuild ? 'upgrade-insecure-requests;' : ''}
 `.replace(/\s{2,}/g, ' ').trim();
 
 const securityHeaders = [
@@ -37,7 +38,7 @@ const securityHeaders = [
     key: 'Permissions-Policy',
     value: 'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
   },
-  ...(isProd
+  ...(isProd && !isDesktopBuild
     ? [
         {
           key: 'Strict-Transport-Security',
@@ -48,6 +49,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  output: 'standalone',
+  ...(isDesktopBuild ? { distDir: '.next-desktop' } : {}),
+  outputFileTracingExcludes: {
+    '/*': ['./.git/**/*', './.cache/**/*', './scratch/**/*', './src-tauri/**/*', './agent-town/**/*', './*.msi', './*.exe'],
+  },
   async headers() {
     return [
       {

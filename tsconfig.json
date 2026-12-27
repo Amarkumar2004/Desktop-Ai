@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2017",
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
@@ -19,9 +23,15 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"],
-      "@backend/*": ["./src/backend/*"],
-      "@backend": ["./src/backend/index"]
+      "@/*": [
+        "./src/*"
+      ],
+      "@backend/*": [
+        "./src/backend/*"
+      ],
+      "@backend": [
+        "./src/backend/index"
+      ]
     }
   },
   "include": [
@@ -30,7 +40,13 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    "**/*.mts"
+    "**/*.mts",
+    ".next-desktop/types/**/*.ts",
+    ".next-desktop/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", "agent-town", "src/lib/__tests__"]
+  "exclude": [
+    "node_modules",
+    "agent-town",
+    "src/lib/__tests__"
+  ]
 }

@@ -43,6 +43,7 @@ export interface Task {
 export interface TaskItem {
   id: string;
   title: string;
+  description?: string;
   assignedAgent: 'LEX' | 'SUSI' | 'SPY' | 'EURO' | 'YORU';
   progress: number;
   priority: 'High' | 'Critical' | 'Medium' | 'Low';

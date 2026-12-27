@@ -1,5 +1,5 @@
 import type { ActionLog } from '../types/database';
-import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
+import { getSignedInSupabaseContext } from '@/backend/supabase/requestContext';
 
 export interface CreateActionLogInput {
   userId?: string | null;
@@ -18,13 +18,14 @@ export async function logAction(input: CreateActionLogInput): Promise<ActionLog>
   const riskLevel = input.riskLevel || 'LOW';
   const status = input.status || 'APPROVED';
 
-  if (isSupabaseConfigured()) {
-    const supabase = createClient();
-    if (supabase) {
+  {
+    const context = await getSignedInSupabaseContext();
+    if (context && (!input.userId || input.userId === context.userId)) {
+      const { supabase } = context;
       const { data, error } = await supabase
         .from('action_logs')
         .insert({
-          user_id: input.userId || null,
+          user_id: context.userId,
           request_id: input.requestId,
           action_type: input.actionType,
           target: input.target || null,
@@ -64,18 +65,17 @@ export async function getActionLogs(
   userId?: string,
   limit: number = 50
 ): Promise<ActionLog[]> {
-  if (isSupabaseConfigured()) {
-    const supabase = createClient();
-    if (supabase) {
+  {
+    const context = await getSignedInSupabaseContext();
+    if (context && (!userId || userId === context.userId)) {
+      const { supabase } = context;
       let query = supabase
         .from('action_logs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(limit);
 
-      if (userId) {
-        query = query.eq('user_id', userId);
-      }
+      query = query.eq('user_id', context.userId);
 
       const { data, error } = await query;
       if (error) {

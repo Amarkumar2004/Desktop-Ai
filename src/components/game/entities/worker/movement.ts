@@ -25,11 +25,13 @@ export function navPoint(ctx: WorkerCtx) {
   return { x: body.center.x, y: body.center.y };
 }
 
+/** Where the feet are when the sprite stands at this point. */
+export function feetOf(pose: { x: number; y: number }) {
+  return { x: pose.x + HOME_NAV_OFFSET_X, y: pose.y + HOME_NAV_OFFSET_Y };
+}
+
 export function homeNavPoint(ctx: WorkerCtx) {
-  return {
-    x: ctx.homeX + HOME_NAV_OFFSET_X,
-    y: ctx.homeY + HOME_NAV_OFFSET_Y,
-  };
+  return feetOf({ x: ctx.homeX, y: ctx.homeY });
 }
 
 export function isAtHomePose(ctx: WorkerCtx) {
@@ -129,8 +131,9 @@ export function updateMovement(ctx: WorkerCtx) {
     return;
   }
 
-  const vx = (dx / dist) * WORKER_SPEED;
-  const vy = (dy / dist) * WORKER_SPEED;
+  const speed = ctx.hurry ? MOVE_SPEED : WORKER_SPEED;
+  const vx = (dx / dist) * speed;
+  const vy = (dy / dist) * speed;
   (ctx.sprite.body as Phaser.Physics.Arcade.Body).setVelocity(vx, vy);
 
   faceToward(ctx, ctx.moveTarget.x, ctx.moveTarget.y);
@@ -148,6 +151,8 @@ export function navigateTo(
   facePoi?: { x: number; y: number },
 ) {
   ctx.faceTarget = facePoi ?? null;
+  // A walk home that was not finished must not end at the desk.
+  ctx.isReturningHome = false;
   if (ctx.pathfinder) {
     const start = navPoint(ctx);
     const path = ctx.pathfinder.findPath(start.x, start.y, x, y);
@@ -162,6 +167,7 @@ export function navigateTo(
   ctx.pathIndex = 0;
   ctx.moveTarget = null;
   ctx.faceTarget = null;
+  (ctx.sprite.body as Phaser.Physics.Arcade.Body).setVelocity(0, 0);
   if (ctx.onArrival) {
     const cb = ctx.onArrival;
     ctx.onArrival = null;

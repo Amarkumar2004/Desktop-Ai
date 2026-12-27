@@ -23,13 +23,14 @@ async function acquireBootstrapProof(): Promise<string | null> {
 
   // 1. Check if running inside native Tauri runtime
   try {
-    const tauri = (window as any).__TAURI__;
-    if (tauri?.invoke) {
-      const token = await tauri.invoke('get_desktop_bootstrap_token');
-      if (typeof token === 'string' && token.length > 0) {
-        return token;
-      }
-    }
+    const desktop = window as Window & {
+      __TAURI__?: { invoke?: (command: string) => Promise<unknown> };
+      __TAURI_IPC__?: unknown;
+    };
+    const invoke = desktop.__TAURI__?.invoke?.bind(desktop.__TAURI__) ??
+      (typeof desktop.__TAURI_IPC__ === 'function' ? (await import('@tauri-apps/api/tauri')).invoke : undefined);
+    const token = await invoke?.('get_desktop_bootstrap_token');
+    if (typeof token === 'string' && token.length > 0) return token;
   } catch (err) {
     console.warn('[DesktopAuthClient] Tauri bootstrap query notice:', err);
   }
@@ -122,7 +123,7 @@ export async function fetchWithDesktopAuth(
 ): Promise<Response> {
   const token = await getDesktopAuthToken();
   const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type')) {
+  if (typeof options.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {

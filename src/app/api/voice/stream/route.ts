@@ -1,27 +1,30 @@
+import { AiProviderError, streamAiText } from '@/backend/services/aiTextStream';
+import { providersForRequest } from '@/backend/services/providerCredentials';
+import { busyModels } from '@/backend/services/refusals';
+import { authorizeVoiceRequest } from '@/lib/security/voiceApiAuth';
 import { NextRequest } from 'next/server';
+import { getLocalOllamaModels, localOllamaUrl } from '@/backend/services/localOllama';
+import { normalizeSpokenCommand } from '@/lib/desktop/spokenCommands';
+import { parseSpokenTask, type SpokenTask } from '@/lib/agentTeam/spokenTask';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-// Sanitize sensitive strings (e.g. API keys) from log messages and responses
-function sanitizeKey(msg: string, key?: string): string {
-  let clean = msg || '';
-  if (key) {
-    clean = clean.split(key).join('***KEY_HIDDEN***');
-  }
-  clean = clean.replace(/key=[A-Za-z0-9_\-]+/g, 'key=***KEY_HIDDEN***');
-  return clean;
+function voiceStyle(language: string): string {
+  return `You are SUSI, a friendly desktop assistant. Give a direct answer in one or two short sentences. Match the user's language and script. Reply in English for an English question and in simple everyday Hinglish for mixed Hindi and English. Use ${language} if unclear. Write plain text for speech and avoid repetition.`;
 }
 
-// Clean command prefixes to extract pure task titles
-function cleanTaskTitle(text: string): string {
-  let cleaned = text.trim();
-  cleaned = cleaned.replace(
-    /^(?:please\s+|kripya\s+|bhai\s+|susi\s+|lex\s+|ek\s+)*(?:create(?:\s+a|\s+new)?\s+task|add(?:\s+a|\s+new)?\s+task|naya\s+task\s+banao|task\s+banao|task\s+likho|task\s+add\s+karo|task:?)\s*(?:named|for|called|ki|ko|ke\s+liye|hoga|bhi)?\s*[:\-]?\s*/i,
-    ''
-  );
-  cleaned = cleaned.replace(/\s*(?:banao|add\s+karo|kar\s+do|please|likh\s+lo|kr\s+do)$/i, '').trim();
-  return cleaned || 'Autonomous Task';
+/** What SUSI says when a task was given, or when nobody said what should be done. */
+function taskReply({ agent, text }: SpokenTask, language: string): string {
+  const hindi = language === 'hi-IN';
+  if (!text) {
+    return hindi
+      ? 'क्या काम करना है? ऐसे बोलिए: LEX को task दो, एक calculator बनाओ।'
+      : 'What should be done? Say it like this: Give LEX a task to build a calculator.';
+  }
+  return hindi
+    ? `ठीक है, यह task ${agent === 'SUSI' ? 'पूरी team' : agent} के लिए है। Progress Tasks page और Agent Town में दिखेगी।`
+    : `OK, this task goes to ${agent === 'SUSI' ? 'the whole team' : agent}. Its progress is on the Tasks page and in Agent Town.`;
 }
 
 function extractFilename(text: string): string {
@@ -33,49 +36,44 @@ function extractFilename(text: string): string {
   return 'component.tsx';
 }
 
-const GEMINI_MODELS = [
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-exp',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
-];
-
-async function tryOllamaFallback(prompt: string, history: any[], sendEvent: any): Promise<boolean> {
-  const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434';
+async function tryOllamaReply(
+  prompt: string,
+  history: Array<{ role: string; content: string }>,
+  language: string,
+  requestedModel: unknown,
+  sendEvent: (type: string, data: unknown) => void,
+): Promise<boolean> {
   try {
-    const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(2000) });
-    if (!tagsRes.ok) return false;
-    const tagsData = await tagsRes.json();
-    const models = tagsData.models || [];
-    if (models.length === 0) return false;
+    const models = await getLocalOllamaModels();
+    if (!models?.length) return false;
+    const configuredModel = typeof requestedModel === 'string' ? requestedModel : process.env.OLLAMA_MODEL;
+    const preferredModel = models.find((name) => name === configuredModel)
+      || models.find((name) => name.split(':')[0] === configuredModel)
+      || models.find((name) => /^qwen|^llama|^mistral/i.test(name))
+      || models[0];
 
-    const configuredModel = process.env.OLLAMA_MODEL;
-    const preferredModel = (configuredModel && models.some((m: any) => m.name.includes(configuredModel)))
-      ? models.find((m: any) => m.name.includes(configuredModel))?.name
-      : models.find((m: any) => 
-          m.name.includes('qwen') || m.name.includes('llama') || m.name.includes('mistral')
-        )?.name || models[0].name;
+    const localInstructions = language === 'hi-IN'
+      ? 'You are SUSI, a friendly Indian assistant. Give one practical answer in everyday Hinglish, using Hindi words written in Roman letters and common English words. Be concise. Do not repeat the question.'
+      : voiceStyle(language);
 
-    console.log(`[Ollama AI] Dispatching local inference request to model: ${preferredModel}`);
-
-    const chatRes = await fetch(`${ollamaUrl}/api/chat`, {
+    const chatRes = await fetch(`${localOllamaUrl()}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: preferredModel,
         messages: [
-          ...history.slice(-4).map((m: any) => ({
+          { role: 'system', content: localInstructions },
+          ...history.slice(-4).map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
             content: m.content,
           })),
-          {
-            role: 'user',
-            content: `You are SUSI, a warm, super-friendly conversational AI desktop assistant. User query: "${prompt}". Reply naturally in 1-2 spoken sentences (Hindi/English/Hinglish).`,
-          },
+          { role: 'user', content: prompt },
         ],
+        options: { temperature: 0.2, repeat_penalty: 1.15, num_predict: 96 },
         stream: true,
       }),
       signal: AbortSignal.timeout(30000),
+      redirect: 'error',
     });
 
     if (!chatRes.ok || !chatRes.body) return false;
@@ -127,13 +125,16 @@ async function tryOllamaFallback(prompt: string, history: any[], sendEvent: any)
       });
       return true;
     }
-  } catch (err: any) {
-    console.warn(`[Ollama AI] Local fallback failed: ${err?.message || err}`);
+  } catch (error) {
+    console.warn('[Ollama AI] Request failed:', error instanceof Error ? error.message : '');
   }
   return false;
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await authorizeVoiceRequest(req);
+  if (denied) return denied;
+
   const encoder = new TextEncoder();
 
   let body: any;
@@ -143,9 +144,13 @@ export async function POST(req: NextRequest) {
     return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400 });
   }
 
-  const prompt = (body.prompt || '').trim();
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  if (!prompt) return Response.json({ error: 'Prompt is required' }, { status: 400 });
+  const mode = body.mode === 'offline' || body.mode === 'online' ? body.mode : 'auto';
+  const language = typeof body.language === 'string' && /^[a-z]{2}-[A-Z]{2}$/.test(body.language)
+    ? body.language
+    : 'hi-IN';
   const history: Array<{ role: string; content: string }> = Array.isArray(body.history) ? body.history : [];
-  const lower = prompt.toLowerCase();
 
   // -------------------------------------------------------------------------
   // Multi-Command Extraction Engine (Parallel & Sequential Clause Analysis)
@@ -154,34 +159,41 @@ export async function POST(req: NextRequest) {
     clause: string,
     fullText: string,
     lastActionType?: string
-  ): { action: any; assignedAgent: "LEX" | "SUSI" | "SPY" | "YORU" } | null {
-    const clLower = clause.toLowerCase().trim();
+  ): { action: any; assignedAgent: "LEX" | "SUSI" | "SPY" | "EURO" } | null {
+    const spoken = normalizeSpokenCommand(clause);
+    const clLower = spoken.toLowerCase().trim();
     if (!clLower) return null;
+    const has = (words: string) => new RegExp(`\\b(?:${words})\\b`).test(clLower);
+    const request = clLower.replace(/^(?:(?:hey|ok|please|plz|bhai|susi|kripya|zara|ab|now|then|and|(?:can|could|would|will) you)[\s,]+)+/, "");
 
-    // 1. Task creation
+    // System information is the one topic where a question is also a request.
     if (
-      clLower.includes("task") &&
-      (clLower.includes("create") || clLower.includes("add") || clLower.includes("banao") || clLower.includes("likho") || clLower.includes("naya"))
+      has("telemetry|system info(?:rmation)?|cpu usage|memory (?:info|usage)") ||
+      (has("ram") && has("usage|used|free|available|how much|kitni|bachi|khali")) // Ram is also a common name
     ) {
-      const taskTitle = cleanTaskTitle(clause);
-      return {
-        assignedAgent: "SUSI",
-        action: {
-          type: "CREATE_TASK",
-          payload: {
-            title: taskTitle.charAt(0).toUpperCase() + taskTitle.slice(1),
-            priority: clLower.includes("urgent") || clLower.includes("critical") ? "Critical" : "High",
-            agent: "SUSI",
-          },
-        },
-      };
+      return { assignedAgent: "LEX", action: { type: "SYSTEM_INFO", payload: {} } };
+    }
+
+    // "How do I create a file?" is conversation, not a command.
+    if (/^(?:what|why|how|who|when|where|which)\b/.test(request)) return null;
+
+    const website = /^open "(https:\/\/[^"]+)"$/.exec(spoken);
+    if (website) {
+      return { assignedAgent: "SUSI", action: { type: "OPEN_URL", payload: { url: website[1] } } };
+    }
+    const spokenFolder = /^open folder (\w+)$/.exec(spoken);
+    if (spokenFolder) {
+      return { assignedAgent: "SUSI", action: { type: "OPEN_SPECIAL_FOLDER", payload: { folder: spokenFolder[1] } } };
+    }
+    if (spoken === "play" || spoken === "pause") {
+      return { assignedAgent: "SUSI", action: { type: "MEDIA_CONTROL", payload: { action: "play_pause" } } };
     }
 
     // 2. File creation
     if ((clLower.includes("file") || clLower.includes("component")) && (clLower.includes("create") || clLower.includes("banao") || clLower.includes("make"))) {
       const filename = extractFilename(clause);
       return {
-        assignedAgent: "YORU",
+        assignedAgent: "LEX",
         action: {
           type: "CREATE_FILE",
           payload: {
@@ -193,19 +205,27 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Tab navigation
-    if (clLower.includes("code") && (clLower.includes("tab") || clLower.includes("kholo") || clLower.includes("open"))) {
-      return { assignedAgent: "YORU", action: { type: "NAVIGATE_TAB", payload: { tab: "code" } } };
+    if (has("code") && !/\bvs ?code\b|visual studio/.test(clLower) && (clLower.includes("tab") || clLower.includes("kholo") || clLower.includes("open"))) {
+      return { assignedAgent: "LEX", action: { type: "NAVIGATE_TAB", payload: { tab: "code" } } };
     }
-    if (clLower.includes("task") && (clLower.includes("tab") || clLower.includes("kholo") || clLower.includes("open") || clLower.includes("board"))) {
+    if (clLower.includes("task") && !has("task manager") && (clLower.includes("tab") || clLower.includes("kholo") || clLower.includes("open") || clLower.includes("board"))) {
       return { assignedAgent: "SUSI", action: { type: "NAVIGATE_TAB", payload: { tab: "tasks" } } };
     }
     if (clLower.includes("agent") && (clLower.includes("tab") || clLower.includes("kholo") || clLower.includes("open"))) {
       return { assignedAgent: "LEX", action: { type: "NAVIGATE_TAB", payload: { tab: "agents" } } };
     }
 
-    // 4. System info — REAL: fetched dynamically, not hardcoded
-    if (clLower.includes("telemetry") || clLower.includes("system info") || clLower.includes("cpu usage") || clLower.includes("ram") || clLower.includes("memory info")) {
-      return { assignedAgent: "LEX", action: { type: "SYSTEM_INFO", payload: {} } };
+    // 4. Clipboard ("clipboard mein kya hai" is a request, "clipboard kya hai" is a question)
+    if (has("clipboard") && has("read|show|open|padho|dikhao|clipboard mein|clipboard me")) {
+      return { assignedAgent: "SUSI", action: { type: "CLIPBOARD_ACTION", payload: { action: "read" } } };
+    }
+
+    // Hindi questions carry the question word anywhere in the sentence.
+    if (
+      has("kya (?:hai|hain|hota|hoti|hote)|kaise|kyun|kyu|kyon|kaun|matlab|meaning|kahan|kab") ||
+      /(?:^|\s)(?:क्या (?:है|हैं|होता|होती|होते)|कैसे|क्यों|कौन|मतलब|कहां|कहाँ|कब)(?=[\s,.?!।]|$)/u.test(clLower)
+    ) {
+      return null;
     }
 
     // 5. Screenshot
@@ -219,18 +239,19 @@ export async function POST(req: NextRequest) {
     }
 
     // 7. Volume
-    if (clLower.includes("volume") || clLower.includes("aawaz") || clLower.includes("sound") || clLower.includes("mute") || clLower.includes("unmute")) {
-      let volAction = "mute";
-      if (clLower.includes("mute") && !clLower.includes("unmute")) volAction = "mute";
-      else if (clLower.includes("up") || clLower.includes("badhao") || clLower.includes("tez") || clLower.includes("increase")) volAction = "up";
-      else if (clLower.includes("down") || clLower.includes("kam") || clLower.includes("dheere") || clLower.includes("decrease")) volAction = "down";
+    const volAction = has("mute|unmute") ? "mute"
+      : !has("volume|sound|aa?waa?z") ? undefined
+        : has("up|badhao|badha do|tez|zyada|increase|raise") ? "up"
+          : has("down|kam|dheere|dheemi|dheema|ghatao|ghata do|decrease|lower|reduce") ? "down"
+            : has("off|band (?:karo|kar do|kr do|kardo|kijiye)") ? "mute" : undefined;
+    if (volAction) {
       return { assignedAgent: "SUSI", action: { type: "VOLUME_CONTROL", payload: { action: volAction } } };
     }
 
     // 8. Media
     if (
-      (clLower.includes("music") || clLower.includes("song") || clLower.includes("gana") || clLower.includes("track")) &&
-      (clLower.includes("play") || clLower.includes("pause") || clLower.includes("roko") || clLower.includes("chalao") || clLower.includes("next") || clLower.includes("agla") || clLower.includes("prev") || clLower.includes("pichla"))
+      has("music|songs?|gaa?na|gaa?ne|tracks?") &&
+      has("play|pause|roko|rok do|chalao|chala do|bajao|next|agla|prev|previous|pichla")
     ) {
       let mediaAction = "play_pause";
       if (clLower.includes("next") || clLower.includes("agla")) mediaAction = "next";
@@ -240,13 +261,13 @@ export async function POST(req: NextRequest) {
 
     // 9. Power
     if (
-      (clLower.includes("pc") || clLower.includes("computer") || clLower.includes("system") || clLower.includes("screen")) &&
-      (clLower.includes("lock") || clLower.includes("sleep") || clLower.includes("restart") || clLower.includes("shutdown"))
+      has("pc|computer|laptop|system|screen") &&
+      has("lock|sleep|restart|shut ?down")
     ) {
       let pwrAction = "lock";
       if (clLower.includes("sleep")) pwrAction = "sleep";
       else if (clLower.includes("restart")) pwrAction = "restart";
-      else if (clLower.includes("shutdown")) pwrAction = "shutdown";
+      else if (has("shut ?down")) pwrAction = "shutdown";
       return { assignedAgent: "SUSI", action: { type: "POWER_CONTROL", payload: { action: pwrAction } } };
     }
 
@@ -269,14 +290,9 @@ export async function POST(req: NextRequest) {
       return { assignedAgent: "SUSI", action: { type: "OPEN_SPECIAL_FOLDER", payload: { folder } } };
     }
 
-    // 11. Clipboard
-    if (clLower.includes("clipboard")) {
-      return { assignedAgent: "SUSI", action: { type: "CLIPBOARD_ACTION", payload: { action: "read" } } };
-    }
-
-    // 12. Close App
+    // 11. Close App
     if (
-      (clLower.includes("close") || clLower.includes("band karo") || clLower.includes("band kar do") || clLower.includes("kill") || clLower.includes("hatao")) &&
+      (/^(?:close|kill)\b/.test(request) || has("(?:close|band|kill) (?:karo|kar do|kr do|kardo|kijiye)|hatao")) &&
       !clLower.includes("tab") &&
       !clLower.includes("task")
     ) {
@@ -303,10 +319,12 @@ export async function POST(req: NextRequest) {
       return { assignedAgent: "SUSI", action: { type: "CLOSE_APP", payload: { appName: targetApp, target: targetApp } } };
     }
 
-    // 13. Open App
+    // 12. Open App
     if (
-      !clLower.includes("tab") &&
-      (clLower.includes("open") || clLower.includes("kholo") || clLower.includes("start") || clLower.includes("launch") || clLower.includes("chalao")) &&
+      !has("tabs?") &&
+      (/^(?:open(?! source\b)|launch)\b/.test(request) ||
+        /^start (?:the |up )?(?:google |ms |microsoft )?(?:chrome|edge|browser|notepad|calc|calculator|settings?|vs ?code|explorer|paint|cmd|terminal|task manager|spotify|discord|whatsapp|telegram|steam|vlc|word|excel|powerpoint|zoom)\b/.test(request) ||
+        has("(?:open|start|launch) (?:karo|kar do|kr do|kardo|kijiye|kr|karna|krna)|kholo|khol do|kholdo|kholiye|kholna|khol|chalao|chala do")) &&
       !clLower.includes("create task") &&
       !clLower.includes("task add") &&
       !clLower.includes("create file")
@@ -345,7 +363,7 @@ export async function POST(req: NextRequest) {
       return { assignedAgent: "SUSI", action: { type: "OPEN_APP", payload: { appName: targetApp, target: targetApp } } };
     }
 
-    // 14. Chained OPEN_APP continuation (e.g. "open chrome and notepad")
+    // 13. Chained OPEN_APP continuation (e.g. "open chrome and notepad")
     if (lastActionType === "OPEN_APP") {
       const knownApps = ["chrome", "notepad", "calc", "calculator", "settings", "code", "vscode", "paint", "spotify", "vlc", "discord", "word", "excel", "powerpoint", "zoom", "steam", "whatsapp", "telegram"];
       const matched = knownApps.find((a) => clLower.includes(a));
@@ -355,7 +373,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 15. Chained CLOSE_APP continuation
+    // 14. Chained CLOSE_APP continuation
     if (lastActionType === "CLOSE_APP") {
       const knownApps = ["chrome", "notepad", "calc", "calculator", "settings", "code", "vscode", "paint", "spotify", "vlc", "discord", "word", "excel", "powerpoint", "zoom", "steam", "whatsapp", "telegram"];
       const matched = knownApps.find((a) => clLower.includes(a));
@@ -369,27 +387,38 @@ export async function POST(req: NextRequest) {
   }
 
   // Multi-clause conjunction splitting
-  const conjunctRegex = /\b(?:aur\s+phir|aur\s+saath\s+mein|and\s+then|and\s+also|ke\s+baad)\b|[;,]|\b(?:aur|and)\b/i;
+  const conjunctRegex = /\b(?:aur\s+phir|aur\s+saath\s+mein|and\s+then|and\s+also|ke\s+baad)\b|[;,]|\b(?:aur|and)\b|\s(?:और फिर|और|फिर)\s/i;
   const rawParts = prompt.split(conjunctRegex).map((p: string) => p.trim()).filter((p: string) => p.length > 0);
 
   const actions: any[] = [];
-  let assignedAgent: "LEX" | "SUSI" | "SPY" | "YORU" = "SUSI";
+  let assignedAgent: "LEX" | "SUSI" | "SPY" | "EURO" = "SUSI";
+  let task: SpokenTask | null = null;
+  let lastType = "";
+  let from = 0;
 
-  if (rawParts.length > 1) {
-    let lastType = "";
-    for (const part of rawParts) {
-      const res = parseSingleAction(part, prompt, lastType);
-      if (res && res.action && res.action.type !== "CHAT_REPLY") {
-        actions.push(res.action);
-        assignedAgent = res.assignedAgent;
-        lastType = res.action.type;
-      }
+  for (const part of rawParts) {
+    const start = prompt.indexOf(part, from);
+    from = start + part.length;
+    // 1. Task creation. It takes the rest of the sentence: "aur" and commas belong to what should be made.
+    task = parseSpokenTask(prompt.slice(start));
+    if (task) break;
+    const res = parseSingleAction(part, prompt, lastType);
+    if (res && res.action && res.action.type !== "CHAT_REPLY") {
+      actions.push(res.action);
+      assignedAgent = res.assignedAgent;
+      lastType = res.action.type;
     }
+  }
+
+  if (task?.text) {
+    const priority = /\b(?:urgent|critical)\b|अर्जेंट/iu.test(prompt) ? "Critical" : "High";
+    actions.push({ type: "CREATE_TASK", payload: { title: task.text, priority, agent: task.agent } });
+    assignedAgent = task.agent;
   }
 
   // Fallback to single action if no multi-clause or no sub-actions detected
   if (actions.length === 0) {
-    const singleRes = parseSingleAction(prompt, prompt);
+    const singleRes = task ? null : parseSingleAction(prompt, prompt);
     if (singleRes && singleRes.action) {
       actions.push(singleRes.action);
       assignedAgent = singleRes.assignedAgent;
@@ -431,145 +460,90 @@ export async function POST(req: NextRequest) {
         timestamp: new Date().toISOString(),
       });
 
-      // -----------------------------------------------------------------------
-      // STREAM DIRECTLY VIA GOOGLE GEMINI API (gemini-3.5-flash & gemini-3.8-flash)
-      // -----------------------------------------------------------------------
-      const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || body.apiKey;
-      const isValidKey = Boolean(geminiKey && geminiKey.trim().length > 5);
-
-      if (isValidKey) {
-        console.log(`[Gemini API] Requesting Gemini for prompt: "${prompt.slice(0, 50)}..."`);
-        const candidateModels = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'];
-        const historyText = history
-          .slice(-4)
-          .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
-          .join('\n');
-        let appLaunchContext = '';
-        if (actions.length > 1) {
-          const summary = actions.map((a: any) => {
-            if (a.type === 'OPEN_APP') return `opened ${a.payload?.appName}`;
-            if (a.type === 'CLOSE_APP') return `closed ${a.payload?.appName}`;
-            if (a.type === 'VOLUME_CONTROL') return `adjusted volume (${a.payload?.action})`;
-            if (a.type === 'MEDIA_CONTROL') return `media ${a.payload?.action}`;
-            if (a.type === 'TAKE_SCREENSHOT') return 'captured screenshot';
-            if (a.type === 'WINDOW_CONTROL') return 'showed desktop';
-            if (a.type === 'POWER_CONTROL') return `power ${a.payload?.action}`;
-            if (a.type === 'OPEN_SPECIAL_FOLDER') return `opened ${a.payload?.folder} folder`;
-            return a.type;
-          }).join(', ');
-          appLaunchContext = ` You are executing multiple simultaneous actions for the user: [${summary}]. Confirm cheerfully and naturally in 1-2 spoken sentences that you have completed all of them.`;
-        } else if (action?.type === 'OPEN_APP') {
-          appLaunchContext = ` You are currently launching the application "${action.payload?.appName || 'application'}" on their Windows PC, confirm cheerfully that you are opening it.`;
-        } else if (action?.type === 'CLOSE_APP') {
-          appLaunchContext = ` You are closing the application "${action.payload?.appName || 'application'}" on their Windows PC, confirm cheerfully that you have closed it.`;
-        } else if (action?.type === 'VOLUME_CONTROL') {
-          appLaunchContext = ` You have adjusted the system volume (${action.payload?.action}), confirm cheerfully.`;
-        } else if (action?.type === 'MEDIA_CONTROL') {
-          appLaunchContext = ` You have executed the media playback command (${action.payload?.action}), confirm briefly.`;
-        } else if (action?.type === 'TAKE_SCREENSHOT') {
-          appLaunchContext = ' You captured a desktop screenshot and saved it to the Desktop folder, confirm cheerfully.';
-        } else if (action?.type === 'WINDOW_CONTROL') {
-          appLaunchContext = ' You minimized all windows and showed the desktop, confirm cheerfully.';
-        } else if (action?.type === 'POWER_CONTROL') {
-          appLaunchContext = ` You executed power command "${action.payload?.action}" on the PC, confirm.`;
-        } else if (action?.type === 'OPEN_SPECIAL_FOLDER') {
-          appLaunchContext = ` You opened the "${action.payload?.folder}" folder, confirm cheerfully.`;
-        } else if (action?.type === 'CLIPBOARD_ACTION') {
-          appLaunchContext = ' You accessed the Windows clipboard, confirm.';
-        }
-        const fullPrompt = `System: You are SUSI, a warm, super-friendly conversational AI desktop assistant.${appLaunchContext} Reply naturally in 1-2 spoken sentences (Hindi/English/Hinglish). Do not use asterisks or markdown formatting. Keep it concise for voice.\n${
-          historyText ? `History:\n${historyText}\n` : ''
-        }User Query: ${prompt}`;
-
-        for (const model of candidateModels) {
-          try {
-            const geminiRes = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: [
-                    {
-                      parts: [{ text: fullPrompt }],
-                    },
-                  ],
-                }),
-                signal: AbortSignal.timeout(15000),
-              }
-            );
-
-            console.log(`[Gemini API] Response status (${model}): ${geminiRes.status}`);
-
-            if (geminiRes.ok) {
-              const resData = await geminiRes.json();
-              const replyText =
-                resData.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-
-              if (replyText) {
-                console.log(`[Gemini API] Received reply (${replyText.length} chars) from ${model}. Streaming to voice engine...`);
-                // Stream words as tokens for natural typing & speech synthesis
-                const words = replyText.split(' ');
-                for (let i = 0; i < words.length; i++) {
-                  const token = (i === 0 ? '' : ' ') + words[i];
-                  sendEvent('token', { token });
-                }
-
-                sendEvent('done', {
-                  fullReply: replyText,
-                  sourceProvider: 'gemini',
-                  modelName: `Google Gemini (${model})`,
-                  modeUsed: 'online',
-                });
-                closeController();
-                return;
-              }
-            } else {
-              const errText = await geminiRes.text();
-              console.warn(
-                `[Gemini API] ${model} returned status ${geminiRes.status}: ${sanitizeKey(
-                  errText,
-                  geminiKey
-                )}`
-              );
-            }
-          } catch (err: any) {
-            console.warn(
-              `[Gemini API] ${model} request failed: ${sanitizeKey(
-                err?.message || '',
-                geminiKey
-              )}`
-            );
-          }
-        }
-      }
-
-      // -----------------------------------------------------------------------
-      // FALLBACK TO LOCAL OLLAMA INFERENCE IF GEMINI IS UNAVAILABLE
-      // -----------------------------------------------------------------------
-      console.log('[AI Router] Gemini unavailable or key missing. Attempting Ollama local LLM fallback...');
-      const ollamaSuccess = await tryOllamaFallback(prompt, history, sendEvent);
-      if (ollamaSuccess) {
+      if (task || action.type !== 'CHAT_REPLY') {
+        const reply = task ? taskReply(task, language)
+          : language === 'hi-IN' ? 'Command मिल गया। नतीजा task console में देखें।' : 'Command received. Check the task console for the result.';
+        sendEvent('token', { token: reply });
+        sendEvent('done', {
+          sourceProvider: 'local_smart',
+          modelName: 'Local command parser',
+          modeUsed: 'offline',
+        });
         closeController();
         return;
       }
 
-      // Fallback message if providers are temporarily inactive
-      let fallbackText = isValidKey
-        ? `Haan ji, maine "${prompt}" sun liya hai. Cloud server par momentary load tha, kripya ek baar dobara boliye!`
-        : `Haan ji, maine "${prompt}" sun liya hai. Gemini API key add karte hi ya Ollama start hote hi full AI active ho jayega!`;
-
-      if (action.type === 'OPEN_APP') {
-        const app = (action.payload?.appName || 'application').toUpperCase();
-        fallbackText = `Haan ji, ${app} open kar diya hai!`;
+      const picked = typeof body.selectedModel === 'string' ? body.selectedModel : 'auto';
+      const pickedLocal = picked.startsWith('ollama:');
+      const localModel = pickedLocal ? picked.slice('ollama:'.length) : body.localModel;
+      if (pickedLocal && mode === 'auto' && await tryOllamaReply(prompt, history, language, localModel, sendEvent)) {
+        closeController();
+        return;
       }
-      sendEvent('token', { token: fallbackText });
-      sendEvent('done', {
-        fullReply: fallbackText,
-        sourceProvider: 'local_smart',
-        modelName: 'SUSI System Assistant',
-        modeUsed: 'offline',
+
+      const providers = mode === 'offline' ? [] : await providersForRequest({
+        selectedModel: pickedLocal ? 'auto' : picked,
+        userProviders: typeof body.userProviders === 'object' && body.userProviders ? body.userProviders : undefined,
+        onlineOnly: true,
       });
+      const candidates = providers
+        .flatMap((provider) => provider.quickModels.map((model) => ({ provider, model, key: `${provider.id}:${model}` })))
+        .sort((a, b) => Number(busyModels.rests(a.key, a.provider.apiKey)) - Number(busyModels.rests(b.key, b.provider.apiKey)));
+      let problem = '';
+      for (const { provider, model, key } of candidates) {
+        if (req.signal.aborted) break;
+        let sent = 0;
+        try {
+          const { text } = await streamAiText(provider, {
+            model,
+            system: voiceStyle(language),
+            history: history.slice(-4).map(({ role, content }) => ({ role: role === 'assistant' ? 'assistant' : 'user', content })),
+            prompt,
+            temperature: 0.4,
+            signal: req.signal,
+            firstTextMs: 10_000,
+            totalMs: 30_000,
+            hurry: true,
+            // The words go to the voice as they are written, so it starts to speak early.
+            onText: (soFar) => {
+              sendEvent('token', { token: soFar.slice(sent) });
+              sent = soFar.length;
+            },
+          });
+          sendEvent('done', {
+            fullReply: text,
+            sourceProvider: provider.id === 'google_gemini' ? 'gemini' : 'cloud_api',
+            modelName: `${provider.name} (${model})`,
+            modeUsed: 'online',
+          });
+          closeController();
+          return;
+        } catch (error) {
+          if (req.signal.aborted) break;
+          problem ||= error instanceof AiProviderError ? error.message : `${provider.name} could not answer.`;
+          console.warn(`[Voice AI] ${key}: ${error instanceof AiProviderError ? error.message : 'request failed'}`);
+          if (error instanceof AiProviderError && error.kind === 'busy') busyModels.remember(key, provider.apiKey, error.retryAfterMs ?? 60_000);
+          // What was already spoken cannot be taken back, so no other model starts again from the beginning.
+          if (sent) {
+            sendEvent('done', { modeUsed: 'online' });
+            closeController();
+            return;
+          }
+        }
+      }
+
+      if (mode !== 'online' && !pickedLocal && await tryOllamaReply(prompt, history, language, localModel, sendEvent)) {
+        closeController();
+        return;
+      }
+
+      const unavailable = mode === 'offline'
+        ? 'Ollama is unavailable. Start Ollama and install a local model for offline answers.'
+        : mode === 'online'
+          ? `The online provider is unavailable. ${problem || 'Check its API key and model in AI Providers.'}`
+          : problem || 'No AI provider is available. Add an API key in AI Providers, or start Ollama with a local model.';
+      sendEvent('error', { error: unavailable });
+      sendEvent('done', { modeUsed: mode, available: false });
       closeController();
     },
     cancel() {

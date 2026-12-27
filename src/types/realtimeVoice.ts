@@ -29,7 +29,18 @@ export type RealtimeVoiceSessionState =
   | 'thinking'
   | 'speaking'
   | 'error';
-export type VoiceLang = 'hi-IN' | 'en-IN' | 'en-US';
+export const VOICE_LANGUAGES = {
+  'hi-IN': 'हिन्दी / Hinglish',
+  'en-IN': 'English (India)',
+  'en-US': 'English (US)',
+  'bn-IN': 'বাংলা',
+  'ta-IN': 'தமிழ்',
+  'te-IN': 'తెలుగు',
+  'es-ES': 'Español',
+  'fr-FR': 'Français',
+} as const;
+
+export type VoiceLang = keyof typeof VOICE_LANGUAGES;
 
 export type VoiceTransportType = 'webrtc' | 'websocket' | 'http_stream' | 'local_native' | 'none';
 

@@ -37,12 +37,25 @@ export function getSupabaseConfigStatus(): {
   };
 }
 
+let browserClient: ReturnType<typeof createBrowserClient<Database>> | null = null;
+
+export function resetBrowserClientForTesting(): void {
+  browserClient = null;
+}
+
 export function createClient() {
   const supabaseUrl = getSupabaseUrl();
   const supabaseKey = getSupabaseAnonKey();
 
   if (!supabaseUrl || !supabaseKey) {
     return null;
+  }
+
+  if (typeof window !== 'undefined') {
+    if (!browserClient) {
+      browserClient = createBrowserClient<Database>(supabaseUrl, supabaseKey);
+    }
+    return browserClient;
   }
 
   return createBrowserClient<Database>(supabaseUrl, supabaseKey);

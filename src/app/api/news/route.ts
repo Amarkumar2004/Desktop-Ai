@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import {
-  extractCountriesFromText,
   extractCountriesFromArticle,
   classifyArticleCategory,
   NewsCategory,
@@ -152,7 +151,7 @@ export const RSS_FALLBACK_URLS = [
 ];
 
 // Persistent disk cache settings
-const CACHE_DIR = path.join(process.cwd(), '.cache');
+const CACHE_DIR = path.join(process.env.SUSI_DESKTOP_DATA_DIR || process.cwd(), '.cache');
 const CACHE_FILE = path.join(CACHE_DIR, 'news_cache.json');
 let bypassDiskCache = false;
 
@@ -451,9 +450,6 @@ const cache: CacheState = {
  * resurrection on upstream refresh.
  */
 export function purgeExpiredArticles(now = Date.now()): number {
-  const initialCount = cache.cachedArticles.length;
-  if (initialCount === 0) return 0;
-
   const surviving: GlobalNewsArticle[] = [];
   let purgedCount = 0;
 
@@ -497,6 +493,9 @@ export function purgeExpiredArticles(now = Date.now()): number {
     if (now - expMs > 48 * 60 * 60 * 1000) {
       expiredTombstones.delete(key);
     }
+  }
+  for (const [key, entry] of knownIngestionMap) {
+    if (now - entry.ingestedAtMs >= 48 * 60 * 60 * 1000) knownIngestionMap.delete(key);
   }
 
   return purgedCount;
@@ -790,6 +789,18 @@ export function extractSafePublisherDomain(
   return { domain: 'news' };
 }
 
+/** Decodes the standard HTML entities in a headline. */
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#039;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
 /**
  * Parse XML RSS feed text into RawRssItem records safely without external binaries
  */
@@ -829,17 +840,14 @@ export function parseRssXml(xml: string): RawRssItem[] {
       }
     }
 
-    // Decode standard HTML entities in title & link
-    title = title
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&#039;/g, "'")
-      .replace(/&apos;/g, "'")
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>');
-
+    title = decodeEntities(title);
+    source = source && decodeEntities(source);
     link = link.replace(/&amp;/g, '&');
+
+    // Google News puts the newspaper behind every headline. "The New Indian Express" would make each of its stories one about India.
+    if (source && title.endsWith(` - ${source}`)) {
+      title = title.slice(0, -(source.length + 3)).trim();
+    }
 
     if (title && link) {
       items.push({ title, link, pubDate, source, sourceUrl, summary });

@@ -70,6 +70,11 @@ export class InteractionManager {
   openWorkerMenu(worker: Worker) {
     this.menuOpen = true;
 
+    if (worker.teamTask && !worker.assignedRunId) {
+      this.interactionMenu.show(worker.sprite.x, worker.sprite.y, this.teamOptions(worker));
+      return;
+    }
+
     const isWorking = worker.status === "working";
     const isIdle = worker.status === "idle" || worker.status === "done";
 
@@ -132,6 +137,27 @@ export class InteractionManager {
     this.interactionMenu.show(worker.sprite.x, worker.sprite.y, options);
   }
 
+  /** The menu of one of the four agents. */
+  private teamOptions(worker: Worker): MenuOption[] {
+    const taskId = worker.teamTask?.taskId;
+    const option = (label: string, enabled: boolean, action: () => void): MenuOption => ({
+      label,
+      enabled,
+      action: () => {
+        this.menuOpen = false;
+        action();
+      },
+    });
+    return [
+      option("Give a task", true, () => gameEvents.emit("open-terminal", worker.seatId)),
+      option("Show its task", Boolean(taskId), () => gameEvents.emit("seat-clicked", worker.seatId)),
+      option("Stop its task", Boolean(taskId && worker.teamTask?.running), () => {
+        if (taskId) gameEvents.emit("stop-team-task", taskId);
+      }),
+      option("Cancel", true, () => {}),
+    ];
+  }
+
   /** Run proximity detection and prompt display in the update loop. */
   updateProximity(eKey: Phaser.Input.Keyboard.Key): boolean {
     const nearest = this.findNearestWorker();
@@ -148,7 +174,8 @@ export class InteractionManager {
           nearest.sprite.x,
           nearest.sprite.y - FRAME_HEIGHT * PROMPT_Y_OFFSET,
         );
-        this.workerPromptText.setVisible(true);
+        // The plate of an agent shows the prompt itself.
+        this.workerPromptText.setVisible(!nearest.teamTask);
       } else {
         this.workerPromptText.setVisible(false);
       }

@@ -2,8 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, BarChart3, CheckCircle2, Clock3, Layers, Users, Zap } from 'lucide-react';
-import { getTasks } from '@/backend/services/taskService';
-import { getAgents } from '@/backend/services/agentService';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { getStoredTasks, getTasks } from '@/backend/services/taskService';
+import { getAgents, getStoredAgents } from '@/backend/services/agentService';
 import type { TaskItem, Agent } from '@/types/dashboard';
 
 interface AnalysisViewProps {
@@ -17,13 +18,14 @@ export default function AnalysisView({
   onNavigateToTasks,
   onNavigateToAgents,
 }: AnalysisViewProps) {
+  const { user, isLoading: authLoading } = useAuth();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [source, setSource] = useState<'available' | 'unavailable'>('unavailable');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -33,26 +35,25 @@ export default function AnalysisView({
         if (cancelled) return;
         setTasks(taskRows);
         setAgents(agentRows);
-        setSource(taskRows.length || agentRows.length ? 'available' : 'unavailable');
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Unable to load analytics data.');
-          setSource('unavailable');
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
     void load();
-    const refresh = () => void load();
-    window.addEventListener('susi-tasks-updated', refresh);
-    window.addEventListener('susi-agents-updated', refresh);
+    const syncTasks = () => setTasks(getStoredTasks());
+    const syncAgents = () => setAgents(getStoredAgents());
+    window.addEventListener('susi-tasks-updated', syncTasks);
+    window.addEventListener('susi-agents-updated', syncAgents);
     return () => {
       cancelled = true;
-      window.removeEventListener('susi-tasks-updated', refresh);
-      window.removeEventListener('susi-agents-updated', refresh);
+      window.removeEventListener('susi-tasks-updated', syncTasks);
+      window.removeEventListener('susi-agents-updated', syncAgents);
     };
-  }, []);
+  }, [authLoading, user?.id]);
 
   const completedTasks = useMemo(() => tasks.filter((task) => task.completed || task.progress >= 100).length, [tasks]);
   const activeTasks = Math.max(0, tasks.length - completedTasks);
@@ -79,7 +80,7 @@ export default function AnalysisView({
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[11px] rounded-lg border border-stone-200 px-2 py-1 text-stone-500">
-            {loading ? 'Loading data…' : source === 'available' ? 'Records available' : 'No analytics data'}
+            {loading ? 'Loading data…' : (tasks.length > 0 || agents.length > 0) ? 'Records available' : 'No analytics data'}
           </span>
           {onNavigateToDashboard && <button onClick={onNavigateToDashboard} className="px-3 py-1.5 text-xs font-semibold text-stone-600 bg-stone-50 border border-stone-200 rounded-xl">Back to Dashboard</button>}
         </div>

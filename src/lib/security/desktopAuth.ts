@@ -85,6 +85,7 @@ export interface DesktopSession {
 // In-memory store of active authorized desktop sessions
 const activeSessions = new Map<string, DesktopSession>();
 const revokedTokens = new Set<string>();
+const revokedSessionIds = new Set<string>();
 
 // Default session lifespan: 1 hour (3600 seconds)
 const SESSION_LIFESPAN_MS = 60 * 60 * 1000;
@@ -162,7 +163,32 @@ export function revokeDesktopSession(sessionToken: string): boolean {
   const session = activeSessions.get(sessionToken);
   if (session) {
     session.revoked = true;
+    revokedSessionIds.add(session.sessionId);
     activeSessions.delete(sessionToken);
+  }
+  return true;
+}
+
+/**
+ * Returns true if `callerId` is a desktop session (`desktop:<sessionId>`) from a previous
+ * server lifecycle (not active in this process and not explicitly revoked), allowing post-restart
+ * continuity on the same verified installation while preserving concurrent session isolation.
+ */
+export function isDesktopSessionOrphaned(callerId: string | null | undefined): boolean {
+  if (!callerId || typeof callerId !== 'string' || !callerId.startsWith('desktop:')) {
+    return false;
+  }
+  const sessionId = callerId.slice('desktop:'.length);
+  if (!sessionId) return false;
+  if (revokedSessionIds.has(sessionId)) {
+    return false;
+  }
+  const now = Date.now();
+  for (const session of activeSessions.values()) {
+    if (session.sessionId === sessionId) {
+      // Active (or expired within this process lifecycle) sessions are NOT orphaned from a restart
+      return !session.revoked && now > session.expiresAt ? true : false;
+    }
   }
   return true;
 }

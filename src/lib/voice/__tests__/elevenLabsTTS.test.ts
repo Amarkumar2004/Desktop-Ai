@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { POST } from '@/app/api/voice/tts/route';
 import { NextRequest } from 'next/server';
+
+vi.mock('@/lib/security/agentApiAuth', () => ({
+  resolveApiCaller: vi.fn(async () => ({ type: 'desktop_session', id: 'test-session', supabaseCtx: null })),
+}));
 
 describe('ElevenLabs Server Route & Voice ID Propagation', () => {
   it('returns status 400 when text parameter is empty', async () => {

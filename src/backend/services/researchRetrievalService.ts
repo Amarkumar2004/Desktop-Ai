@@ -62,7 +62,12 @@ async function fetchWithTimeout<T>(
 export class ResearchRetrievalService {
   async retrieveEvidence(
     query: string,
-    options: { signal?: AbortSignal; maxResults?: number } = {}
+    options: {
+      signal?: AbortSignal;
+      maxResults?: number;
+      /** Take turns between the sources, so one of them cannot fill the whole list. */
+      mixed?: boolean;
+    } = {}
   ): Promise<ResearchRetrievalResult> {
     const trimmed = query.trim();
     const maxResults = Math.min(10, Math.max(1, options.maxResults ?? 5));
@@ -140,19 +145,22 @@ export class ResearchRetrievalService {
     ];
 
     const outcomes = await Promise.allSettled(providers.map((provider) => provider()));
-    const sources: RetrievedSource[] = [];
+    const found: RetrievedSource[][] = [];
     const successfulProviders: string[] = [];
     const errors: string[] = [];
 
     for (const outcome of outcomes) {
       if (outcome.status === 'fulfilled') {
         successfulProviders.push(outcome.value.provider);
-        sources.push(...outcome.value.source);
+        found.push(outcome.value.source);
       } else {
         errors.push(outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason));
       }
     }
 
+    const sources = options.mixed
+      ? Array.from({ length: maxResults }, (_, turn) => found.flatMap((list) => list[turn] ?? [])).flat()
+      : found.flat();
     const unique = new Map<string, RetrievedSource>();
     for (const source of sources) {
       if (!source.url || !source.title) continue;

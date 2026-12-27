@@ -862,8 +862,11 @@ describe("reducer", () => {
             seatId: "s2",
             status: "done",
             runId: "run-2",
+            taskId: "task-2",
             taskSnippet: "y",
             startedAt: "t",
+            updatedAt: "t",
+            progress: 40,
           }),
         ],
       });
@@ -871,8 +874,11 @@ describe("reducer", () => {
       for (const seat of next.seats) {
         expect(seat.status).toBe("empty");
         expect(seat.runId).toBeUndefined();
+        expect(seat.taskId).toBeUndefined();
         expect(seat.taskSnippet).toBeUndefined();
         expect(seat.startedAt).toBeUndefined();
+        expect(seat.updatedAt).toBeUndefined();
+        expect(seat.progress).toBeUndefined();
       }
     });
 

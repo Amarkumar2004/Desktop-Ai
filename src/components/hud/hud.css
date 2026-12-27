@@ -451,12 +451,18 @@
 }
 
 .hud-status--submitted,
-.hud-status--running {
+.hud-status--running,
+.hud-status--working {
   color: var(--pixel-yellow);
 }
 
-.hud-status--queued {
+.hud-status--queued,
+.hud-status--waiting {
   color: #f59e0b;
+}
+
+.hud-status--reviewing {
+  color: #a78bfa;
 }
 
 .hud-status--returning {
@@ -472,7 +478,8 @@
   color: var(--pixel-red);
 }
 
-.hud-status--stopped {
+.hud-status--stopped,
+.hud-status--interrupted {
   color: #f97316;
 }
 
@@ -514,10 +521,11 @@
 /* --- Top area layout --- */
 
 .layout-top {
+  container: town-top / inline-size;
   position: absolute;
   top: 8px;
   left: 8px;
-  right: 8px;
+  right: var(--town-top-right, 8px);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -641,7 +649,7 @@
 
 .topbar-agent-pill--active {
   border-color: var(--pixel-accent);
-  background: rgba(201, 162, 39, 0.15);
+  background: rgba(68, 57, 27, 0.96);
 }
 
 .topbar-agent-pill__avatar {
@@ -691,10 +699,12 @@
   gap: 8px;
   z-index: 25;
   pointer-events: none;
+  container: town-bottom / inline-size;
 }
 
 .layout-bottombar {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   pointer-events: auto;
@@ -943,5 +953,353 @@
 
   .layout-bottombar {
     gap: 4px;
+  }
+}
+
+/* --- Tasks of the agent team --- */
+
+.hud-list__item--button {
+  display: block;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hud-list__item--button:hover,
+.hud-list__item--button:focus-visible {
+  border-color: var(--pixel-accent);
+  outline: none;
+}
+
+.hud-list__item--button .hud-list__title,
+.hud-list__now {
+  display: block;
+}
+
+.hud-list__now {
+  overflow: hidden;
+  font-size: 10px;
+  color: var(--pixel-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-list__new {
+  padding: 3px 8px;
+  font-size: 9px;
+}
+
+.hud-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-progress__bar {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.hud-progress__bar i {
+  display: block;
+  height: 100%;
+  background: var(--pixel-accent);
+  transition: width 0.6s ease;
+}
+
+/* In a narrow town, such as the card on the dashboard, all four agents stay in view. */
+@container town-top (max-width: 700px) {
+  .layout-topbar__title {
+    display: none;
+  }
+}
+
+@container town-top (max-width: 480px) {
+  .topbar-agent-pill {
+    padding: 8px;
+  }
+
+  .topbar-agent-pill__avatar {
+    display: none;
+  }
+}
+
+@container town-bottom (max-width: 480px) {
+  .hud-chat-dock__btn {
+    padding: 6px 8px;
+  }
+
+  .hud-chat-dock__btn:not(.hud-chat-dock__btn--task) .hud-chat-dock__label {
+    display: none;
+  }
+}
+
+.hud-pill--team {
+  max-width: min(420px, 100%);
+  color: var(--pixel-text);
+  font-family: inherit;
+}
+
+.hud-pill--team span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pill--team .pixel-dot {
+  flex: none;
+}
+
+button.hud-pill--team {
+  cursor: pointer;
+}
+
+button.hud-pill--team:hover,
+button.hud-pill--team:focus-visible {
+  border-color: var(--pixel-accent);
+  outline: none;
+}
+
+.topbar-agent-pill__percent {
+  color: var(--pixel-yellow);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-chat-dock__row {
+  display: flex;
+  gap: 6px;
+}
+
+.hud-chat-dock__btn--task {
+  border-color: var(--pixel-accent);
+}
+
+/* --- Task window --- */
+
+.task-window {
+  width: min(520px, 92%);
+  max-height: 94%;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.task-window__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 11px;
+}
+
+.task-window__agents {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.task-window__agent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 1px solid var(--pixel-border);
+  border-radius: var(--pixel-radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--pixel-text);
+  font-family: var(--pixel-font);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.task-window__agent:hover,
+.task-window__agent:focus-visible {
+  border-color: var(--pixel-border-light);
+  outline: none;
+}
+
+.task-window__agent[aria-checked="true"] {
+  border-color: var(--agent-colour);
+  background: color-mix(in srgb, var(--agent-colour) 16%, transparent);
+}
+
+.task-window__agent small {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--pixel-muted);
+  font-family: var(--pixel-font-chat);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Head and shoulders. The upper part of a sprite is empty. */
+.task-window__portrait {
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+}
+
+.task-window__portrait > div {
+  margin-top: -20px;
+}
+
+.task-window__hint,
+.task-window__problem {
+  margin-bottom: 10px;
+  font-family: var(--pixel-font-chat);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pixel-muted);
+}
+
+.task-window__problem {
+  padding: 6px 8px;
+  border: 1px solid var(--pixel-red);
+  border-radius: var(--pixel-radius-sm);
+  color: #ffb4ab;
+}
+
+/* --- Name plates of the characters (AgentPlate.ts) --- */
+
+.agent-plate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 14;
+  width: max-content;
+  max-width: 172px;
+  padding: 3px 7px 4px;
+  border: 1px solid var(--pixel-border);
+  border-radius: var(--pixel-radius-sm);
+  background: rgba(20, 18, 14, 0.88);
+  color: var(--pixel-text);
+  font-family: var(--pixel-font-chat);
+  font-size: 11px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.agent-plate[data-state="work"] {
+  border-color: var(--agent-colour);
+}
+
+.agent-plate__top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.agent-plate__top::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--pixel-green);
+}
+
+.agent-plate[data-state="wait"] .agent-plate__top::before {
+  background: var(--pixel-yellow);
+}
+
+.agent-plate[data-state="work"] .agent-plate__top::before {
+  background: var(--agent-colour);
+  animation: agent-plate-pulse 1.2s ease-in-out infinite;
+}
+
+.agent-plate[data-state="failed"] .agent-plate__top::before {
+  background: var(--pixel-red);
+}
+
+.agent-plate__name {
+  font-weight: 600;
+}
+
+.agent-plate__percent {
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--agent-colour);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-plate[data-state="done"] .agent-plate__percent {
+  color: var(--pixel-green);
+}
+
+.agent-plate__bar {
+  height: 4px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.agent-plate__bar i {
+  display: block;
+  height: 100%;
+  background: var(--agent-colour);
+  transition: width 0.6s ease;
+}
+
+.agent-plate__text {
+  display: -webkit-box;
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 10px;
+  color: #cfc7b8;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.agent-plate__bar[hidden],
+.agent-plate__text[hidden] {
+  display: none;
+}
+
+/* The boss stands beside the character and can open its menu. */
+.agent-plate--near {
+  z-index: 16;
+}
+
+.agent-plate--near::after {
+  content: "Press E";
+  display: block;
+  margin-top: 3px;
+  color: var(--pixel-accent);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The whole office is in view, so the characters stand close together. */
+.agent-plate--far {
+  max-width: 96px;
+  padding: 1px 5px 2px;
+  font-size: 10px;
+}
+
+.agent-plate--far .agent-plate__text {
+  display: none;
+}
+
+@keyframes agent-plate-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-plate__top::before {
+    animation: none !important;
   }
 }

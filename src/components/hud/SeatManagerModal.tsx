@@ -5,6 +5,7 @@ import "./seat-manager.css";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { X } from "lucide-react";
 import { useStudio } from "@/lib/store";
+import { agentOfSeat } from "@/lib/agentTeam/townSeats";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("SeatManager");
@@ -94,6 +95,8 @@ export default function SeatManagerModal({
 
   const assignedCount = seats.filter((seat) => seat.assigned).length;
   const busy = selectedSeat.status === "running" || selectedSeat.status === "returning";
+  // The four agents are found by their names. Their looks and roles can be changed.
+  const teamAgent = selectedSeat.assigned ? agentOfSeat(selectedSeat) : null;
 
   const canSaveBase = Boolean(
     effectiveName.trim() &&
@@ -218,7 +221,7 @@ export default function SeatManagerModal({
                 className={`pixel-button ${effectiveSeatType === "worker" ? "pixel-button--primary" : ""}`}
                 style={{ fontSize: 7, padding: "3px 10px" }}
                 onClick={() => handleSwitchType("worker")}
-                disabled={busy}
+                disabled={busy || teamAgent !== null}
               >
                 Worker
               </button>
@@ -227,7 +230,7 @@ export default function SeatManagerModal({
                 className={`pixel-button ${effectiveSeatType === "agent" ? "pixel-button--primary" : ""}`}
                 style={{ fontSize: 7, padding: "3px 10px" }}
                 onClick={() => handleSwitchType("agent")}
-                disabled={busy}
+                disabled={busy || teamAgent !== null}
               >
                 Agent
               </button>
@@ -260,6 +263,7 @@ export default function SeatManagerModal({
           effectiveSeatType={effectiveSeatType}
           effectiveAgentConfig={effectiveAgentConfig}
           busy={busy}
+          teamAgent={teamAgent}
           canSave={canSave}
           agentsLoading={agentsLoading}
           discoveredAgents={discoveredAgents}

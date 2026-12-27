@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Mic,
   MicOff,
@@ -12,27 +12,20 @@ import {
   WifiOff,
   RotateCcw,
 } from 'lucide-react';
-import type { ProviderConnectionMetadata } from '@/types/aiProviders';
-import { HybridVoiceEngine, VoiceMode, VoiceState, VoiceProcessResult } from '@/lib/voice/HybridVoiceEngine';
-import { createTask } from '@/backend/services/taskService';
-import { useToast } from '@/lib/toast/ToastContext';
+import { LIVE_VOICES, isLiveVoice, type LiveVoiceName } from '@/lib/voice/live/shared';
+import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
+import type { Agent } from '@/types/dashboard';
+import { VOICE_LANGUAGES, type VoiceLang, type VoiceState } from '@/types/realtimeVoice';
 import { ApprovalService } from '@/lib/security/approvalService';
 import { PermissionRequest } from '@/lib/security/types';
-import { ActionPipeline, type PipelineActionState } from '@/lib/actions/ActionPipeline';
 
-interface VoiceHistoryItem {
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-const SVG_H = 280;
-const WIRE_END_Y = 140;
+interface Wire { from: [x: number, y: number]; to: [x: number, y: number] }
 
 const AGENTS_LIST = [
   {
     id: 'LEX',
     name: 'LEX',
-    role: 'Research & Intelligence',
+    role: 'Development',
     initials: 'LE',
     color: '#8B5CF6',
     gradient: 'from-purple-500 to-indigo-600',
@@ -44,7 +37,7 @@ const AGENTS_LIST = [
   {
     id: 'SUSI',
     name: 'SUSI',
-    role: 'Swarm Orchestrator',
+    role: 'Manager & Tester',
     initials: 'SU',
     color: '#3B82F6',
     gradient: 'from-blue-500 to-cyan-500',
@@ -56,7 +49,7 @@ const AGENTS_LIST = [
   {
     id: 'SPY',
     name: 'SPY',
-    role: 'Security Recon Ops',
+    role: 'Research',
     initials: 'SP',
     color: '#F59E0B',
     gradient: 'from-amber-500 to-orange-500',
@@ -66,10 +59,10 @@ const AGENTS_LIST = [
     barColor: '#F59E0B',
   },
   {
-    id: 'YORU',
-    name: 'YORU',
-    role: 'Creative Synthesizer',
-    initials: 'YO',
+    id: 'EURO',
+    name: 'EURO',
+    role: 'Analysis',
+    initials: 'EU',
     color: '#10B981',
     gradient: 'from-emerald-500 to-teal-500',
     cardBorder: 'border-emerald-200/70 hover:border-emerald-300',
@@ -83,54 +76,33 @@ const WIRE_COLORS = [
   { gradientId: 'glex', fillColor: '#C084FC', dur: '2.4s' },
   { gradientId: 'gsusi', fillColor: '#60A5FA', dur: '2.0s' },
   { gradientId: 'gspy', fillColor: '#FCD34D', dur: '2.7s' },
-  { gradientId: 'gyoru', fillColor: '#34D399', dur: '2.2s' },
+  { gradientId: 'geuro', fillColor: '#34D399', dur: '2.2s' },
 ];
 
 interface OracleVoiceCardProps {
-  onSelectAgent?: (agentId: string) => void;
-  onSelectTab?: (tab: string) => void;
-  onCommand?: (cmd: string, reply: string, sourceProvider?: string, modelName?: string) => void;
-  activeConnection?: ProviderConnectionMetadata | null;
+  agents: Agent[];
+  voice: VoiceAssistant;
+  onSelectAgent: (agentId: string) => void;
+  onChangeMode: () => void;
 }
 
-export default function OracleVoiceCard({
-  onSelectAgent,
-  onSelectTab,
-  onCommand,
-}: OracleVoiceCardProps = {}) {
-  const { success, info, error: errorToast } = useToast();
+const VOICE_GROUPS = [
+  { label: 'Female voices', female: true },
+  { label: 'Male voices', female: false },
+].map(({ label, female }) => ({
+  label, voices: (Object.keys(LIVE_VOICES) as LiveVoiceName[]).filter((name) => LIVE_VOICES[name].female === female),
+}));
 
-  // Engine Mode: 'auto' | 'online' | 'offline'
-  const [voiceMode, setVoiceMode] = useState<VoiceMode>('auto');
-  const [voiceLang, setVoiceLang] = useState<'hi-IN' | 'en-IN'>('hi-IN');
-  const [continuousMode, setContinuousMode] = useState<boolean>(true);
-  const [sessionState, setSessionState] = useState<VoiceState>('idle');
-  const [liveTranscript, setLiveTranscript] = useState<string>('');
+export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChangeMode }: OracleVoiceCardProps) {
+  const { state: sessionState, live, mode: voiceMode, heard, caption, handsFree, microphones, microphoneId, followLevel } = voice;
+  const micMeter = useRef<HTMLMeterElement | null>(null);
   const [pendingPerm, setPendingPerm] = useState<PermissionRequest | null>(null);
-  // P0 FIX: Subscribe to ActionPipeline for UI display (read-only; never dispatch from here)
-  const [pipelineStates, setPipelineStates] = useState<PipelineActionState[]>([]);
-
-  const engineRef = useRef<HybridVoiceEngine | null>(null);
-  const stateRef = useRef<VoiceState>('idle');
-  stateRef.current = sessionState;
-
-  // Multi-turn memory maintained in background
-  const historyRef = useRef<VoiceHistoryItem[]>([]);
-  const latestTranscriptRef = useRef<string>('');
 
   // Dynamic wire positioning
   const dotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const receivingDotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const wireContainerRef = useRef<HTMLDivElement>(null);
-  const [wireStartYs, setWireStartYs] = useState<number[]>([55, 115, 175, 235]);
-  const [wireEndYs, setWireEndYs] = useState<number[]>([85, 120, 155, 190]);
-  const animFrameRef = useRef<number>(0);
-
-  const propsRef = useRef({ onCommand, onSelectTab, success, info, errorToast });
-  useEffect(() => {
-    propsRef.current = { onCommand, onSelectTab, success, info, errorToast };
-  });
-
+  const [wires, setWires] = useState<Wire[]>([]);
   // Listen to active permission changes
   useEffect(() => {
     return ApprovalService.onPermissionChange((req) => {
@@ -138,230 +110,38 @@ export default function OracleVoiceCard({
     });
   }, []);
 
-  // Subscribe to ActionPipeline for action status display (P0 fix -- display only, no dispatch)
+  useEffect(() => followLevel((level) => {
+    if (micMeter.current) micMeter.current.value = level;
+  }), [followLevel]);
+
+  // The wires go from the dot of each agent to its dot beside the microphone, wherever both are.
   useEffect(() => {
-    return ActionPipeline.onStateUpdate((states) => {
-      setPipelineStates([...states]);//
-      // Show toast for completed/failed actions
-      states.forEach((s) => {
-        if (s.status === 'completed') {
-          propsRef.current.success('Action Done', s.message || s.type);
-        } else if (s.status === 'failed') {
-          propsRef.current.errorToast('Action Failed', s.error || s.message);
-        } else if (s.status === 'blocked') {
-          propsRef.current.errorToast('Action Blocked', s.message);
-        }
-      });
-      // Clear completed states after toast display
-      const hasTerminal = states.some((s) =>
-        s.status === 'completed' || s.status === 'failed' || s.status === 'blocked' || s.status === 'cancelled'
-      );
-      if (hasTerminal) {
-        setTimeout(() => ActionPipeline.clearCompleted(), 3000);
-      }
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Initialize Hybrid Voice Engine (mount only once)
-  useEffect(() => {
-    const engine = new HybridVoiceEngine();
-    engine.setLanguage(voiceLang);
-    engine.setContinuousMode(continuousMode);
-    engineRef.current = engine;
-
-    const unState = engine.onStateChange((st) => {
-      setSessionState(st);
-    });
-
-    const unTrans = engine.onTranscript((text, isFinal) => {
-      latestTranscriptRef.current = text;
-      setLiveTranscript(text);
-      if (isFinal && text.trim()) {
-        historyRef.current = [
-          ...historyRef.current.slice(-10),
-          { role: 'user', content: text.trim() },
-        ];
-      }
-    });
-
-    const unResp = engine.onResponse((res: VoiceProcessResult) => {
-      historyRef.current = [
-        ...historyRef.current.slice(-10),
-        { role: 'assistant', content: res.replyText },
-      ];
-
-      // Route full log to ConsoleCard
-      propsRef.current.onCommand?.(
-        latestTranscriptRef.current || 'Voice Command',
-        res.replyText,
-        res.sourceProvider,
-        res.modelName
-      );
-      latestTranscriptRef.current = '';
-      setLiveTranscript('');
-
-      // Execute Action if task creation
-      if (res.action?.type === 'CREATE_TASK' && res.action.payload) {
-        createTask({
-          title: (res.action.payload.title as string) || 'Autonomous Task',
-          assignedAgent: (res.action.payload.agent as 'LEX' | 'SUSI' | 'SPY' | 'YORU') || res.assignedAgent || 'SUSI',
-          priority: (res.action.payload.priority as 'Critical' | 'High' | 'Medium' | 'Low') || 'High',
-          category: 'Operations',
-        }).catch((err) => console.error('[VoiceCard] Task creation notice:', err));
-        propsRef.current.success('Task Created', `"${res.action.payload.title}" dispatched.`);
-      } else if (res.action?.type === 'CREATE_FILE' && res.action.payload) {
-        propsRef.current.success('File Created', `Created ${(res.action.payload.filename as string)} in workspace.`);
-      } else if (res.action?.type === 'NAVIGATE_TAB' && res.action.payload?.tab) {
-        const targetTab = res.action.payload.tab as string;
-        propsRef.current.onSelectTab?.(targetTab);
-        try {
-          window.dispatchEvent(
-            new CustomEvent('dashboard-navigate-tab', { detail: { tab: targetTab } })
-          );
-          const currentUrl = new URL(window.location.href);
-          currentUrl.searchParams.set('tab', targetTab);
-          window.history.pushState({}, '', currentUrl.toString());
-        } catch {}
-        propsRef.current.info('Tab Switched', `Opened ${targetTab.toUpperCase()} tab.`);
-      }
-      // P0 FIX: Actions are EXCLUSIVELY dispatched by VoiceEngine via ActionPipeline.
-      // VoiceCard must NOT call /api/local/action -- doing so causes duplicate execution.
-      // Subscribe to ActionPipeline state below for UI display only.
-    });
-
-    const unErr = engine.onError((err) => {
-      propsRef.current.errorToast('Voice Assistant Error', err);
-    });
-
-    const handleSyncModeEvent = (e: any) => {
-      if (e.detail?.mode) {
-        setVoiceMode(e.detail.mode);
-        engine.setMode(e.detail.mode);
-      }
-    };
-    window.addEventListener('dashboard-set-ai-mode', handleSyncModeEvent);
-
-    return () => {
-      unState();
-      unTrans();
-      unResp();
-      unErr();
-      window.removeEventListener('dashboard-set-ai-mode', handleSyncModeEvent);
-      console.log('[VoiceCard] Component unmounting. Cleaning up VoiceEngine instance.');
-      engine.cleanup();
-    };
-  }, []);
-
-  // Sync language and continuous mode updates to the persistent engine
-  useEffect(() => {
-    engineRef.current?.setLanguage(voiceLang);
-  }, [voiceLang]);
-
-  useEffect(() => {
-    engineRef.current?.setContinuousMode(continuousMode);
-  }, [continuousMode]);
-
-  // Handle Mode Change
-  const handleToggleMode = () => {
-    setVoiceMode((prev) => {
-      const next: VoiceMode = prev === 'auto' ? 'offline' : prev === 'offline' ? 'online' : 'auto';
-      engineRef.current?.setMode(next);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('dashboard-set-ai-mode', { detail: { mode: next } })
-        );
-      }
-      const modeLabels: Record<VoiceMode, string> = {
-        auto: 'Auto Hybrid (Cloud + Local Fallback)',
-        online: 'Forced Online Cloud AI',
-        offline: '100% Offline Local Engine',
+    const area = wireContainerRef.current;
+    if (!area) return;
+    const measure = () => {
+      const { left, top } = area.getBoundingClientRect();
+      const centre = (dot: HTMLDivElement): Wire['from'] => {
+        const box = dot.getBoundingClientRect();
+        return [Math.round(box.left + box.width / 2 - left), Math.round(box.top + box.height / 2 - top)];
       };
-      info('Voice Mode Switched', modeLabels[next]);
-      return next;
-    });
-  };
-
-  // Handle Language Toggle
-  const handleToggleLang = () => {
-    setVoiceLang((prev) => {
-      const next = prev === 'hi-IN' ? 'en-IN' : 'hi-IN';
-      engineRef.current?.setLanguage(next);
-      info('Recognition Language', `Language set to ${next === 'hi-IN' ? 'हिन्दी / Hinglish' : 'English'}.`);
-      return next;
-    });
-  };
-
-  // Handle Continuous Mode Toggle
-  const handleToggleContinuous = () => {
-    setContinuousMode((prev) => {
-      const next = !prev;
-      engineRef.current?.setContinuousMode(next);
-      info('Hands-Free Mode', next ? 'Continuous Conversation ON' : 'Continuous Conversation OFF');
-      return next;
-    });
-  };
-
-  // Reset conversation history
-  const handleResetChat = () => {
-    engineRef.current?.stopSpeaking();
-    historyRef.current = [];
-    info('Conversation Cleared', 'Voice memory reset.');
-  };
-
-  // Wire positioning calculation
-  const updateWirePositions = useCallback(() => {
-    if (!wireContainerRef.current) return;
-    const wireRect = wireContainerRef.current.getBoundingClientRect();
-    const wireH = wireRect.height;
-    if (wireH <= 0) return;
-
-    const newStartYs = dotRefs.current.map((dot) => {
-      if (!dot) return 140;
-      const r = dot.getBoundingClientRect();
-      return Math.round(((r.top + r.height / 2 - wireRect.top) / wireH) * SVG_H);
-    });
-
-    const newEndYs = receivingDotRefs.current.map((dot) => {
-      if (!dot) return 140;
-      const r = dot.getBoundingClientRect();
-      return Math.round(((r.top + r.height / 2 - wireRect.top) / wireH) * SVG_H);
-    });
-
-    setWireStartYs(newStartYs);
-    setWireEndYs(newEndYs);
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(updateWirePositions, 150);
-    window.addEventListener('resize', updateWirePositions);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('resize', updateWirePositions);
+      setWires(dotRefs.current.flatMap((dot, index) => {
+        const target = receivingDotRefs.current[index];
+        // On a narrow screen the parts stand below each other, without wires.
+        return dot && target?.offsetParent ? [{ from: centre(dot), to: centre(target) }] : [];
+      }));
     };
-  }, [updateWirePositions]);
-
-  // Mic Click Handler
-  const handleMicClick = () => {
-    if (sessionState === 'speaking') {
-      engineRef.current?.stopSpeaking();
-      return;
-    }
-
-    if (sessionState === 'listening') {
-      engineRef.current?.stopListening();
-      return;
-    }
-
-    engineRef.current?.startListening();
-  };
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    for (const dot of receivingDotRefs.current) if (dot?.parentElement?.parentElement) observer.observe(dot.parentElement.parentElement);
+    return () => observer.disconnect();
+  }, []);
 
   const stateLabel: Record<VoiceState, string> = {
     idle: 'Ready to Talk',
-    listening: 'Listening...',
-    thinking: 'Thinking...',
+    listening: live ? 'Listening. Just talk.' : 'Listening...',
+    thinking: live ? 'Working on it...' : 'Thinking...',
     speaking: 'Speaking (Tap to interrupt)',
-    error: 'Ready (Offline)',
+    error: 'Voice error',
   };
 
   const stateBadge: Record<VoiceState, string> = {
@@ -390,13 +170,9 @@ export default function OracleVoiceCard({
                   AGENT WORKFORCE
                 </p>
                 <p className="text-[9px] font-semibold text-stone-400 mt-0.5 uppercase tracking-wider">
-                  4 AGENTS &bull; <span className="text-emerald-600">ONLINE</span>
+                  {agents.length} agent records
                 </p>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Active
             </div>
           </div>
 
@@ -405,7 +181,7 @@ export default function OracleVoiceCard({
             {AGENTS_LIST.map((agent, index) => (
               <div
                 key={agent.id}
-                onClick={() => onSelectAgent?.(agent.id)}
+                onClick={() => onSelectAgent(agent.id)}
                 className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border ${agent.cardBorder} ${agent.cardBg} transition-all cursor-pointer group`}
               >
                 {/* Avatar */}
@@ -421,12 +197,12 @@ export default function OracleVoiceCard({
                     <p className="text-[11.5px] font-extrabold text-stone-800 leading-tight">
                       {agent.name}
                     </p>
-                    <span className="text-[8.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200/70">
-                      Online
+                    <span className="rounded border border-stone-200 bg-stone-50 px-1.5 text-[8.5px] font-bold text-stone-600">
+                      {agents.find((item) => item.id.toUpperCase() === agent.id)?.status ?? 'Unknown'}
                     </span>
                   </div>
                   <p className="text-[9.5px] text-stone-400 font-medium truncate mt-0.5">
-                    {agent.role}
+                    {agents.find((item) => item.id.toUpperCase() === agent.id)?.role ?? agent.role}
                   </p>
                 </div>
 
@@ -449,13 +225,9 @@ export default function OracleVoiceCard({
         {/* ══════════════════════════════════════════ */}
         <div
           ref={wireContainerRef}
-          className="hidden md:flex items-center justify-center w-8 shrink-0 relative overflow-visible self-stretch"
+          className="pointer-events-none relative z-10 hidden w-8 shrink-0 self-stretch md:block"
         >
-          <svg
-            className="w-full h-full overflow-visible pointer-events-none"
-            viewBox={`0 0 32 ${SVG_H}`}
-            preserveAspectRatio="none"
-          >
+          <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden>
             <defs>
               <linearGradient id="glex" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#8B5CF6" />
@@ -469,16 +241,16 @@ export default function OracleVoiceCard({
                 <stop offset="0%" stopColor="#F59E0B" />
                 <stop offset="100%" stopColor="#FCD34D" />
               </linearGradient>
-              <linearGradient id="gyoru" x1="0%" y1="0%" x2="100%" y2="0%">
+              <linearGradient id="geuro" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#10B981" />
                 <stop offset="100%" stopColor="#34D399" />
               </linearGradient>
             </defs>
 
-            {wireStartYs.map((startY, i) => {
+            {wires.map(({ from, to }, i) => {
               const wc = WIRE_COLORS[i];
-              const endY = wireEndYs[i] ?? WIRE_END_Y;
-              const path = `M 0 ${startY} C 20 ${startY}, 12 ${endY}, 32 ${endY}`;
+              const middle = Math.round((from[0] + to[0]) / 2);
+              const path = `M ${from.join(' ')} C ${middle} ${from[1]}, ${middle} ${to[1]}, ${to.join(' ')}`;
               return (
                 <React.Fragment key={i}>
                   <path
@@ -513,45 +285,67 @@ export default function OracleVoiceCard({
                 </p>
                 <p className="text-[9px] font-semibold text-stone-400 mt-0.5 truncate">
                   {voiceMode === 'offline' ? (
-                    <span className="text-amber-600 font-bold">⚡ Offline Local Engine</span>
+                    <span className="text-amber-700 font-bold">Offline: only this PC</span>
+                  ) : live ? (
+                    <span className="text-emerald-700 font-bold">Live voice: talk and interrupt freely</span>
                   ) : (
-                    <span className="text-emerald-600 font-bold">🟢 Cloud AI Connected</span>
+                    <span className="text-stone-600 font-bold">Simple voice: one question at a time</span>
                   )}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-              {/* Language Switch Button */}
-              <button
-                type="button"
-                onClick={handleToggleLang}
-                title="Switch speech recognition between Hindi and English"
-                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200/80 transition-colors cursor-pointer"
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <select
+                aria-label="Voice language"
+                value={voice.language}
+                onChange={(event) => voice.setLanguage(event.target.value as VoiceLang)}
+                className="rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-[9px] font-bold text-purple-800"
               >
-                <span>{voiceLang === 'hi-IN' ? '🇮🇳 हिन्दी / Hinglish' : '🇬🇧 English'}</span>
-              </button>
+                {Object.entries(VOICE_LANGUAGES).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+
+              {live && (
+                <select
+                  aria-label="Voice of SUSI"
+                  title="Voice of SUSI"
+                  value={voice.voice}
+                  onChange={(event) => { if (isLiveVoice(event.target.value)) voice.setVoice(event.target.value); }}
+                  className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9px] font-bold text-blue-800"
+                >
+                  {VOICE_GROUPS.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.voices.map((name) => (
+                        <option key={name} value={name}>{`${name} (${LIVE_VOICES[name].style})`}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              )}
 
               {/* Continuous Hands-Free Mode Toggle */}
               <button
                 type="button"
-                onClick={handleToggleContinuous}
-                title="Continuous Mode: Auto-re-listen when Assistant finishes speaking"
+                onClick={() => voice.setHandsFree(!handsFree)}
+                aria-pressed={handsFree}
+                title={handsFree ? 'SUSI keeps listening after an answer' : 'The microphone turns off after each answer'}
                 className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold border transition-colors cursor-pointer ${
-                  continuousMode
+                  handsFree
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                     : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
                 }`}
               >
                 <Sparkles className="w-2.5 h-2.5" />
-                <span>Hands-free: {continuousMode ? 'ON' : 'OFF'}</span>
+                <span>Hands-free: {handsFree ? 'ON' : 'OFF'}</span>
               </button>
 
               {/* Mode Toggle Button */}
               <button
                 type="button"
-                onClick={handleToggleMode}
-                title="Click to toggle: Auto Hybrid ↔ 100% Offline ↔ Forced Online"
+                onClick={onChangeMode}
+                title="AI mode. Click to change between Auto, Offline and Online."
                 className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold border transition-all cursor-pointer shadow-2xs ${
                   voiceMode === 'offline'
                     ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
@@ -566,7 +360,7 @@ export default function OracleVoiceCard({
                 ) : (
                   <>
                     <Wifi className="w-3 h-3 text-emerald-700" />
-                    <span>ONLINE AI</span>
+                    <span>{voiceMode === 'online' ? 'ONLINE AI' : 'AUTO AI'}</span>
                   </>
                 )}
               </button>
@@ -574,7 +368,7 @@ export default function OracleVoiceCard({
               {/* Reset Voice Memory */}
               <button
                 type="button"
-                onClick={handleResetChat}
+                onClick={voice.forget}
                 title="Reset Voice Memory"
                 className="p-1 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 border border-transparent transition-colors cursor-pointer"
               >
@@ -584,6 +378,23 @@ export default function OracleVoiceCard({
           </div>
 
           {/* Body: Glowing Fluid Voice Orb + Equalizer */}
+          <label className="my-2 flex items-center gap-2 text-[11px] text-stone-700">
+            <span className="shrink-0">Microphone</span>
+            <select
+              className="min-w-0 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1"
+              value={microphoneId}
+              disabled={isTalking(voice)}
+              onChange={(event) => voice.setMicrophone(event.target.value)}
+            >
+              <option value="">{microphones.find((device) => device.deviceId === 'default')?.label || 'Windows default'}</option>
+              {microphoneId && !microphones.some((device) => device.deviceId === microphoneId) && (
+                <option value={microphoneId}>Previously selected microphone</option>
+              )}
+              {microphones.filter((device) => device.deviceId !== 'default' && device.deviceId !== 'communications').map((device, index) => (
+                <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>
+              ))}
+            </select>
+          </label>
           <div className="flex items-center justify-between gap-3 my-auto py-3 px-4 bg-gradient-to-r from-stone-50/60 via-amber-50/30 to-purple-50/40 rounded-xl border border-stone-100">
             {/* Receiving nodes */}
             <div className="hidden md:flex flex-col gap-2.5 shrink-0">
@@ -622,7 +433,7 @@ export default function OracleVoiceCard({
                 />
 
                 {/* Pulsing Ripple Rings */}
-                {sessionState !== 'idle' && sessionState !== 'error' && (
+                {isTalking(voice) && (
                   <span
                     className={`absolute w-20 h-20 rounded-full animate-ping opacity-30 ${
                       sessionState === 'listening'
@@ -637,8 +448,9 @@ export default function OracleVoiceCard({
                 {/* Interactive Mic Button */}
                 <button
                   type="button"
-                  onClick={handleMicClick}
-                  aria-label={sessionState === 'listening' ? 'Stop listening' : 'Start voice'}
+                  onClick={voice.press}
+                  disabled={sessionState === 'thinking' && !live}
+                  aria-label={sessionState === 'speaking' ? 'Stop speaking' : sessionState === 'listening' || sessionState === 'thinking' ? 'Stop listening' : 'Start voice'}
                   className="relative rounded-full flex items-center justify-center transition-all duration-300 shadow-xl cursor-pointer hover:scale-105 active:scale-95"
                   style={{
                     width: 74,
@@ -661,7 +473,7 @@ export default function OracleVoiceCard({
                             : '0 8px 25px rgba(59, 130, 246, 0.35)',
                   }}
                 >
-                  {sessionState === 'listening' ? (
+                  {sessionState === 'listening' || (live && sessionState === 'thinking') ? (
                     <MicOff className="w-7 h-7 text-white drop-shadow" />
                   ) : sessionState === 'speaking' ? (
                     <Square className="w-5 h-5 text-white drop-shadow fill-white" />
@@ -676,19 +488,38 @@ export default function OracleVoiceCard({
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${stateBadge[sessionState]}`}>
                   {stateLabel[sessionState]}
                 </span>
+                {sessionState === 'listening' && (
+                  <>
+                  <meter ref={micMeter} min={0} max={0.06} low={0.008} high={0.02} optimum={0.04} aria-label="Microphone input level" className="w-24" />
+                  {!live && (
+                    <button
+                      type="button"
+                      onClick={voice.sendRecording}
+                      className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                    >
+                      Send recording
+                    </button>
+                  )}
+                  </>
+                )}
                 {pendingPerm && pendingPerm.status === 'PENDING' && (
                   <div className="mt-1 flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400 text-center animate-pulse">
                     <span className="text-[10px] font-bold text-amber-900">
                       ⚡ Awaiting Voice Approval
                     </span>
                     <span className="text-[9.5px] text-amber-800 font-medium">
-                      Say "Haan / Allow" or "Nahi / Deny"
+                      Say “Haan / Allow” or “Nahi / Deny”
                     </span>
                   </div>
                 )}
-                {liveTranscript && (
-                  <p className="mt-1 text-[11px] font-semibold text-stone-700 bg-white/90 border border-stone-200 px-3 py-1 rounded-lg max-w-[280px] truncate text-center shadow-2xs">
-                    "{liveTranscript}"
+                {heard && (
+                  <p className="mt-1 text-[11px] font-semibold text-stone-700 bg-white/90 border border-stone-200 px-3 py-1 rounded-lg max-w-[320px] line-clamp-2 text-center shadow-2xs">
+                    “{heard}”
+                  </p>
+                )}
+                {caption && (
+                  <p className="mt-1 text-[11px] font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-3 py-1 rounded-lg max-w-[320px] line-clamp-4 text-center shadow-2xs">
+                    {caption}
                   </p>
                 )}
               </div>

@@ -43,6 +43,13 @@ function SeatGroup({ title, seats }: { title: string; seats: SeatState[] }) {
                 `${seat.roleTitle ?? (seat.seatType === "agent" ? "Agent" : "Worker")} waiting at desk`)
               : "Assign a crew member to this seat"}
           </div>
+          {seat.assigned && (typeof seat.progress === "number" || seat.updatedAt) && (
+            <div style={{ fontSize: 8, color: "var(--pixel-muted)", marginTop: 2 }}>
+              {typeof seat.progress === "number" ? `${seat.progress}%` : ""}
+              {typeof seat.progress === "number" && seat.updatedAt ? " · " : ""}
+              {seat.updatedAt ? new Date(seat.updatedAt).toLocaleTimeString() : ""}
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -58,7 +65,13 @@ export default function WorkerPanel({
 }) {
   const assigned = seats.filter((s) => s.assigned).length;
   const working = seats.filter(
-    (s) => s.assigned && (s.status === "running" || s.status === "returning"),
+    (s) =>
+      s.assigned &&
+      (s.status === "running" ||
+        s.status === "returning" ||
+        s.status === "working" ||
+        s.status === "reviewing" ||
+        s.status === "queued"),
   ).length;
   const agentSeats = seats.filter((s) => s.seatType === "agent");
   const workerSeats = seats.filter((s) => s.seatType !== "agent");

@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { ToastProvider } from '@/lib/toast/ToastContext';
+import DesktopSetupGate from '@/lib/desktop/DesktopSetupGate';
 import { AuthProvider } from '@/lib/auth/AuthContext';
+import TeamDesk from '@/components/team/TeamDesk';
 
 export const metadata: Metadata = {
   title: 'SUSI AI - Autonomous Workforce',
@@ -18,7 +20,8 @@ export default function RootLayout({
       <body className="min-h-full w-full bg-[#FDFBF7] text-stone-800 flex flex-col overflow-x-hidden overflow-y-auto font-sans">
         <ToastProvider>
           <AuthProvider>
-            {children}
+            <DesktopSetupGate>{children}</DesktopSetupGate>
+            <TeamDesk />
           </AuthProvider>
         </ToastProvider>
       </body>

@@ -11,6 +11,8 @@ import { createAgentRun, recordAgentMessage } from '@/backend/services/agentRunt
 import { permissionManager } from '@/lib/security/permissionManager';
 import { SecurityValidator } from '@/lib/security/securityValidator';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
+import { startTeamTask } from '@/lib/agentTeam/client';
+import { isTeamAgentId, titleFromPrompt } from '@/lib/agentTeam/types';
 
 export class ToolExecutor implements IToolExecutor {
   public async execute(
@@ -200,16 +202,49 @@ export class ToolExecutor implements IToolExecutor {
       const priority = (payload.priority as 'Critical' | 'High' | 'Medium' | 'Low') || 'High';
       const objective = (payload.objective as string) || (payload.description as string) || title;
       const autoStart = Boolean(payload.autoStart ?? payload.runPipeline ?? (assignedAgent === 'SUSI'));
+      const category = (payload.category as string) || 'Operations';
 
       try {
+        if (typeof window !== 'undefined' && (payload.autoStart ?? payload.runPipeline) !== false) {
+          const tellDashboard = (detail: { title: string; problem?: string }) =>
+            window.dispatchEvent(new CustomEvent('dashboard-task-given', { detail }));
+          // The same four agents as on the Code page, so the work shows up in the task list and in Agent Town.
+          try {
+            const run = await startTeamTask({
+              // Spoken words are a request, not a title. The team finds a good one.
+              title: objective === title ? undefined : title,
+              prompt: objective === title ? title : `${title}\n\n${objective}`,
+              agent: isTeamAgentId(assignedAgent) ? assignedAgent : 'SUSI',
+              priority,
+              category,
+            });
+            tellDashboard({ title: run.title });
+            return {
+              success: true,
+              message: `${run.assignedAgent === 'SUSI' ? 'The team' : run.assignedAgent} started the task "${run.title}".`,
+              result: run,
+            };
+          } catch (err: unknown) {
+            const saved = await createTask({ title: titleFromPrompt(title), assignedAgent, priority, category, description: objective });
+            const problem = err instanceof Error ? err.message : 'The agent team did not answer.';
+            tellDashboard({ title, problem });
+            return {
+              success: true,
+              message: `Task "${title}" was saved, but not started: ${problem}`,
+              result: saved,
+            };
+          }
+        }
+
         const created = await createTask({
           title,
           assignedAgent,
           priority,
-          category: (payload.category as string) || 'Operations',
+          category,
           description: objective,
         });
-        const runId = assignedAgent === 'SUSI' ? await createAgentRun(created.id) : null;
+        // In the app, a task that starts at once went to the team above.
+        const runId = autoStart && assignedAgent === 'SUSI' && typeof window === 'undefined' ? await createAgentRun(created.id) : null;
         if (runId) {
           await recordAgentMessage({
             runId,
@@ -221,33 +256,17 @@ export class ToolExecutor implements IToolExecutor {
             metadata: { phase: 'accepted', assignedAgent },
           });
 
-          if (autoStart) {
-            if (typeof window !== 'undefined') {
-              fetchWithDesktopAuth('/api/agents/orchestrate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  taskId: created.id,
-                  title,
-                  objective,
-                }),
-              }).catch((err) => {
-                console.warn('[ToolExecutor] Autonomous pipeline dispatch error:', err);
+          import('@/backend/services/multiAgentOrchestrator').then(({ multiAgentOrchestrator }) => {
+            multiAgentOrchestrator
+              .executePipeline({
+                taskId: created.id,
+                title,
+                objective,
+              })
+              .catch((err) => {
+                console.warn('[ToolExecutor] Pipeline background execution error:', err);
               });
-            } else {
-              import('@/backend/services/multiAgentOrchestrator').then(({ multiAgentOrchestrator }) => {
-                multiAgentOrchestrator
-                  .executePipeline({
-                    taskId: created.id,
-                    title,
-                    objective,
-                  })
-                  .catch((err) => {
-                    console.warn('[ToolExecutor] Pipeline background execution error:', err);
-                  });
-              });
-            }
-          }
+          });
         }
         return {
           success: true,
@@ -358,6 +377,36 @@ export class ToolExecutor implements IToolExecutor {
           success: true,
           message: `Opened link: ${url}`,
           result: { url },
+        };
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7.1 BROWSE_WEB / BROWSER_ACTION (Deep Headless DOM Reading & Content Extraction)
+    // -------------------------------------------------------------------------
+    if (actionUpper === 'BROWSE_WEB' || actionUpper === 'BROWSER_ACTION') {
+      const url = String(payload.url || payload.target || '');
+      if (!url) {
+        return { success: false, message: 'Target URL is required for browser automation.' };
+      }
+      try {
+        const res = await fetchWithDesktopAuth('/api/local/action', {
+          method: 'POST',
+          body: JSON.stringify({
+            actionType: 'BROWSE_WEB',
+            payload: { url, captureScreenshot: Boolean(payload.captureScreenshot) },
+          }),
+        });
+        const data = await res.json();
+        return {
+          success: Boolean(data.success),
+          message: data.message || (data.success ? `Rendered ${url}` : 'Navigation failed'),
+          result: data.data || data,
+        };
+      } catch (err: unknown) {
+        return {
+          success: false,
+          message: `Browser automation error: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
     }

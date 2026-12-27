@@ -4,11 +4,24 @@ import type {
   AiProviderId,
   ProviderConnectionMetadata,
 } from '@/types/aiProviders';
-import { AI_PROVIDERS_CATALOG } from '@/data/mockAiProviders';
+import { createClient } from '@/backend/supabase/client';
+import type { Json } from '@/backend/types/database';
+import { aiProvider } from '@/data/aiProviders';
 
-export const STORAGE_KEY_PROVIDERS = 'susi_ai_provider_connections_v2';
 export const STORAGE_KEY_SELECTED_MODEL = 'susi_ai_selected_model_v2';
 const CREDENTIAL_SERVICE = 'susi-ai';
+
+type DesktopInvoke = (command: string, args: Record<string, string>) => Promise<unknown>;
+
+async function getCredentialInvoke(): Promise<DesktopInvoke | undefined> {
+  if (typeof window === 'undefined') return;
+  const desktop = window as Window & { __TAURI__?: { invoke?: DesktopInvoke }; __TAURI_IPC__?: unknown };
+  if (desktop.__TAURI__?.invoke) return desktop.__TAURI__.invoke.bind(desktop.__TAURI__);
+  if (typeof desktop.__TAURI_IPC__ === 'function') {
+    const { invoke } = await import('@tauri-apps/api/tauri');
+    return invoke;
+  }
+}
 
 export interface UnifiedModelOption {
   id: string; // 'auto' or '${providerId}:${modelName}'
@@ -16,7 +29,6 @@ export interface UnifiedModelOption {
   providerId: AiProviderId | 'auto';
   providerName: string;
   modelName: string;
-  category?: string;
   badge?: string;
 }
 
@@ -28,9 +40,6 @@ export function getDefaultProviderConnections(): ProviderConnectionMetadata[] {
   return [];
 }
 
-// In-memory volatile secret vault (never written to persistent browser localStorage)
-const memorySecretVault = new Map<string, string>();
-
 /**
  * Persists an API credential encrypted at rest via Windows Credential Manager (DPAPI) when running in Tauri.
  * Matches Rust Tauri command signature: save_credential_secure(service, user, secret)
@@ -38,9 +47,9 @@ const memorySecretVault = new Map<string, string>();
 export async function persistCredentialSecure(key: string, secret: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
-    const tauri = (window as any).__TAURI__;
-    if (tauri?.invoke) {
-      const res = await tauri.invoke('save_credential_secure', {
+    const invoke = await getCredentialInvoke();
+    if (invoke) {
+      const res = await invoke('save_credential_secure', {
         service: CREDENTIAL_SERVICE,
         user: key,
         key: key,
@@ -64,9 +73,9 @@ export async function persistCredentialSecure(key: string, secret: string): Prom
 export async function retrieveCredentialSecure(key: string): Promise<string | null> {
   if (typeof window === 'undefined') return null;
   try {
-    const tauri = (window as any).__TAURI__;
-    if (tauri?.invoke) {
-      const res = await tauri.invoke('get_credential_secure', {
+    const invoke = await getCredentialInvoke();
+    if (invoke) {
+      const res = await invoke('get_credential_secure', {
         service: CREDENTIAL_SERVICE,
         user: key,
         key: key,
@@ -86,9 +95,9 @@ export async function retrieveCredentialSecure(key: string): Promise<string | nu
 export async function deleteCredentialSecure(key: string): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
-    const tauri = (window as any).__TAURI__;
-    if (tauri?.invoke) {
-      const res = await tauri.invoke('delete_credential_secure', {
+    const invoke = await getCredentialInvoke();
+    if (invoke) {
+      const res = await invoke('delete_credential_secure', {
         service: CREDENTIAL_SERVICE,
         user: key,
         key: key,
@@ -102,113 +111,108 @@ export async function deleteCredentialSecure(key: string): Promise<boolean> {
   return false;
 }
 
-/**
- * Rehydrates in-memory secrets from Windows Credential Manager upon desktop app startup.
- */
-export async function hydrateSecureCredentials(): Promise<ProviderConnectionMetadata[]> {
-  if (typeof window === 'undefined') return [];
-  const stored = getStoredProviderConnections();
-  let updatedAny = false;
+type ProviderAccount = {
+  id: string;
+  revision: string | null;
+  connections: ProviderConnectionMetadata[];
+  loading?: Promise<ProviderConnectionMetadata[]>;
+};
 
-  for (const conn of stored) {
-    if (!conn.rawKey) {
-      const secret = await retrieveCredentialSecure(conn.id);
-      if (secret) {
-        memorySecretVault.set(conn.id, secret);
-        conn.rawKey = secret;
-        updatedAny = true;
-      }
-    }
+let providerAccount: ProviderAccount | null = null;
+
+function notifyProviderUpdate() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('susi-providers-updated'));
   }
-
-  if (updatedAny && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(
-      new CustomEvent('susi-providers-updated', { detail: { connections: stored } })
-    );
-  }
-
-  return stored;
 }
 
-/**
- * Loads stored connections from client localStorage and merges with in-memory secrets.
- */
+export function setBrowserProviderOwner(owner: string | null) {
+  if (typeof window === 'undefined' || (providerAccount?.id ?? null) === owner) return;
+  providerAccount = owner ? { id: owner, revision: null, connections: [] } : null;
+  notifyProviderUpdate();
+}
+
 export function getStoredProviderConnections(): ProviderConnectionMetadata[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_PROVIDERS);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed.map((item: ProviderConnectionMetadata) => ({
-        ...item,
-        // Re-attach in-memory secret if available for current session
-        rawKey: memorySecretVault.get(item.id) || undefined,
-      }));
-    }
-    return [];
-  } catch {
-    return [];
-  }
+  return providerAccount?.connections ?? [];
 }
 
-/**
- * Saves connections to client localStorage with rawKey SCRUBBED for security,
- * and securely persists keys to Windows Credential Manager (DPAPI).
- */
+/** The user's own key for a service, if it may be used for the voice. */
+export function ownVoiceKey(provider: AiProviderId): string | undefined {
+  return getStoredProviderConnections().find((connection) =>
+    connection.provider === provider && connection.status === 'connected' && connection.capabilities.voice && connection.rawKey)?.rawKey;
+}
+
+export function hydrateSecureCredentials(): Promise<ProviderConnectionMetadata[]> {
+  const account = providerAccount;
+  if (!account) return Promise.resolve([]);
+  if (account.revision !== null) return Promise.resolve(account.connections);
+  if (account.loading) return account.loading;
+
+  const client = createClient();
+  if (!client) return Promise.reject(new Error('API key storage is unavailable.'));
+  account.loading = (async () => {
+    const { data, error } = await client.rpc('read_provider_connections', { p_owner: account.id });
+    if (account !== providerAccount) return [];
+    if (error || !data || typeof data !== 'object' || Array.isArray(data) ||
+      typeof data.revision !== 'string' || !Array.isArray(data.connections)) {
+      throw new Error('Could not load the API keys for this account.');
+    }
+    account.revision = data.revision;
+    account.connections = data.connections as unknown as ProviderConnectionMetadata[];
+    notifyProviderUpdate();
+    return account.connections;
+  })().finally(() => { account.loading = undefined; });
+  return account.loading;
+}
+
 export async function saveStoredProviderConnections(
-  connections: ProviderConnectionMetadata[]
-): Promise<boolean> {
-  if (typeof window === 'undefined') return true;
-  try {
-    // 1. Persist credentials securely
-    for (const conn of connections) {
-      if (conn.rawKey) {
-        memorySecretVault.set(conn.id, conn.rawKey);
-        try {
-          const persisted = await persistCredentialSecure(conn.id, conn.rawKey);
-          if (!persisted) {
-            throw new Error('Secure credential storage is unavailable in this environment.');
-          }
-        } catch (credErr) {
-          console.error(`Failed to persist credential for provider "${conn.providerLabel}":`, credErr);
-          throw new Error(`Credential Manager persistence failed for "${conn.providerLabel}"`);
-        }
-      } else if (conn.status === 'not_connected') {
-        memorySecretVault.delete(conn.id);
-        await deleteCredentialSecure(conn.id);
-      }
-    }
+  connections: ProviderConnectionMetadata[],
+  expectedOwner: string | null,
+): Promise<void> {
+  const account = providerAccount;
+  if (!account || account.id !== expectedOwner) throw new Error('Sign in to save API keys for this account.');
+  const client = createClient();
+  if (!client) throw new Error('API key storage is unavailable.');
+  if (account.revision === null) throw new Error('Load the account API keys before saving changes.');
 
-    // 2. Scrub rawKey before saving to persistent localStorage
-    const scrubbed = connections.map((conn) => {
-      const copy = { ...conn };
-      delete copy.rawKey;
-      return copy;
-    });
-
-    localStorage.setItem(STORAGE_KEY_PROVIDERS, JSON.stringify(scrubbed));
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(
-        new CustomEvent('susi-providers-updated', { detail: { connections } })
-      );
-    }
-    return true;
-  } catch (err) {
-    console.error('Failed to save provider connections:', err);
-    throw err;
+  const { data, error } = await client.rpc('write_provider_connections', {
+    p_owner: account.id,
+    p_revision: account.revision,
+    p_connections: connections as unknown as Json,
+  });
+  if (account !== providerAccount) throw new Error('The signed-in account changed.');
+  if (error?.code === '40001') {
+    account.revision = null;
+    void hydrateSecureCredentials().catch(() => {});
+    throw new Error('API keys changed in another session. Review the current list and try again.');
   }
+  if (error || typeof data !== 'string') throw new Error('Could not save the API keys to the database.');
+  account.revision = data;
+  account.connections = connections;
+  notifyProviderUpdate();
 }
 
 /**
  * Saves and retrieves the currently selected global AI model.
  */
+const LOCAL_MODEL_KEY = 'susi-desktop-ollama-model';
+
+export function getStoredOllamaModel(): string | undefined {
+  try {
+    return typeof window === 'undefined' ? undefined : window.localStorage?.getItem(LOCAL_MODEL_KEY) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveStoredOllamaModel(model: string): void {
+  if (typeof window !== 'undefined') localStorage.setItem(LOCAL_MODEL_KEY, model);
+}
+
 export function getStoredSelectedModel(): string {
   if (typeof window === 'undefined') return 'auto';
   try {
-    return localStorage.getItem(STORAGE_KEY_SELECTED_MODEL) || 'auto';
+    return localStorage.getItem(`${STORAGE_KEY_SELECTED_MODEL}:${providerAccount?.id ?? 'guest'}`) || 'auto';
   } catch {
     return 'auto';
   }
@@ -217,7 +221,7 @@ export function getStoredSelectedModel(): string {
 export function saveStoredSelectedModel(modelId: string): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY_SELECTED_MODEL, modelId);
+    localStorage.setItem(`${STORAGE_KEY_SELECTED_MODEL}:${providerAccount?.id ?? 'guest'}`, modelId);
     window.dispatchEvent(
       new CustomEvent('susi-model-selected', { detail: { modelId } })
     );
@@ -235,7 +239,7 @@ export function getUnifiedModelsList(
   const options: UnifiedModelOption[] = [
     {
       id: 'auto',
-      label: '⚡ Auto (Smart Multi-Agent Pilot)',
+      label: 'Auto (SUSI picks)',
       providerId: 'auto',
       providerName: 'SUSI Smart Router',
       modelName: 'auto',
@@ -246,8 +250,10 @@ export function getUnifiedModelsList(
   const connected = connections.filter((c) => c.status === 'connected' && Array.isArray(c.availableModels) && c.availableModels.length > 0);
 
   for (const conn of connected) {
-    const providerConfig = AI_PROVIDERS_CATALOG.find((p) => p.id === conn.provider);
-    const providerName = conn.displayName || providerConfig?.name || conn.providerLabel;
+    // A service that SUSI no longer knows cannot answer.
+    const providerConfig = aiProvider(conn.provider);
+    if (!providerConfig) continue;
+    const providerName = conn.displayName || providerConfig.name;
     const models = Array.isArray(conn.availableModels) ? conn.availableModels : [];
 
     for (const model of models) {
@@ -257,7 +263,6 @@ export function getUnifiedModelsList(
         providerId: conn.provider,
         providerName,
         modelName: model,
-        category: providerConfig?.category,
       });
     }
   }
@@ -274,7 +279,7 @@ export function packageActiveProvidersPayload(
   const payload: Record<string, { apiKey?: string; baseUrl?: string; selectedModel?: string }> = {};
 
   for (const c of connections) {
-    if (c.status === 'connected') {
+    if (c.status === 'connected' && aiProvider(c.provider)) {
       payload[c.provider] = {
         apiKey: c.rawKey || undefined,
         baseUrl: c.baseUrl || undefined,

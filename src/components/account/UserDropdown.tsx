@@ -24,10 +24,10 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
   const { user, logout } = useAuth();
   const { info } = useToast();
 
-  const displayName = user?.fullName || 'Alex Rivera';
-  const displayEmail = user?.email || 'alex.rivera@susi.ai';
-  const displayRole = user?.role || 'Lead Architect';
-  const displayInitials = user?.avatarInitials || 'AR';
+  const displayName = user?.fullName || 'Guest';
+  const displayEmail = user?.email || '';
+  const displayRole = user?.role || '';
+  const displayInitials = user?.avatarInitials || 'G';
 
   // Close dropdown on click outside
   useEffect(() => {

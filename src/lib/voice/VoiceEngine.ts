@@ -7,6 +7,7 @@
 
 'use client';
 
+import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type {
   VoiceMode,
   VoiceState,
@@ -16,8 +17,8 @@ import type {
 import { VoiceActivityDetection } from './VoiceActivityDetection';
 import { SpeechToText } from './SpeechToText';
 import { TextToSpeech } from './TextToSpeech';
+import type { LiveVoiceName } from './live/shared';
 import { WakeWordDetector } from './WakeWordDetector';
-import { AIModelRouter } from './AIModelRouter';
 import { ToolExecutor } from './ToolExecutor';
 import { TextChunker } from './TextChunker';
 import { AudioQueue } from './AudioQueue';
@@ -25,7 +26,23 @@ import { BargeInController } from './BargeInController';
 import { ConversationManager } from './ConversationManager';
 import { TaskOrchestrator } from './TaskOrchestrator';
 import { permissionManager } from '@/lib/security/permissionManager';
+import { getStoredOllamaModel, getStoredProviderConnections, getStoredSelectedModel, hydrateSecureCredentials, packageActiveProvidersPayload } from '@/lib/ai/providerVault';
 import { ApprovalService } from '@/lib/security/approvalService';
+import { voiceActionsToPlan } from '@/lib/desktop/voiceActionPlan';
+import { parseSpokenTask } from '@/lib/agentTeam/spokenTask';
+
+const dashboardVoiceActions = new Set(['NAVIGATE_TAB', 'CREATE_TASK', 'RUN_DIAGNOSTICS', 'SYSTEM_INFO']);
+
+async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let cancel!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  try { return await Promise.race([work, aborted]); }
+  finally { signal.removeEventListener('abort', cancel); }
+}
 
 export interface VoiceTimingMetrics {
   sttDurationMs: number;
@@ -40,6 +57,9 @@ export class VoiceEngine {
   private language: VoiceLang = 'hi-IN';
   private continuousMode = true;
   private micEnabled = false;
+  private startingMic = false;
+  private quiet = false;
+  private sttFailure: string | null = null;
   private lastProcessedUtterance: { text: string; timestamp: number } | null = null;
 
   // Subsystem instances
@@ -47,11 +67,11 @@ export class VoiceEngine {
   private stt: SpeechToText;
   private tts: TextToSpeech;
   private wakeWord: WakeWordDetector;
-  private router: AIModelRouter;
   private tools: ToolExecutor;
   private chunker: TextChunker;
   private audioQueue: AudioQueue;
   private bargeIn: BargeInController;
+  private micDenied = false;
   private conversation: ConversationManager;
   private taskOrchestrator: TaskOrchestrator;
 
@@ -69,15 +89,15 @@ export class VoiceEngine {
   // Listeners
   private stateChangeListeners: Set<(state: VoiceState) => void> = new Set();
   private transcriptListeners: Set<(text: string, isFinal: boolean) => void> = new Set();
+  private userTurnListeners = new Set<(text: string) => void>();
   private responseListeners: Set<(res: VoiceProcessResult) => void> = new Set();
   private errorListeners: Set<(err: string) => void> = new Set();
 
-  constructor() {
-    this.vad = new VoiceActivityDetection({ energyThreshold: 0.008, silenceDelayMs: 900 });
+  constructor(private readonly onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string) {
+    this.vad = new VoiceActivityDetection({ energyThreshold: 0.008, silenceDelayMs: 1500, speechHoldMs: 100, maxSpeechMs: 15_000 });
     this.stt = new SpeechToText(this.language);
     this.tts = new TextToSpeech(this.language);
     this.wakeWord = new WakeWordDetector();
-    this.router = new AIModelRouter();
     this.tools = new ToolExecutor();
     this.chunker = new TextChunker();
     this.audioQueue = new AudioQueue();
@@ -114,8 +134,10 @@ export class VoiceEngine {
       },
       onError: (err, code) => {
         console.warn(`[VoiceEngine] STT error (${code}):`, err?.message || err);
+        if (code === 'STT_BACKEND_REQUIRED' || code === 'STT_CAPTURE_FAILED') this.sttFailure = err.message;
         if (code === 'MIC_PERMISSION_DENIED') {
           this.micEnabled = false;
+          this.micDenied = true;
           this.setState('error');
           this.errorListeners.forEach((cb) => cb('Microphone permission denied. Please allow microphone access.'));
         }
@@ -134,8 +156,8 @@ export class VoiceEngine {
     this.audioQueue.onQueueEmpty(() => {
       if (this.state === 'speaking') {
         console.log('[VoiceEngine] TTS Audio playback completed.');
-        this.setState('idle');
-        if (this.continuousMode && this.micEnabled) {
+        this.setState(this.activeAbortController ? 'thinking' : 'idle');
+        if (!this.activeAbortController && this.continuousMode && this.micEnabled) {
           this.scheduleAutoListen(400);
         }
       }
@@ -144,10 +166,11 @@ export class VoiceEngine {
     // 3. Barge-in Interruption hook
     this.bargeIn.setOnInterrupt(() => {
       this.chunker.reset();
-      if (this.micEnabled) {
+      if (this.micEnabled && this.stt.isMicEnabled()) {
         this.setState('listening');
       } else {
         this.setState('idle');
+        this.scheduleAutoListen(400);
       }
     });
 
@@ -160,7 +183,7 @@ export class VoiceEngine {
 
     // 5. Permission Gatekeeper hook (speaks permission prompt to user)
     this.unsubscribePermission = permissionManager.subscribe((req) => {
-      if (req && req.status === 'PENDING') {
+      if (req && req.status === 'PENDING' && !this.quiet) {
         const promptToSpeak =
           this.language === 'hi-IN'
             ? req.voicePromptHi || 'Kya aap is action ki ijazat dete hain?'
@@ -175,16 +198,46 @@ export class VoiceEngine {
 
   public setMode(mode: VoiceMode): void {
     this.mode = mode;
+    this.stt.setOffline(mode === 'offline');
+  }
+
+  /** The live voice asks for permissions itself while it is in use. */
+  public setQuiet(quiet: boolean): void {
+    this.quiet = quiet;
   }
 
   public getMode(): VoiceMode {
     return this.mode;
   }
 
+  public async restoreConversation(history: Array<{ role: string; content: string }>): Promise<void> {
+    await this.stopListening();
+    this.activeAbortController?.abort();
+    this.stopSpeaking();
+    this.conversation.reset();
+    this.lastProcessedUtterance = null;
+    for (const turn of history.slice(-12)) {
+      if (turn.role === 'user') this.conversation.addUserTurn(turn.content);
+      if (turn.role === 'assistant') this.conversation.addAssistantTurn(turn.content);
+    }
+  }
+
+  public setMicrophone(deviceId: string): void {
+    this.stt.setMicrophone(deviceId);
+  }
+
+  public onMicrophoneLevel(callback: (level: number) => void): void {
+    this.vad.onEnergyLevel(callback);
+  }
+
   public setLanguage(lang: VoiceLang): void {
     this.language = lang;
     this.stt.setLanguage(lang);
     this.tts.setLanguage(lang);
+  }
+
+  public setVoice(voice: LiveVoiceName): void {
+    this.tts.voice = voice;
   }
 
   public getLanguage(): VoiceLang {
@@ -225,6 +278,11 @@ export class VoiceEngine {
     return () => this.transcriptListeners.delete(cb);
   }
 
+  public onUserTurn(callback: (text: string) => void): () => void {
+    this.userTurnListeners.add(callback);
+    return () => this.userTurnListeners.delete(callback);
+  }
+
   public onResponse(cb: (res: VoiceProcessResult) => void): () => void {
     this.responseListeners.add(cb);
     return () => this.responseListeners.delete(cb);
@@ -233,6 +291,17 @@ export class VoiceEngine {
   public onError(cb: (err: string) => void): () => void {
     this.errorListeners.add(cb);
     return () => this.errorListeners.delete(cb);
+  }
+
+  public announcePcResult(text: string): void {
+    const replyText = text.slice(0, 350);
+    this.responseListeners.forEach((cb) => cb({ replyText, assignedAgent: 'SUSI', modeUsed: this.mode === 'offline' ? 'offline' : 'online', sourceProvider: 'local_smart', action: { type: 'CHAT_REPLY' } }));
+    if (this.state === 'listening') {
+      this.vad.stop();
+      void this.stt.stopListening({ transcribe: false }).catch(() => {});
+      this.setState('speaking');
+    }
+    this.enqueueChunkToAudioQueue(replyText);
   }
 
   private setState(state: VoiceState): void {
@@ -244,7 +313,7 @@ export class VoiceEngine {
    * Start listening pipeline
    */
   public async startListening(): Promise<void> {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || this.startingMic || this.state === 'thinking' || this.state === 'listening') return;
 
     if (this.autoListenTimer) {
       clearTimeout(this.autoListenTimer);
@@ -252,14 +321,17 @@ export class VoiceEngine {
     }
 
     this.micEnabled = true;
+    this.micDenied = false;
+    this.startingMic = true;
 
     // Stop speaking immediately on active listen start
     this.stopSpeaking();
 
     try {
+      await this.stt.startListening();
+      if (!this.micEnabled) return;
       console.log('[VoiceEngine] Microphone started listening.');
       this.setState('listening');
-      await this.stt.startListening();
 
       // Continuous VAD listening loop
       this.vad.start(
@@ -285,7 +357,10 @@ export class VoiceEngine {
       this.setState('error');
       const msg = err instanceof Error ? err.message : 'Microphone access failed';
       console.error('[VoiceEngine] Microphone start error:', msg);
-      this.errorListeners.forEach((cb) => cb(msg));
+      // The STT error hook has already explained a permission denial.
+      if (!this.micDenied) this.errorListeners.forEach((cb) => cb(msg));
+    } finally {
+      this.startingMic = false;
     }
   }
 
@@ -293,9 +368,18 @@ export class VoiceEngine {
     if (this.state !== 'listening' || !this.micEnabled) return;
     this.setState('thinking');
 
+    this.sttFailure = null;
     const sttStartTime = performance.now();
-    const rawSpokenText = await this.stt.stopListening();
     this.vad.stop();
+    let rawSpokenText: string;
+    try {
+      rawSpokenText = await this.stt.stopListening();
+    } catch (error) {
+      this.setState('idle');
+      this.errorListeners.forEach((cb) => cb(error instanceof Error ? error.message : 'Speech recognition failed.'));
+      if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
+      return;
+    }
 
     this.lastMetrics.sttDurationMs = Math.round(performance.now() - sttStartTime);
     const cleaned = this.wakeWord.stripWakeWord(rawSpokenText).trim();
@@ -310,14 +394,25 @@ export class VoiceEngine {
 
     if (cleaned) {
       await this.processCommandStreaming(cleaned);
+      if (this.getState() === 'thinking') {
+        this.setState('idle');
+        if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
+      }
+    } else if (this.wakeWord.processTranscript(rawSpokenText)) {
+      // Only "Hey SUSI" was said. Answer, then hands-free mode listens for the request.
+      this.enqueueChunkToAudioQueue(this.language === 'hi-IN' ? 'Ji, boliye.' : 'Yes, I am listening.');
     } else {
       console.warn('[VoiceEngine] No speech detected in transcript.');
       this.setState('idle');
-      this.errorListeners.forEach((cb) => cb('No speech recognized. Please speak clearly into the microphone.'));
+      this.errorListeners.forEach((cb) => cb(this.sttFailure ?? 'No speech recognized. Please speak clearly into the microphone.'));
       if (this.continuousMode && this.micEnabled) {
         this.scheduleAutoListen(1200);
       }
     }
+  }
+
+  public finishListening(): Promise<void> {
+    return this.handleSpeechComplete();
   }
 
   public async stopListening(): Promise<void> {
@@ -328,7 +423,7 @@ export class VoiceEngine {
       this.autoListenTimer = null;
     }
     this.vad.stop();
-    await this.stt.stopListening();
+    await this.stt.stopListening({ transcribe: false });
     if (this.state !== 'speaking') {
       this.setState('idle');
     }
@@ -353,6 +448,7 @@ export class VoiceEngine {
       return null;
     }
     this.lastProcessedUtterance = { text: trimmed, timestamp: now };
+    this.userTurnListeners.forEach((callback) => callback(trimmed));
 
     // 0. Permission Gatekeeper Interceptor: Check if active permission request is awaiting decision
     const activePerm = permissionManager.getActiveRequest();
@@ -398,41 +494,71 @@ export class VoiceEngine {
     this.setState('thinking');
     this.transcriptListeners.forEach((cb) => cb(trimmed, true));
 
-    // Record turn into Conversation Manager
-    this.conversation.addUserTurn(trimmed);
-    const history = this.conversation.getHistory();
+    const dashboardNavigation = /^(?:please\s+)?(?:open|show)\s+(?:the\s+)?(?:code(?: assistant)?|tasks?|agents?)\s+(?:tab|board)[.!?]?$/i.test(trimmed);
+    // "A player with play and pause" in a task for the agents is not a command for this PC.
+    const pcResult = !dashboardNavigation && !parseSpokenTask(trimmed) && this.onPcCommand?.(trimmed);
+    if (typeof pcResult === 'string') {
+      const result: VoiceProcessResult = {
+        replyText: pcResult,
+        assignedAgent: 'SUSI',
+        modeUsed: this.mode === 'online' ? 'online' : 'offline',
+        sourceProvider: 'local_smart',
+        action: { type: 'CHAT_REPLY' },
+      };
+      this.responseListeners.forEach((cb) => cb(result));
+      this.enqueueChunkToAudioQueue(pcResult);
+      return result;
+    }
+    if (pcResult) {
+      this.setState('idle');
+      if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
+      return null;
+    }
 
-    // Intent routing
-    const intent = await this.router.routeIntent(trimmed, history, this.mode);
+    // The voice API adds the current prompt after the previous turns.
+    const history = this.conversation.getHistory();
+    this.conversation.addUserTurn(trimmed);
 
     const controller = new AbortController();
     this.activeAbortController = controller;
     this.bargeIn.setActiveAbortController(controller);
+    const deadline = setTimeout(() => controller.abort(new Error('Voice response timed out. Please try again.')), 45_000);
 
     let fullAccumulatedReply = '';
     let metadata: any = null;
-    let finalSourceProvider: any = 'gemini';
-    let finalModelName = 'Google Gemini';
+    let finalSourceProvider: VoiceProcessResult['sourceProvider'];
+    let finalModelName: string | undefined;
+    let responseMode: 'offline' | 'online' | undefined;
     let apiError: string | null = null;
-
-    console.log(`[VoiceEngine] Gemini request started for prompt: "${trimmed}" (mode: ${this.mode})`);
+    let delegatedPcAction = false;
 
     try {
-      const response = await fetch('/api/voice/stream', {
+      if (this.mode !== 'offline') await abortable(hydrateSecureCredentials().catch(() => {}), controller.signal);
+      const providers = this.mode === 'offline' ? {} : packageActiveProvidersPayload(
+        getStoredProviderConnections().filter((connection) => connection.capabilities.voice && connection.rawKey),
+      );
+      const selectedModel = getStoredSelectedModel();
+      const selectedProvider = selectedModel.split(':', 1)[0];
+      const response = await abortable(fetchWithDesktopAuth('/api/voice/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: trimmed,
           history: history.slice(-6),
           mode: this.mode,
+          language: this.language,
+          localModel: getStoredOllamaModel(),
+          userProviders: providers,
+          // A model whose key may not be used for the voice falls back to Auto.
+          selectedModel: selectedProvider === 'ollama' || providers[selectedProvider]?.apiKey ? selectedModel : 'auto',
         }),
         signal: controller.signal,
-      });
+      }), controller.signal);
 
       if (!response.ok || !response.body) {
         const statusText = `HTTP status ${response.status}`;
         console.error(`[VoiceEngine] Stream endpoint error: ${statusText}`);
-        this.errorListeners.forEach((cb) => cb(`Gemini API Request failed (${statusText})`));
+        this.errorListeners.forEach((cb) => cb(`AI request failed (${statusText})`));
         throw new Error(`Stream endpoint returned ${response.status}`);
       }
 
@@ -441,7 +567,7 @@ export class VoiceEngine {
       let sseBuffer = '';
 
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await abortable(reader.read(), controller.signal);
         if (done) break;
 
         sseBuffer += decoder.decode(value, { stream: true });
@@ -468,15 +594,29 @@ export class VoiceEngine {
           }
 
           if (eventType === 'metadata' && eventData) {
+            if (delegatedPcAction) continue;
             metadata = eventData;
             const actionsList = Array.isArray(eventData.actions) && eventData.actions.length > 0
               ? eventData.actions
               : eventData.action ? [eventData.action] : [];
             const actionable = actionsList.filter((act: any) => act && act.type && act.type !== 'CHAT_REPLY');
-            if (actionable.length > 0) {
+            const hasPcAction = actionable.some((act: { type: string }) => !dashboardVoiceActions.has(act.type));
+            if (hasPcAction && this.onPcCommand) {
+              delegatedPcAction = true;
+              try {
+                const plan = voiceActionsToPlan(actionable);
+                const accepted = this.onPcCommand(trimmed, true, plan);
+                if (typeof accepted === 'string') this.announcePcResult(accepted);
+                else if (!accepted) this.announcePcResult('PC action could not be started.');
+              } catch (error) {
+                this.announcePcResult(error instanceof Error ? error.message : 'Unsupported PC action.');
+              }
+              metadata = { ...eventData, action: { type: 'CHAT_REPLY' }, actions: [] };
+            } else if (actionable.length > 0) {
               this.taskOrchestrator.planAndDispatch(trimmed, actionable);
             }
           } else if (eventType === 'token' && eventData?.token) {
+            if (delegatedPcAction) continue;
             if (!firstTokenRecorded) {
               firstTokenRecorded = true;
               this.lastMetrics.firstTokenMs = Math.round(performance.now() - requestStartTime);
@@ -495,15 +635,20 @@ export class VoiceEngine {
           } else if (eventType === 'done' && eventData) {
             if (eventData.sourceProvider) finalSourceProvider = eventData.sourceProvider;
             if (eventData.modelName) finalModelName = eventData.modelName;
+            if (eventData.modeUsed === 'offline' || eventData.modeUsed === 'online') responseMode = eventData.modeUsed;
           } else if (eventType === 'error' && eventData?.error) {
             apiError = eventData.error;
             console.error('[VoiceEngine] Stream emitted error event:', apiError);
-            this.errorListeners.forEach((cb) => cb(apiError!));
           }
         }
       }
 
       // Process any trailing block in sseBuffer
+      if (delegatedPcAction) {
+        this.setState(this.audioQueue.isBusy() ? 'speaking' : 'idle');
+        if (!this.audioQueue.isBusy() && this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
+        return null;
+      }
       if (sseBuffer.trim()) {
         const lines = sseBuffer.trim().split('\n');
         let eventType = 'message';
@@ -535,14 +680,15 @@ export class VoiceEngine {
 
       this.lastMetrics.totalDurationMs = Math.round(performance.now() - requestStartTime);
 
-      const finalReply = fullAccumulatedReply.trim() || 'Command acknowledged.';
-      console.log(`[VoiceEngine] Gemini response received. Total length: ${finalReply.length} chars, provider: ${finalSourceProvider}`);
+      const finalReply = fullAccumulatedReply.trim();
+      if (!finalReply) throw new Error(apiError || 'The AI provider returned no answer.');
+      console.log(`[VoiceEngine] AI response received. Total length: ${finalReply.length} chars, provider: ${finalSourceProvider}`);
       this.conversation.addAssistantTurn(finalReply);
 
       const result: VoiceProcessResult = {
         replyText: finalReply,
         assignedAgent: metadata?.assignedAgent || 'SUSI',
-        modeUsed: intent.isLocal ? 'offline' : 'online',
+        modeUsed: responseMode || (finalSourceProvider === 'gemini' ? 'online' : 'offline'),
         sourceProvider: finalSourceProvider,
         modelName: finalModelName,
         action: metadata?.action || { type: 'CHAT_REPLY' },
@@ -561,22 +707,17 @@ export class VoiceEngine {
       console.error('[VoiceEngine] Exception in processCommandStreaming:', errMsg);
       this.errorListeners.forEach((cb) => cb(`Voice processing failure: ${errMsg}`));
 
-      // Fallback response with immediate chunk speech
-      const fallbackReply = `Haan ji! Maine "${trimmed}" par note le liya hai. Main aapki poori madad karne ke liye taiyar hoon!`;
-      this.enqueueChunkToAudioQueue(fallbackReply);
-
-      const fallbackResult: VoiceProcessResult = {
-        replyText: fallbackReply,
-        assignedAgent: 'SUSI',
-        modeUsed: 'offline',
-        sourceProvider: 'local_smart',
-        modelName: 'SUSI Local Engine (Offline)',
-        action: { type: 'CHAT_REPLY' },
-      };
-
-      this.conversation.addAssistantTurn(fallbackReply);
-      this.responseListeners.forEach((cb) => cb(fallbackResult));
-      return fallbackResult;
+      return null;
+    } finally {
+      clearTimeout(deadline);
+      if (this.activeAbortController === controller) {
+        this.activeAbortController = null;
+        this.bargeIn.setActiveAbortController(null);
+        if (this.state !== 'listening') {
+          this.setState(this.audioQueue.isBusy() ? 'speaking' : 'idle');
+          if (!this.audioQueue.isBusy()) this.scheduleAutoListen(400);
+        }
+      }
     }
   }
 
@@ -590,12 +731,15 @@ export class VoiceEngine {
   private enqueueChunkToAudioQueue(phrase: string): void {
     if (!phrase.trim()) return;
 
+    const localVoiceOnly = this.mode === 'offline';
     this.audioQueue.enqueue({
       id: `aq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       text: phrase,
+      language: this.language,
+      localVoiceOnly,
       synthesizer: async () => {
         try {
-          return await this.tts.synthesize(phrase);
+          return localVoiceOnly ? null : await this.tts.synthesize(phrase);
         } catch {
           return null;
         }
@@ -640,7 +784,7 @@ export class VoiceEngine {
     if (!this.micEnabled || !this.continuousMode) return;
 
     this.autoListenTimer = setTimeout(() => {
-      if (this.micEnabled && this.continuousMode && (this.state === 'idle' || this.state === 'speaking')) {
+      if (this.micEnabled && this.continuousMode && this.state === 'idle') {
         this.startListening().catch(() => {});
       }
     }, delayMs);
@@ -669,6 +813,7 @@ export class VoiceEngine {
     this.conversation.reset();
     this.stateChangeListeners.clear();
     this.transcriptListeners.clear();
+    this.userTurnListeners.clear();
     this.responseListeners.clear();
     this.errorListeners.clear();
     this.state = 'idle';

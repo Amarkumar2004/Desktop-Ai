@@ -1,6 +1,14 @@
 import * as Phaser from "phaser";
-import { FRAME_HEIGHT, makeAnims, type Direction } from "../config/animations";
+import {
+  FRAME_HEIGHT,
+  SHEET_COLUMNS,
+  makeAnims,
+  makeWorkAnims,
+  type Direction,
+} from "../config/animations";
 import { EMOTE_SHEET_KEY, EMOTE_ANIMS } from "../config/emotes";
+import type { Point, WorkSpot } from "../config/workplaces";
+import { AgentPlate, type PlateContent } from "./AgentPlate";
 import { ChatBubble } from "./ChatBubble";
 import type { Pathfinder, PathPoint } from "../utils/Pathfinder";
 import { buildSpriteFrames } from "../utils/MapHelpers";
@@ -35,9 +43,31 @@ import {
   abortTask as taskAbortTask,
   enqueueTask as taskEnqueueTask,
 } from "./worker/task";
+import {
+  playPose,
+  goToWork as dutyGoToWork,
+  callOn as dutyCallOn,
+  endDuty as dutyEndDuty,
+} from "./worker/duty";
 
 export { resetWanderClock };
 export type { WorkerStatus, POI };
+
+const PAPER_KEY = "work-paper";
+
+/** A sheet of paper that a character carries to a colleague. */
+export function makePaper(scene: Phaser.Scene): Phaser.GameObjects.Image {
+  if (!scene.textures.exists(PAPER_KEY)) {
+    const drawing = scene.make.graphics({}, false);
+    drawing.fillStyle(0x3a3a50).fillRect(0, 0, 18, 22);
+    drawing.fillStyle(0xfffdf5).fillRect(2, 2, 14, 18);
+    drawing.fillStyle(0x9a8f7d);
+    for (const [row, width] of [[5, 10], [8, 8], [11, 10], [14, 6]]) drawing.fillRect(4, row, width, 1);
+    drawing.generateTexture(PAPER_KEY, 18, 22);
+    drawing.destroy();
+  }
+  return scene.add.image(0, 0, PAPER_KEY).setDepth(23);
+}
 
 export class Worker implements WorkerCtx {
   sprite: Phaser.Physics.Arcade.Sprite;
@@ -79,14 +109,22 @@ export class Worker implements WorkerCtx {
   taskQueue: QueuedTask[] = [];
   taskVisualTimer: Phaser.Time.TimerEvent | null = null;
 
+  // Work for the agent team
+  onDuty = false;
+  hurry = false;
+  workAnim: string | null = null;
+  paused = false;
+  teamTask: { taskId: string | null; running: boolean } | null = null;
+
   // Internal
+  private plate: AgentPlate | null = null;
+  private paper: Phaser.GameObjects.Image | null = null;
   private nameTag: Phaser.GameObjects.Text;
   private taskStatusText: Phaser.GameObjects.Text;
   private statusDot: Phaser.GameObjects.Arc;
   private emoteSprite: Phaser.GameObjects.Sprite | null = null;
   private currentEmoteKey: string | null = null;
   private initTimer: Phaser.Time.TimerEvent | null = null;
-  private paused = false;
   private savedVx = 0;
   private savedVy = 0;
 
@@ -230,11 +268,12 @@ export class Worker implements WorkerCtx {
   private ensureAnims(scene: Phaser.Scene, spriteKey: string) {
     if (scene.anims.exists(`${spriteKey}:idle-down`)) return;
 
-    buildSpriteFrames(scene, spriteKey);
+    // The first frame of the first used row stands for all of them.
+    if (!scene.textures.get(spriteKey).has(String(SHEET_COLUMNS))) buildSpriteFrames(scene, spriteKey);
 
     const idleAnims = makeAnims(spriteKey, "idle", 1, 8);
     const walkAnims = makeAnims(spriteKey, "walk", 2, 10);
-    for (const anim of [...idleAnims, ...walkAnims]) {
+    for (const anim of [...idleAnims, ...walkAnims, ...makeWorkAnims(spriteKey)]) {
       const frames: Phaser.Types.Animations.AnimationFrame[] = [];
       for (let i = anim.start; i <= anim.end; i++) {
         frames.push({ key: spriteKey, frame: i });
@@ -311,6 +350,43 @@ export class Worker implements WorkerCtx {
     taskEnqueueTask(this, runId, message, onReady);
   }
 
+  // ── Delegated: Work for the agent team ────────────────
+
+  /** Walks to a place, or to the own desk without one, and works or waits there. */
+  goToWork(spot: WorkSpot | null, working: boolean, onThere?: () => void) {
+    dutyGoToWork(this, spot, working, onThere);
+  }
+
+  /** Walks over to a colleague and turns to them. */
+  callOn(point: Point, colleague: Point, onThere: () => void) {
+    dutyCallOn(this, point, colleague, onThere);
+  }
+
+  /** The work is over. The character walks home and is free again. */
+  endDuty() {
+    dutyEndDuty(this);
+  }
+
+  /** Shows a sheet of paper above the head, for work that is brought to a colleague. */
+  carry(on: boolean) {
+    if (!on) {
+      this.paper?.destroy();
+      this.paper = null;
+      return;
+    }
+    this.paper ??= makePaper(this.scene);
+  }
+
+  /** Replaces the plain name tag by a plate with live progress. */
+  showPlate(content: PlateContent) {
+    if (!this.plate) {
+      this.plate = new AgentPlate(this.scene);
+      this.nameTag.setVisible(false);
+      this.statusDot.setVisible(false);
+    }
+    this.plate.set(content);
+  }
+
   // ── Delegated: Idle behavior ──────────────────────────
 
   stopIdleActivity() {
@@ -359,6 +435,7 @@ export class Worker implements WorkerCtx {
   pause() {
     if (this.paused) return;
     this.paused = true;
+    this.plate?.setNear(true);
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.savedVx = body.velocity.x;
     this.savedVy = body.velocity.y;
@@ -373,9 +450,12 @@ export class Worker implements WorkerCtx {
   resume() {
     if (!this.paused) return;
     this.paused = false;
+    this.plate?.setNear(false);
     if (this.moveTarget) {
       const body = this.sprite.body as Phaser.Physics.Arcade.Body;
       body.setVelocity(this.savedVx, this.savedVy);
+    } else if (this.workAnim) {
+      playPose(this);
     }
   }
 
@@ -387,6 +467,8 @@ export class Worker implements WorkerCtx {
     const nameY = this.sprite.y + FRAME_HEIGHT / 2 + 2;
     this.nameTag.setPosition(this.sprite.x, nameY);
     this.statusDot.setPosition(this.sprite.x - this.nameTag.width / 2 - 6, nameY + 4);
+    this.plate?.moveTo(this.sprite.x, nameY);
+    this.paper?.setPosition(this.sprite.x, this.sprite.y - FRAME_HEIGHT * EMOTE_Y_OFFSET + 14);
 
     const hasTask = this.assignedRunId || this.taskQueue.length > 0;
     if (this.taskStatusText) {
@@ -441,6 +523,9 @@ export class Worker implements WorkerCtx {
       } catch {}
       this.emoteSprite = null;
     }
+    this.plate?.destroy();
+    this.plate = null;
+    try { this.carry(false); } catch {}
     try { this.sprite?.destroy(); } catch {}
     try { this.nameTag?.destroy(); } catch {}
     try { this.taskStatusText?.destroy(); } catch {}

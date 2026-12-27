@@ -75,13 +75,21 @@ function mergeSessionChat(existing: ChatMessage[], sessionKey: string, incoming:
   );
 }
 
+/** Clears what a seat worked on. */
+const NO_WORK = {
+  runId: undefined,
+  taskId: undefined,
+  taskSnippet: undefined,
+  startedAt: undefined,
+  updatedAt: undefined,
+  progress: undefined,
+};
+
 function resetSeatRuntime(seats: SeatState[]) {
   return seats.map((seat) => ({
     ...seat,
     status: "empty" as const,
-    runId: undefined,
-    taskSnippet: undefined,
-    startedAt: undefined,
+    ...NO_WORK,
   }));
 }
 
@@ -124,8 +132,11 @@ export function mergeDiscoveredSeats(
       spawnFacing: seat.facing,
       status: runtime?.status ?? "empty",
       runId: runtime?.runId,
+      taskId: runtime?.taskId,
       taskSnippet: runtime?.taskSnippet,
       startedAt: runtime?.startedAt,
+      updatedAt: runtime?.updatedAt,
+      progress: runtime?.progress,
       agentConfig: stored?.agentConfig,
     };
   });
@@ -149,7 +160,12 @@ export type Action =
   | {
       type: "PATCH_SEAT_RUNTIME";
       seatId: string;
-      patch: Partial<Pick<SeatState, "status" | "taskSnippet" | "runId" | "startedAt">>;
+      patch: Partial<
+        Pick<
+          SeatState,
+          "status" | "taskSnippet" | "runId" | "startedAt" | "updatedAt" | "progress" | "taskId"
+        >
+      >;
     }
   | { type: "SYNC_SEATS"; seats: SeatState[] }
   | { type: "UPDATE_SEAT_CONFIG"; seatId: string; patch: Partial<SeatState> }
@@ -323,9 +339,7 @@ export function reducer(state: StudioSnapshot, action: Action): StudioSnapshot {
           return {
             ...seat,
             status: "empty",
-            runId: undefined,
-            taskSnippet: undefined,
-            startedAt: undefined,
+            ...NO_WORK,
           };
         }
         return { ...seat, status: action.status };
@@ -357,9 +371,7 @@ export function reducer(state: StudioSnapshot, action: Action): StudioSnapshot {
             next.spriteKey = undefined;
             next.spritePath = undefined;
             next.status = "empty";
-            next.runId = undefined;
-            next.taskSnippet = undefined;
-            next.startedAt = undefined;
+            Object.assign(next, NO_WORK);
             next.agentConfig = undefined;
           }
           return next;

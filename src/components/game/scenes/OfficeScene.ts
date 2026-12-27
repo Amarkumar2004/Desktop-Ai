@@ -1,4 +1,5 @@
 import * as Phaser from "phaser";
+import { arrangePlates } from "../entities/AgentPlate";
 import { Player } from "../entities/Player";
 import { resetWanderClock } from "../entities/Worker";
 import { SPRITE_KEY, SPRITE_PATH, WORKER_SPRITES } from "../config/animations";
@@ -12,6 +13,7 @@ import {
   renderTileObjectLayer,
   type AnimatedProp,
 } from "../utils/MapHelpers";
+import { loadHelperSheets, makeHelperLooks } from "../utils/helperLooks";
 import { gameEvents } from "@/lib/events";
 import { createLogger } from "@/lib/logger";
 import {
@@ -26,6 +28,7 @@ import { CameraController } from "../systems/CameraController";
 import { WorkerManager } from "../systems/WorkerManager";
 import { InteractionManager } from "../systems/InteractionManager";
 import { DoorManager } from "../systems/DoorManager";
+import { TeamDirector } from "../systems/TeamDirector";
 import { initSceneEventBridge } from "../systems/SceneEventBridge";
 
 const log = createLogger("OfficeScene");
@@ -51,6 +54,7 @@ export class OfficeScene extends Phaser.Scene {
   private workerManager!: WorkerManager;
   private interactionManager!: InteractionManager;
   private doorManager!: DoorManager;
+  private teamDirector!: TeamDirector;
   private cleanupEventBridge: (() => void) | null = null;
 
   constructor() {
@@ -74,6 +78,7 @@ export class OfficeScene extends Phaser.Scene {
     for (const ws of WORKER_SPRITES) {
       this.load.image(ws.key, ws.path);
     }
+    loadHelperSheets(this);
 
     this.load.spritesheet(EMOTE_SHEET_KEY, EMOTE_SHEET_PATH, {
       frameWidth: EMOTE_FRAME_SIZE,
@@ -101,6 +106,7 @@ export class OfficeScene extends Phaser.Scene {
     for (const ws of WORKER_SPRITES) {
       buildSpriteFrames(this, ws.key);
     }
+    makeHelperLooks(this);
 
     const map = this.make.tilemap({ key: "office" });
 
@@ -181,12 +187,17 @@ export class OfficeScene extends Phaser.Scene {
     this.doorManager = new DoorManager(this, this.player, () => this.workerManager.workers);
     this.doorManager.initDoors();
 
+    this.teamDirector = new TeamDirector(this, this.workerManager, pois, pathfinder, (point) =>
+      this.cameraController.showPoint(point),
+    );
+
     resetWanderClock();
     this.initBossSeat(bossSpawn);
 
     this.cleanupEventBridge = initSceneEventBridge(
       this.workerManager,
       this.interactionManager,
+      this.teamDirector,
       this.sessionBindings,
       (open) => {
         this.terminalOpen = open;
@@ -195,6 +206,7 @@ export class OfficeScene extends Phaser.Scene {
 
     gameEvents.emit("seats-discovered", workerSpawns);
 
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.arrangePlates);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.cleanup());
     this.events.once(Phaser.Scenes.Events.DESTROY, () => this.cleanup());
   }
@@ -225,16 +237,21 @@ export class OfficeScene extends Phaser.Scene {
   // ── Cleanup ────────────────────────────────────────────
 
   private cleanup() {
+    this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.arrangePlates);
     this.cleanupEventBridge?.();
     this.cleanupEventBridge = null;
 
+    this.teamDirector?.destroy();
     this.workerManager?.destroyAll();
     this.interactionManager?.destroy();
   }
 
   // ── Update ─────────────────────────────────────────────
 
+  private readonly arrangePlates = () => arrangePlates(this);
+
   update() {
+    this.teamDirector.updateHelpers();
     if (this.interactionManager.interactionMenu.visible) {
       this.interactionManager.interactionMenu.update();
       this.workerManager.updateAll();

@@ -1,117 +1,141 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { hearSpeech, type HearingKeys } from '@/backend/services/hearing';
+import { authorizeVoiceRequest } from '@/lib/security/voiceApiAuth';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+/** Far more than a spoken sentence needs. */
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+
+const key = z.string().trim().max(400).optional();
+const ownKeys = z.object({ google_gemini: key, groq: key, openai: key });
+
+const serverKey = (...names: string[]) => names.map((name) => process.env[name]?.trim() ?? '').find((value) => value.length > 5);
+
+/** The user's own keys, or the ones of this installation. */
+function hearingKeys(sent: FormDataEntryValue | null): HearingKeys {
+  let own: HearingKeys = {};
+  try {
+    own = ownKeys.parse(JSON.parse(typeof sent === 'string' ? sent : '{}'));
+  } catch {
+    // Unreadable keys count as no keys.
+  }
+  return {
+    google_gemini: own.google_gemini || serverKey('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
+    groq: own.groq || serverKey('GROQ_API_KEY'),
+    openai: own.openai || serverKey('OPENAI_API_KEY'),
+  };
+}
+
 /**
- * POST /api/voice/stt
- * Server-side Speech-to-Text (STT) transcription endpoint.
- * Supports OpenAI / Groq Whisper API integrations with graceful browser Web Speech STT fallback.
+ * POST /api/voice/stt: writes down what was said in a recording. Online the user's own Gemini, Groq
+ * or OpenAI key is used. Offline, or when none of them answers, a Whisper program on this computer.
  */
 export async function POST(req: NextRequest) {
+  const denied = await authorizeVoiceRequest(req);
+  if (denied) return denied;
+
   try {
     const formData = await req.formData();
     const audioFile = formData.get('audio') as Blob | File | null;
     const language = (formData.get('language') as string) || 'hi';
 
-    if (!audioFile || audioFile.size === 0) {
+    if (!audioFile || typeof audioFile === 'string' || audioFile.size === 0) {
       return NextResponse.json({ error: 'Audio file payload is required' }, { status: 400 });
     }
+    if (audioFile.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json({ error: 'The recording is too long' }, { status: 413 });
+    }
 
-    const groqKey = process.env.GROQ_API_KEY;
-    const openaiKey = process.env.OPENAI_API_KEY;
+    const filename = audioFile.type === 'audio/wav' ? 'speech.wav' : 'speech.webm';
+    const offline = formData.get('offline') === 'true';
     const whisperBaseUrl = process.env.WHISPER_BASE_URL;
 
-    // 1. Try Groq Whisper API (High speed, ultra low latency)
-    if (groqKey && groqKey.trim().length > 5) {
+    const keys = offline ? {} : hearingKeys(formData.get('keys'));
+    const heard = offline ? null : await hearSpeech({ audio: audioFile, name: filename, language }, keys, req.signal);
+    if (heard?.text) return NextResponse.json(heard);
+    if (heard) return NextResponse.json({ fallback: true, text: '', message: 'No speech was transcribed.' });
+
+    // Whisper on this computer (e.g. whisper.cpp on port 8080 or custom WHISPER_BASE_URL)
+    const localWhisperCandidates = [...new Set([
+      !offline || /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(whisperBaseUrl || '') ? whisperBaseUrl : undefined,
+      'http://127.0.0.1:8080',
+      'http://127.0.0.1:5000',
+    ].filter((url): url is string => Boolean(url)))];
+    const localTimeout = AbortSignal.any([req.signal, AbortSignal.timeout(offline ? 20_000 : 12_000)]);
+    let localWhisperResponded = false;
+    let unexpectedScript = false;
+
+    const transcribeLocally = async (baseUrl: string, whisperLanguage: string) => {
+      const whisperFormData = new FormData();
+      whisperFormData.append('file', audioFile, filename);
+      whisperFormData.append('language', whisperLanguage);
+      // verbose_json also reports which language Whisper heard.
+      whisperFormData.append('response_format', 'verbose_json');
+      whisperFormData.append('no_language_probabilities', 'true');
+      const res = await fetch(`${baseUrl}/inference`, {
+        method: 'POST',
+        body: whisperFormData,
+        signal: localTimeout,
+        redirect: offline ? 'error' : 'follow',
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (typeof data.text !== 'string') return null;
+      const text: string = data.text.trim()
+        .replace(/^(?:\s*\[(?:blank[ _]audio|silence|no[ _]speech|music)\]\s*)+$/i, '');
+      const heard = typeof data.language === 'string' ? data.language.toLowerCase() : '';
+      const otherScript = /[^\p{Script=Latin}\p{Script=Devanagari}\P{L}]/u.test(text);
+      const otherLanguage = whisperLanguage === 'auto' && heard !== '' && !['hindi', 'english', 'hi', 'en'].includes(heard);
+      return {
+        text,
+        unexpected: text !== '' && (language === 'hi-IN' || language.startsWith('en')) && (otherScript || otherLanguage),
+      };
+    };
+
+    for (const baseUrl of localWhisperCandidates) {
+      if (localTimeout.aborted) break;
       try {
-        console.log(`[Whisper STT] Requesting Groq transcription for audio size: ${audioFile.size} bytes`);
-        const whisperFormData = new FormData();
-        whisperFormData.append('file', audioFile, 'speech.webm');
-        whisperFormData.append('model', 'whisper-large-v3-turbo');
-        whisperFormData.append('language', language.slice(0, 2));
-
-        const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${groqKey.trim()}`,
-          },
-          body: whisperFormData,
-          signal: AbortSignal.timeout(8000),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.text) {
-            console.log(`[Whisper STT] Groq transcription successful: "${data.text.slice(0, 40)}..."`);
-            return NextResponse.json({ text: data.text, source: 'groq_whisper' });
-          }
+        console.log(`[Whisper STT] Probing local offline Whisper daemon at ${baseUrl}`);
+        let result = await transcribeLocally(baseUrl, language === 'hi-IN' ? 'auto' : language.slice(0, 2));
+        if (!result) continue;
+        localWhisperResponded = true;
+        if (result.unexpected && language === 'hi-IN') {
+          // Short Hindi phrases are often detected as Vietnamese, Tamil, Urdu or
+          // Japanese. Always forcing Hindi would garble English, so only retry.
+          console.log('[Whisper STT] Language was misdetected; retrying as Hindi.');
+          result = await transcribeLocally(baseUrl, 'hi').catch(() => null) ?? result;
         }
-      } catch (err: any) {
-        console.warn(`[Whisper STT] Groq transcription attempt failed: ${err?.message || err}`);
+        if (result.unexpected) {
+          unexpectedScript = true;
+          break;
+        }
+        if (result.text) {
+          console.log(`[Whisper STT] Local offline Whisper transcription successful from ${baseUrl}`);
+          return NextResponse.json({ text: result.text, source: 'local_offline_whisper' });
+        }
+        break;
+      } catch {
+        // Continue to next candidate without throwing
       }
     }
 
-    // 2. Try OpenAI Whisper API
-    if (openaiKey && openaiKey.trim().length > 5) {
-      try {
-        console.log(`[Whisper STT] Requesting OpenAI transcription for audio size: ${audioFile.size} bytes`);
-        const whisperFormData = new FormData();
-        whisperFormData.append('file', audioFile, 'speech.webm');
-        whisperFormData.append('model', 'whisper-1');
-        whisperFormData.append('language', language.slice(0, 2));
-
-        const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${openaiKey.trim()}`,
-          },
-          body: whisperFormData,
-          signal: AbortSignal.timeout(10000),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.text) {
-            console.log(`[Whisper STT] OpenAI transcription successful: "${data.text.slice(0, 40)}..."`);
-            return NextResponse.json({ text: data.text, source: 'openai_whisper' });
-          }
-        }
-      } catch (err: any) {
-        console.warn(`[Whisper STT] OpenAI transcription attempt failed: ${err?.message || err}`);
-      }
-    }
-
-    // 3. Try Local Whisper Server (e.g. whisper.cpp / local whisper container)
-    if (whisperBaseUrl) {
-      try {
-        console.log(`[Whisper STT] Requesting local Whisper transcription at ${whisperBaseUrl}`);
-        const whisperFormData = new FormData();
-        whisperFormData.append('file', audioFile, 'speech.webm');
-        whisperFormData.append('language', language.slice(0, 2));
-
-        const res = await fetch(`${whisperBaseUrl}/inference`, {
-          method: 'POST',
-          body: whisperFormData,
-          signal: AbortSignal.timeout(5000),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.text) {
-            return NextResponse.json({ text: data.text, source: 'local_whisper' });
-          }
-        }
-      } catch (err: any) {
-        console.warn(`[Whisper STT] Local Whisper transcription failed: ${err?.message || err}`);
-      }
-    }
-
-    // 4. Return clean 200 response signaling browser Web Speech STT fallback
+    // The desktop app has no speech recognition of its own, so it tells the user what is missing.
     return NextResponse.json({
       fallback: true,
       text: '',
-      message: 'No external STT API key configured. Browser Web Speech STT fallback active.',
+      message: localWhisperResponded ? 'No speech was transcribed.' : 'Speech transcription is unavailable.',
+      desktopGuidance: unexpectedScript
+        ? 'Speech was not recognized as Hindi or English. Please repeat the command.'
+        : offline && !localWhisperResponded
+          ? 'Local Whisper did not respond. Check that the offline speech engine is running and try again.'
+          : localWhisperResponded
+            ? undefined
+            : Object.values(keys).some(Boolean)
+              ? 'The speech service did not answer. Try again in a minute.'
+              : 'SUSI needs a key to understand speech. Add a Google Gemini or Groq key in AI Providers. Both are free.',
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'STT processing failed';

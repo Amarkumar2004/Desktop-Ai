@@ -2,13 +2,13 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devPath": "http://localhost:3000",
-    "beforeBuildCommand": "npm run build",
-    "distDir": "http://localhost:3000",
+    "beforeBuildCommand": "npm run desktop:stage",
+    "distDir": "http://127.0.0.1:32149",
     "withGlobalTauri": true
   },
   "package": {
     "productName": "SUSI AI Assistant",
-    "version": "0.1.0"
+    "version": "0.1.22"
   },
   "tauri": {
     "allowlist": {
@@ -24,19 +24,14 @@
         "icons/128x128@2x.png",
         "icons/icon.icns",
         "icons/icon.ico"
+      ],
+      "resources": [
+        "desktop-runtime/**/*"
       ]
     },
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data: https://*.supabase.co https://images.unsplash.com https://api.dicebear.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://localhost:* http://localhost:* tauri://localhost;"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data: https://*.supabase.co https://images.unsplash.com https://api.dicebear.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com ws://localhost:* http://localhost:* tauri://localhost;"
     },
-    "windows": [
-      {
-        "title": "SUSI AI Assistant",
-        "width": 1280,
-        "height": 840,
-        "resizable": true,
-        "fullscreen": false
-      }
-    ]
+    "windows": []
   }
 }

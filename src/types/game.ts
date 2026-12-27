@@ -11,7 +11,18 @@ export type ConnectionStatus =
 
 export type SeatFacing = "right" | "up" | "left" | "down";
 
-export type SeatStatus = "empty" | "returning" | "running" | "done" | "failed";
+export type SeatStatus =
+  | "empty"
+  | "returning"
+  | "running"
+  | "done"
+  | "failed"
+  | "queued"
+  | "working"
+  | "waiting"
+  | "reviewing"
+  | "completed"
+  | "interrupted";
 
 export type SeatType = "worker" | "agent";
 
@@ -47,6 +58,10 @@ export interface SeatState {
   taskSnippet?: string;
   runId?: string;
   startedAt?: string;
+  updatedAt?: string;
+  progress?: number;
+  /** The task of the agent team that this seat works on. */
+  taskId?: string;
   /** Present only when seatType === "agent". */
   agentConfig?: AgentConfig;
 }

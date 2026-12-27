@@ -10,6 +10,7 @@ export interface VADOptions {
   energyThreshold?: number; // RMS threshold for voice activity (0.01 - 0.20)
   silenceDelayMs?: number;   // Milliseconds of silence to consider speech ended
   speechHoldMs?: number;     // Minimum speech duration to confirm speech start
+  maxSpeechMs?: number;      // End a turn even if background noise never falls quiet
   sampleRate?: number;
 }
 
@@ -18,15 +19,17 @@ export class VoiceActivityDetection implements IVoiceActivityDetection {
   private analyser: AnalyserNode | null = null;
   private mediaStreamSource: MediaStreamAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
-  private animFrameId: number | null = null;
+  private analysisTimer: ReturnType<typeof setInterval> | null = null;
 
   private isSpeaking = false;
-  private speechStartTimestamp = 0;
+  private speechStartTimestamp: number | null = null;
+  private confirmedSpeechTimestamp = 0;
   private lastAboveThresholdTimestamp = 0;
 
   private energyThreshold: number;
   private silenceDelayMs: number;
   private speechHoldMs: number;
+  private maxSpeechMs: number;
 
   private onSpeechStartCallback: (() => void) | null = null;
   private onSpeechEndCallback: (() => void) | null = null;
@@ -36,6 +39,7 @@ export class VoiceActivityDetection implements IVoiceActivityDetection {
     this.energyThreshold = options?.energyThreshold ?? 0.035;
     this.silenceDelayMs = options?.silenceDelayMs ?? 900;
     this.speechHoldMs = options?.speechHoldMs ?? 150;
+    this.maxSpeechMs = options?.maxSpeechMs ?? Infinity;
   }
 
   public setSensitivity(threshold: number): void {
@@ -74,21 +78,21 @@ export class VoiceActivityDetection implements IVoiceActivityDetection {
     this.onSpeechStartCallback = onSpeechStart;
     this.onSpeechEndCallback = onSpeechEnd;
     this.isSpeaking = false;
-    this.speechStartTimestamp = 0;
+    this.speechStartTimestamp = null;
     this.lastAboveThresholdTimestamp = 0;
 
-    if (this.animFrameId) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
+    if (this.analysisTimer) {
+      clearInterval(this.analysisTimer);
+      this.analysisTimer = null;
     }
 
     this.runAnalysisLoop();
   }
 
   public stop(): void {
-    if (this.animFrameId) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
+    if (this.analysisTimer) {
+      clearInterval(this.analysisTimer);
+      this.analysisTimer = null;
     }
     if (this.mediaStreamSource) {
       try {
@@ -125,15 +129,23 @@ export class VoiceActivityDetection implements IVoiceActivityDetection {
 
       const now = performance.now();
 
-      if (rms >= this.energyThreshold) {
+      if (this.isSpeaking && now - this.confirmedSpeechTimestamp >= this.maxSpeechMs) {
+        this.isSpeaking = false;
+        this.speechStartTimestamp = null;
+        this.onSpeechEndCallback?.();
+      } else if (rms >= this.energyThreshold) {
+        if (now - this.lastAboveThresholdTimestamp > 100) {
+          this.speechStartTimestamp = null;
+        }
         this.lastAboveThresholdTimestamp = now;
 
         if (!this.isSpeaking) {
-          if (this.speechStartTimestamp === 0) {
+          if (this.speechStartTimestamp === null) {
             this.speechStartTimestamp = now;
           } else if (now - this.speechStartTimestamp >= this.speechHoldMs) {
             // Confirmed start of speech
             this.isSpeaking = true;
+            this.confirmedSpeechTimestamp = now;
             this.onSpeechStartCallback?.();
           }
         }
@@ -143,18 +155,18 @@ export class VoiceActivityDetection implements IVoiceActivityDetection {
           if (now - this.lastAboveThresholdTimestamp >= this.silenceDelayMs) {
             // Confirmed end of speech
             this.isSpeaking = false;
-            this.speechStartTimestamp = 0;
+            this.speechStartTimestamp = null;
             this.onSpeechEndCallback?.();
           }
-        } else {
-          this.speechStartTimestamp = 0;
         }
       }
 
-      this.animFrameId = requestAnimationFrame(step);
     };
 
-    this.animFrameId = requestAnimationFrame(step);
+    // Microphone processing must not depend on painting the WebView: animation
+    // frames can stop when a PC command brings Chrome in front of SUSI.
+    this.analysisTimer = setInterval(step, 40);
+    step();
   }
 
   public isUserSpeaking(): boolean {
