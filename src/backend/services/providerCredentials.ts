@@ -2,6 +2,7 @@
  * Decides which AI providers a request may use, and with which key.
  * Keys sent by the browser stay in memory for the request. They are never stored or logged here.
  */
+import { z } from 'zod';
 import { AI_PROVIDERS, aiProvider } from '@/data/aiProviders';
 import { getLocalOllamaModels, localOllamaUrl } from './localOllama';
 import { providerAddress } from './providerAddress';
@@ -22,6 +23,16 @@ export interface AiAccess {
   /** Leaves out Ollama on this computer. Looking for it takes a moment when it is not running. */
   onlineOnly?: boolean;
 }
+
+export const aiAccessSchema = z.object({
+  selectedModel: z.string().max(200).optional(),
+  userProviders: z.record(z.string().max(40), z.object({
+    apiKey: z.string().max(4_000).optional(),
+    baseUrl: z.string().max(500).optional(),
+    selectedModel: z.string().max(200).optional(),
+  })).optional(),
+  localOnly: z.boolean().optional(),
+});
 
 export interface RequestProvider {
   id: string;

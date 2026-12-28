@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { ensureDefaultWorkspace, getUserWorkspaces, createWorkspace } from '../services/workspaceService';
 import { getUserSettings, updateUserSettings } from '../services/userSettingsService';
 import { getProfileById, updateProfile } from '../services/profileService';
-import { middleware } from '../../middleware';
+import { proxy } from '../../proxy';
 import * as clientModule from '../supabase/client';
 
 describe('Supabase Production Authentication & User Services', () => {
@@ -147,7 +147,7 @@ describe('Supabase Production Authentication & User Services', () => {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-key';
 
       const request = new NextRequest('http://localhost:3000/account');
-      const response = await middleware(request);
+      const response = await proxy(request);
 
       expect(response.status).toBe(307);
       const location = response.headers.get('location');
@@ -165,7 +165,7 @@ describe('Supabase Production Authentication & User Services', () => {
         },
       });
 
-      const response = await middleware(request);
+      const response = await proxy(request);
       expect(response.status).toBe(307);
       expect(response.headers.get('location')).toContain('/login?next=%2Faccount');
     });
@@ -175,7 +175,7 @@ describe('Supabase Production Authentication & User Services', () => {
       delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
       const request = new NextRequest('http://localhost:3000/account');
-      const response = await middleware(request);
+      const response = await proxy(request);
 
       expect(response.status).toBe(307);
       expect(response.headers.get('location')).toContain('/login?next=%2Faccount');
@@ -186,7 +186,7 @@ describe('Supabase Production Authentication & User Services', () => {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-key';
 
       const request = new NextRequest('http://localhost:3000/api/agents/runtime');
-      const response = await middleware(request);
+      const response = await proxy(request);
 
       expect(response.status).toBe(200);
       expect(response.headers.get('location')).toBeNull();

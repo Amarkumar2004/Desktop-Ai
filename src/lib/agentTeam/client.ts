@@ -72,7 +72,7 @@ async function request<T>(query: string, body?: object): Promise<T> {
 }
 
 /** Which AI the team may use. Keys go along with the request and are not stored by the server. */
-async function teamAccess() {
+export async function teamAccess() {
   let mode: string | null = null;
   try {
     mode = localStorage.getItem(`susi-ai-default-mode:${owner ?? 'guest'}`) ?? localStorage.getItem('susi-ai-default-mode');

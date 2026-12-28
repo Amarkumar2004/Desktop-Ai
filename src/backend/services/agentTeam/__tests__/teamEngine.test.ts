@@ -188,7 +188,9 @@ describe('team engine', () => {
     const { engine } = setup({
       fix: (ask) => {
         asked.push(ask.prompt);
-        return `=== CHANGE: script.js ===\n<<<<<<< OLD\n${asked.length === 1 ? 'const nowhere = 1;' : line}\n=======\n${line}\n// corrected\n>>>>>>> NEW\n=== END CHANGE ===`;
+        const change = (path: string, before: string, after: string) => `=== CHANGE: ${path} ===\n<<<<<<< SEARCH\n${before}\n=======\n${after}\n>>>>>>> REPLACE\n=== END CHANGE ===\n`;
+        return asked.length === 1 ? change('script.js', 'const nowhere = 1;', line)
+          : change('script.js', line, `${line}\n// corrected`) + change('styles.css', CSS, `${CSS} /* not asked for */`);
       },
     });
     const state = await start(engine);
@@ -198,7 +200,10 @@ describe('team engine', () => {
     expect(asked).toHaveLength(2);
     expect(asked[0]).not.toContain('YOUR LAST ANSWER');
     expect(asked[1]).toContain('- script.js: these lines are not in the file: const nowhere = 1;');
-    expect((await engine.files('task-1', guest)).files.find((file) => file.path === 'script.js')?.content.startsWith(`${line}\n// corrected\n`)).toBe(true);
+    const { files } = await engine.files('task-1', guest);
+    expect(files.find((file) => file.path === 'script.js')?.content.startsWith(`${line}\n// corrected\n`)).toBe(true);
+    // Only the part that was missing: the rest of the project was fine already.
+    expect(files.some((file) => file.content.includes('not asked for'))).toBe(false);
     expect(tester.rounds).toEqual([1, 2]);
     expect(state.verdict).toBe('passed');
   });

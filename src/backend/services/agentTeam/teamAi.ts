@@ -20,8 +20,16 @@ export interface TeamAsk {
   onWait?: (reason: string) => void;
 }
 
+export interface TeamReply {
+  text: string;
+  truncated: boolean;
+  /** Who answered. */
+  provider?: string;
+  model?: string;
+}
+
 export interface TeamAi {
-  text(ask: TeamAsk): Promise<{ text: string; truncated: boolean }>;
+  text(ask: TeamAsk): Promise<TeamReply>;
   json<T>(ask: TeamAsk, schema: z.ZodType<T>): Promise<T>;
 }
 
@@ -84,7 +92,7 @@ export function createTeamAi(access: AiAccess, onCall: () => void = () => {}): T
   const refused = new Set<string>();
   const failures = new Map<string, number>();
 
-  const ask = async (input: TeamAsk & { json?: boolean }): Promise<{ text: string; truncated: boolean }> => {
+  const ask = async (input: TeamAsk & { json?: boolean }): Promise<TeamReply> => {
     const candidates = (await providers).flatMap((provider) =>
       (input.careful ? provider.carefulModels : provider.quickModels).map((model) => ({ provider, model, key: `${provider.id}:${model}` })));
     if (!candidates.length) {
@@ -126,7 +134,7 @@ export function createTeamAi(access: AiAccess, onCall: () => void = () => {}): T
           onText: input.onText,
         }));
         failures.delete(next.key);
-        return reply;
+        return { ...reply, provider: next.provider.id, model: next.model };
       } catch (error) {
         if (input.signal.aborted || !(error instanceof AiProviderError)) throw error;
         last = error;

@@ -15,7 +15,7 @@ describe('corrections by the AI', () => {
   const css = '.card {\n  color: gray;\n  width: 480px;\n}\n.note {\n  color: gray;\n}\n';
   const html = page('<main>\n    <ul>\n      <li>One</li>\n      <li>Two</li>\n    </ul>\n  </main>');
   const files = new Map([['styles.css', css], ['index.html', html]]);
-  const change = (path: string, ...pairs: Array<[string, string]>) => `=== CHANGE: ${path} ===\n${pairs.map(([before, after]) => `<<<<<<< OLD\n${before}\n=======\n${after}\n>>>>>>> NEW`).join('\n')}\n=== END CHANGE ===`;
+  const change = (path: string, ...pairs: Array<[string, string]>) => `=== CHANGE: ${path} ===\n${pairs.map(([before, after]) => `<<<<<<< SEARCH\n${before}\n=======\n${after}\n>>>>>>> REPLACE`).join('\n')}\n=== END CHANGE ===`;
 
   it('replaces only the lines that change, in several places', () => {
     const { files: changed, missed } = readCorrection(`Here:\n${change('styles.css', ['  width: 480px;', '  max-width: 100%;'], ['.note {\n  color: gray;', '.note {\n  color: #444;'])}`, files, 'website');
@@ -36,15 +36,29 @@ describe('corrections by the AI', () => {
     expect(changed.map((file) => file.path)).toEqual(['styles.css']);
     expect(changed[0].content).toContain('  width: 100%;');
     expect(missed).toEqual([
-      'styles.css: these lines are in the file 2 times: color: gray;', 'styles.css: these lines are not in the file: height: 3px;',
-      'other.css: there is no such file', 'index.html: a change without its end',
+      { path: 'styles.css', problem: 'these lines are in the file 2 times: color: gray;' },
+      { path: 'styles.css', problem: 'these lines are not in the file: height: 3px;' },
+      { path: 'other.css', problem: 'there is no such file' }, { path: 'index.html', problem: 'a change without its end' },
     ]);
+  });
+
+  it('understands the marker lines when a small model garbled them', () => {
+    // An answer of a real model: a first marker full of other characters, short ones, and one without its end.
+    const answer = [
+      '=== CHANGE: styles.css ===', '<<<<:\uFE18\u4917 \uF216\uDB95>', '<<<<', '  width: 480px;', '=======', '  max-width: 100%;', '>>>>>>> NEW',
+      '<<<<', '.note {', '  color: gray;', '=======', '.note {', '  color: #444;', '=== END CHANGE ===',
+    ].join('\n');
+    expect(readCorrection(answer, files, 'website')).toEqual({
+      files: [{ path: 'styles.css', content: '.card {\n  color: gray;\n  max-width: 100%;\n}\n.note {\n  color: #444;\n}\n' }], missed: [],
+    });
+    expect(readCorrection('=== CHANGE: styles.css ===\n<<<<<<< SEARCH\n  width: 480px;\n>>>>>>> REPLACE\n=== END CHANGE ===', files, 'website'))
+      .toEqual({ files: [], missed: [{ path: 'styles.css', problem: 'a change without its end' }] });
   });
 
   it('takes complete files too, but never one that lost most of its content', () => {
     const whole = readCorrection(`=== FILE: styles.css ===\n${css}.new { color: red; }\n=== END FILE ===\n=== FILE: about.html ===\n${html}\n=== END FILE ===`, files, 'website');
     expect(whole).toMatchObject({ files: [{ path: 'styles.css' }, { path: 'about.html' }], missed: [] });
-    expect(readCorrection('=== FILE: styles.css ===\n.card { width: 100%; }\n=== END FILE ===', files, 'website')).toEqual({ files: [], missed: ['styles.css: the file was not complete'] });
+    expect(readCorrection('=== FILE: styles.css ===\n.card { width: 100%; }\n=== END FILE ===', files, 'website')).toEqual({ files: [], missed: [{ path: 'styles.css', problem: 'the file was not complete' }] });
     expect(readCorrection('Nothing to do.', files, 'website')).toEqual({ files: [], missed: [] });
   });
 });

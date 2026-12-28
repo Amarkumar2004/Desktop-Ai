@@ -5,7 +5,7 @@ import { mfaChallengePath, safeAuthRedirect } from '@/lib/auth/redirect';
 
 const AUTH_PAGES = ['/login', '/signup', '/forgot-password'];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname, search, searchParams } = request.nextUrl;
   if (pathname === '/auth/callback' || pathname === '/auth/recover' || pathname === '/api/auth/providers' ||
       pathname === '/api/auth/desktop-google' || pathname.startsWith('/auth/desktop-google/') ||

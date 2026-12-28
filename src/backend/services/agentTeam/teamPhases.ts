@@ -5,7 +5,7 @@ import {
 } from '@/lib/agentTeam/types';
 import { checkProjectFiles } from './projectChecks';
 import {
-  MAX_FILE_CHARS, cleanProjectPath, fileType, looksCutOff, parseSingleFile, readCorrection, runsInBrowser,
+  MAX_FILE_CHARS, cleanProjectPath, fileType, looksCutOff, parseSingleFile, readCorrection, runsInBrowser, type MissedChange,
 } from './projectFiles';
 import { readablePalette } from './readableColors';
 import type { RunBoard } from './runBoard';
@@ -387,7 +387,7 @@ export async function fix(ctx: PhaseContext, job: FixJob, phase: TeamPhaseId): P
   board.log('LEX', 'request' in job ? label : `${label}: ${job.problems.map((check) => `${check.title}: ${check.detail ?? 'did not work.'}`).join(' / ')}`);
   const changed = new Set<string>();
   const objections = new Map<string, string>();
-  let missed: string[] | null = null;
+  let missed: MissedChange[] | null = null;
   // An answer that does not fit the files gets a second chance.
   for (let attempt = 1; attempt <= 2; attempt++) {
     const reply = await ctx.ai.text({
@@ -396,7 +396,10 @@ export async function fix(ctx: PhaseContext, job: FixJob, phase: TeamPhaseId): P
       onText: (text) => busy(`${label} (${(text.length / 1024).toFixed(1)} KB)`, Math.min(90, startAt + text.length / 200)),
     });
     const correction = readCorrection(reply.text, ctx.files, brief.deliverable, reply.truncated);
+    // The second answer only completes the first one. Small models like to rework the whole project here.
+    const open: string[] | null = missed?.length && missed.every(({ path }) => ctx.files.has(path)) ? missed.map(({ path }) => path) : null;
     for (const { path, content } of correction.files) {
+      if (open && !open.includes(path)) continue;
       listFile(ctx, path, runsInBrowser(brief.deliverable) ? withHiddenRule(path, content) : content);
       changed.add(path);
     }

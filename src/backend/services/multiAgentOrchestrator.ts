@@ -40,17 +40,9 @@ export interface MultiAgentStepRecord {
   durationMs?: number;
 }
 
-export type AgentProviderChoice =
-  | 'google_gemini'
-  | 'openai'
-  | 'anthropic'
-  | 'groq'
-  | 'openrouter'
-  | 'ollama'
-  | 'auto';
-
 export interface AgentModelSelection {
-  preferredProvider?: AgentProviderChoice;
+  /** The id of a service, or 'auto'. */
+  preferredProvider?: string;
   modelOverride?: string;
 }
 
@@ -160,6 +152,11 @@ export interface MultiAgentPipelineResult {
 }
 
 
+
+/** The start of a long text. Without the note at the end, a reviewer reports the text as unfinished. */
+function excerpt(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit)}\n(${text.length - limit} more characters exist and are left out here)` : text;
+}
 
 /**
  * Combines multiple AbortSignals safely.
@@ -1062,17 +1059,17 @@ Return corrected complete artifacts only. Preserve every required file path and 
 Audit the outputs produced by your agent team:
 
 1. SPY Research Summary:
-${spyResult.text.slice(0, 1000)}
+${excerpt(spyResult.text, 4_000)}
 Genuine Sources Retrieved: ${authenticSourceUrls.join(', ') || 'None (offline baseline)'}
 
 2. EURO Analysis & Risk Blueprint:
-${euroResult.text.slice(0, 1000)}
+${excerpt(euroResult.text, 4_000)}
 
 3. LEX Implementation Deliverables:
 Mode: ${executionMode}
 Artifacts Generated: ${artifacts.length}
 ${shouldApplyFiles ? `Files Written & Verified on Disk: ${verifiedFilesCount}/${fileResults.length}` : 'Execution: Artifact generation only (no files written to disk)'}
-${lexResult.text.slice(0, 1500)}
+${excerpt(lexResult.text, 24_000)}
 
 Original User Goal:
 "${title} — ${objective}"
@@ -1169,7 +1166,7 @@ You MUST end your output with a strict JSON evaluation block in exactly this for
           prompt: `Original task: ${title} — ${objective}
 SUSI audit feedback: ${feedback}
 Previous artifacts:
-${artifacts.map((item) => `FILE: ${item.filename}\\n${item.content}`).join('\\n\\n')}
+${artifacts.map((item) => `FILE: ${item.filename}\n${item.content}`).join('\n\n')}
 Return the corrected complete files with their original paths.`,
           temperature: 0.1,
           signal: activeSignal,
@@ -1270,7 +1267,7 @@ Return the corrected complete files with their original paths.`,
 SUSI feedback: ${feedback}
 Static analysis: ${staticAnalysis.summary}
 Revised files:
-${artifacts.map((item) => `FILE: ${item.filename}\\n${item.content}`).join('\\n\\n')}`,
+${artifacts.map((item) => `FILE: ${item.filename}\n${item.content}`).join('\n\n')}`,
           temperature: 0.1,
           signal: activeSignal,
           preferredProvider: agentModelConfig.EURO?.preferredProvider,
@@ -1314,7 +1311,8 @@ ${artifacts.map((item) => `FILE: ${item.filename}\\n${item.content}`).join('\\n\
 Original task: ${title} — ${objective}
 Previous audit feedback: ${feedback}
 EURO review: ${euroReview.text}
-Artifacts: ${artifacts.map((item) => `${item.filename}: ${item.content.slice(0, 5000)}`).join('\\n\\n')}
+Artifacts:
+${artifacts.map((item) => `FILE: ${item.filename}\n${excerpt(item.content, 12_000)}`).join('\n\n')}
 File write requested: ${shouldApplyFiles}
 Read-back verified: ${verifiedFilesCount}/${fileResults.length}
 Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCredible, fileOperationsVerified, auditNotes, executiveSummary.`,
@@ -1369,6 +1367,8 @@ Return exactly one JSON object with verdict, acceptanceCriteriaMet, evidenceCred
           verification: susiVerifyResult.text,
           verified: isVerified,
           verdict: finalVerdictString,
+          auditNotes,
+          executiveSummary,
         },
         completed_at: new Date().toISOString(),
       });

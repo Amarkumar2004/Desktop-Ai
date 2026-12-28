@@ -1,6 +1,6 @@
 [package]
 name = "susi-ai"
-version = "0.1.22"
+version = "0.1.23"
 description = "SUSI AI Assistant Desktop App"
 authors = ["SUSI Team"]
 edition = "2021"
