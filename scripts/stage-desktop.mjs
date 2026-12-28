@@ -44,6 +44,10 @@ for (const name of ['.env', '.env.local', '.env.production', '.env.production.lo
     if (!publicConfigKeys.includes(key)) buildEnv[key] = '';
   }
 }
+// tsconfig.json also covers the types that other Next.js builds generated here. Leftovers of an
+// older build name routes that may be gone by now, and the type check would stop at them.
+for (const folder of ['.next/types', '.next/dev/types']) rmSync(join(root, folder), { recursive: true, force: true });
+
 const build = spawnSync(process.execPath, [join(root, 'node_modules/next/dist/bin/next'), 'build'], {
   cwd: root,
   env: {

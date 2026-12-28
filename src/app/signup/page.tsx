@@ -4,6 +4,7 @@ import { beginDesktopSignup, waitForDesktopConfirmation } from '@/lib/desktop/em
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { ExternalLink } from '@/components/team/Markdown';
 import { User, Mail, Building2, Check, ArrowRight, Monitor } from 'lucide-react';
 import AuthCardLayout from '@/components/account/AuthCardLayout';
 import Input from '@/components/account/ui/Input';
@@ -326,13 +327,13 @@ export default function SignupPage() {
             />
             <span>
               I agree to the{' '}
-              <a href="#" className="font-semibold text-stone-800 underline hover:text-amber-600">
+              <ExternalLink href="/terms" className="font-semibold text-stone-800 underline hover:text-amber-600">
                 Terms of Service
-              </a>{' '}
+              </ExternalLink>{' '}
               and{' '}
-              <a href="#" className="font-semibold text-stone-800 underline hover:text-amber-600">
+              <ExternalLink href="/privacy" className="font-semibold text-stone-800 underline hover:text-amber-600">
                 Privacy Policy
-              </a>
+              </ExternalLink>
               .
             </span>
           </label>

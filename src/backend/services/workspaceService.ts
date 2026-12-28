@@ -95,6 +95,14 @@ export async function createWorkspace(data: {
   };
 }
 
+export async function renameWorkspace(workspaceId: string, name: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('Supabase is not configured.');
+  // Without select() a row that is missing or not one's own would go unnoticed.
+  const { error } = await supabase.from('workspaces').update({ name }).eq('id', workspaceId).select('id').single();
+  if (error) throw new Error(`Failed to rename the workspace: ${error.message} (${error.code})`);
+}
+
 /**
  * Ensures that an authenticated user has at least one default workspace.
  * If none exists, creates one and assigns owner membership.

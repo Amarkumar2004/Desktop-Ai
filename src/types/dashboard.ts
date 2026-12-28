@@ -107,7 +107,10 @@ export interface NotificationItem {
   id: string;
   title: string;
   message: string;
+  /** ISO time. */
   time: string;
   unread: boolean;
   type: 'alert' | 'update' | 'task';
+  /** The team task it is about. */
+  taskId?: string;
 }

@@ -22,7 +22,7 @@ export default function DesktopSetupGate({ children }: { children: React.ReactNo
   const [desktop, setDesktop] = useState<boolean | null>(null);
   useEffect(() => setDesktop(isNativeDesktop()), []);
 
-  const accessPage = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/mfa'].includes(pathname);
+  const accessPage = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/mfa', '/terms', '/privacy', '/security'].includes(pathname);
   let destination: string | null = null;
   if (desktopSetupEnabled && desktop && !isLoading && !accessPage) {
     if (!user) {

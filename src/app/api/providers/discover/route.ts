@@ -1,11 +1,15 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { discoverAvailableProviders } from '@/backend/services/aiProviderService';
+import { resolveApiCaller } from '@/lib/security/agentApiAuth';
 
 /**
  * Returns live provider availability and model IDs only.
  * API credentials are never included in the response.
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!await resolveApiCaller(req)) {
+    return NextResponse.json({ success: false, error: 'Sign in to see the available AI services.' }, { status: 401 });
+  }
   try {
     const providers = await discoverAvailableProviders();
     return NextResponse.json({

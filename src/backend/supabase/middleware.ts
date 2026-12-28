@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { User } from '@supabase/supabase-js';
 import { requiresMfa } from '@/lib/auth/assurance';
+import { withSignInLength } from '@/lib/auth/rememberMe';
 import type { Database } from '../types/database';
 
 export interface UpdateSessionResult {
@@ -38,7 +39,7 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
         supabaseResponse = NextResponse.next({
           request,
         });
-        cookiesToSet.forEach(({ name, value, options }) =>
+        withSignInLength(cookiesToSet, request.cookies.getAll()).forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options)
         );
       },

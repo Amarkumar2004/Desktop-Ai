@@ -52,8 +52,8 @@ export default function SettingsView({
     },
     {
       id: 'account',
-      title: 'Account & Workspace Settings',
-      description: 'Manage your profile, team workspace members, security, and notification preferences.',
+      title: 'Account & Security',
+      description: 'Change your name or password, add a second sign-in step, or sign out everywhere.',
       icon: User,
       badge: 'Profile & Security',
       href: '/account',
@@ -63,9 +63,9 @@ export default function SettingsView({
     {
       id: 'system-preferences',
       title: 'System & Audio Preferences',
-      description: 'Configure neural audio synthesis, telemetry stream rate, and autonomous dispatch.',
+      description: 'Choose the voice of SUSI, your microphone, and what SUSI tells you about.',
       icon: Sliders,
-      badge: 'Realtime Controls',
+      badge: 'Voice & Alerts',
       onClick: onOpenSystemPreferences,
       accentColor: 'text-emerald-600 bg-emerald-100/80 border-emerald-200/80',
     },

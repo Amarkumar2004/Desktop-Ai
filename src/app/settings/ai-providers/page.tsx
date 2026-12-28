@@ -39,7 +39,7 @@ function Frame({ children }: { children: ReactNode }) {
               <span className="grid h-7 w-7 place-items-center rounded-lg bg-amber-500 text-white shadow-xs"><KeyRound className="h-4 w-4" aria-hidden /></span> AI Providers & API Keys
             </span>
           </div>
-          <Link href="/settings" className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 transition-colors hover:bg-stone-50 hover:text-stone-900">Settings</Link>
+          <Link href="/?tab=settings" className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-600 transition-colors hover:bg-stone-50 hover:text-stone-900">Settings</Link>
         </div>
       </header>
       <main className="mx-auto w-full max-w-3xl flex-1 space-y-5 p-4 sm:p-6 lg:p-8">

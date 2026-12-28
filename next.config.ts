@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 
 const isDesktopBuild = process.env.SUSI_DESKTOP_BUILD === '1';
@@ -50,6 +51,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  // The version that people see in the header. Next.js always runs from the project folder.
+  env: { NEXT_PUBLIC_APP_VERSION: JSON.parse(readFileSync('package.json', 'utf8')).version },
   ...(isDesktopBuild ? { distDir: '.next-desktop' } : {}),
   outputFileTracingExcludes: {
     '/*': ['./.git/**/*', './.cache/**/*', './scratch/**/*', './src-tauri/**/*', './agent-town/**/*', './*.msi', './*.exe'],

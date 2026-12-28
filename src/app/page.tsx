@@ -18,11 +18,8 @@ import {
   deleteTask as apiDeleteTask,
   toggleTaskCompleted as apiToggleTask,
 } from '@/backend/services/taskService';
-import {
-  getStoredNotifications,
-  markAsRead as apiMarkAsRead,
-  clearAllNotifications as apiClearAll,
-} from '@/backend/services/notificationService';
+import { clearNotifications, markAllAsRead } from '@/backend/services/notificationService';
+import { useNotifications } from '@/lib/hooks/useNotifications';
 import { getAgents, getStoredAgents } from '@/backend/services/agentService';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
@@ -59,6 +56,7 @@ import SettingsView from '@/components/views/SettingsView';
 import CodeStudioView from '@/components/views/CodeStudioView';
 import AllAgentsModal from '@/components/modals/AllAgentsModal';
 import AgentDetailsModal from '@/components/modals/AgentDetailsModal';
+import { ExternalLink } from '@/components/team/Markdown';
 import { TaskTeamButton, TaskTeamLine, useTaskRuns, useTeamAgents } from '@/components/team/TaskTeam';
 import { openTeamTask, removeTeamTask, startTeamTask } from '@/lib/agentTeam/client';
 import { parseSpokenTask } from '@/lib/agentTeam/spokenTask';
@@ -66,12 +64,12 @@ import { isFinished, isTeamAgentId, taskDescription, titleFromPrompt } from '@/l
 import NotificationsModal from '@/components/modals/NotificationsModal';
 import AnalyticsModal from '@/components/modals/AnalyticsModal';
 import MemoryModal from '@/components/modals/MemoryModal';
-import SettingsModal from '@/components/modals/SettingsModal';
+import SettingsModal, { STATUS_SECONDS } from '@/components/modals/SettingsModal';
 import DiagnosticsModal from '@/components/modals/DiagnosticsModal';
 import PermissionModal from '@/components/modals/PermissionModal';
 import UserDropdown from '@/components/account/UserDropdown';
 
-import { Agent, TaskItem, NotificationItem } from '@/types/dashboard';
+import { Agent, TaskItem } from '@/types/dashboard';
 
 import {
   Activity,
@@ -103,6 +101,7 @@ import {
 
 /** The agents' own state says who is busy. A task that nobody has started keeps nobody busy. */
 const NO_TASKS: TaskItem[] = [];
+const STATUS_KEY = 'susi-status-seconds';
 
 function DashboardContent() {
   const { user, isLoading: authLoading } = useAuth();
@@ -134,6 +133,11 @@ function DashboardContent() {
   const [isAnalyticsModalOpen, setIsAnalyticsModalOpen] = useState(false);
   const [isMemoryModalOpen, setIsMemoryModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [statusSeconds, setStatusSeconds] = useState(STATUS_SECONDS[0]);
+  useEffect(() => {
+    const saved = Number(localStorage.getItem(STATUS_KEY));
+    if (STATUS_SECONDS.includes(saved)) setStatusSeconds(saved);
+  }, []);
   const [isDiagnosticsModalOpen, setIsDiagnosticsModalOpen] = useState(false);
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
 
@@ -256,12 +260,20 @@ function DashboardContent() {
     }
 
     fetchNativeHardwareMetrics();
-    timer = setInterval(fetchNativeHardwareMetrics, 1500);
+    timer = setInterval(fetchNativeHardwareMetrics, statusSeconds * 1000);
 
     return () => {
       if (timer) clearInterval(timer);
     };
-  }, []);
+  }, [statusSeconds]);
+
+  // The account menu on other pages opens the bell this way.
+  useEffect(() => {
+    if (searchParams.get('panel') !== 'notifications') return;
+    setNotificationsModalTab('notifications');
+    setIsNotificationsModalOpen(true);
+    router.replace('/');
+  }, [router, searchParams]);
 
   // Sync tab with URL query parameter
   useEffect(() => {
@@ -290,10 +302,9 @@ function DashboardContent() {
     }
   }, [searchParams]);
 
-  // Notifications State
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const bell = useNotifications();
 
-  // Load persistent tasks, agents & notifications on mount
+  // Load persistent tasks & agents on mount
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [agentRecords, setAgents] = useState<Agent[]>([]);
   const agents = useTeamAgents(agentRecords);
@@ -318,8 +329,6 @@ function DashboardContent() {
     }).catch(() => { if (!cancelled) setAgents([]); });
     return () => { cancelled = true; };
   }, [authLoading, user?.id]);
-
-  useEffect(() => setNotifications(getStoredNotifications()), []);
 
   // Listen for agent updates across services & modals
   useEffect(() => {
@@ -781,7 +790,7 @@ function DashboardContent() {
                 SUSI AI
               </span>
               <span className="hidden sm:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100/70 text-amber-800 border border-amber-200/60">
-                v2.1
+                v{process.env.NEXT_PUBLIC_APP_VERSION}
               </span>
             </div>
             <p className="hidden sm:block text-[10px] font-medium text-stone-500 uppercase tracking-wider">
@@ -865,11 +874,11 @@ function DashboardContent() {
               setNotificationsModalTab('notifications');
               setIsNotificationsModalOpen(true);
             }}
-            title="Notifications & Security Alerts"
+            title={bell.unread ? `Notifications: ${bell.unread} unread` : 'Notifications'}
             className="w-8 h-8 rounded-xl bg-stone-100/80 hover:bg-stone-200 border border-stone-200/60 flex items-center justify-center text-stone-600 transition-all relative cursor-pointer"
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />
+            {bell.unread > 0 && <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" />}
           </button>
 
           {/* User Profile Avatar - Clickable Dropdown */}
@@ -1287,14 +1296,12 @@ function DashboardContent() {
                           >
                             <span className={`w-2 h-2 rounded-full mt-1 shrink-0 ${dotColor} ${article.isNew ? 'animate-ping' : ''}`} />
                             <div className="flex-1 min-w-0">
-                              <a
+                              <ExternalLink
                                 href={article.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
                                 className="text-stone-700 hover:text-amber-700 text-[11px] leading-tight line-clamp-2 font-medium transition-colors"
                               >
                                 {article.title}
-                              </a>
+                              </ExternalLink>
                               <div className="flex items-center gap-1.5 mt-1 text-[9px] text-stone-400 flex-wrap">
                                 <span className="font-mono text-stone-500 tabular-nums shrink-0 min-w-[46px]">{formatTimeAgo(article.seendate) || article.timeAgo}</span>
                                 <span className="text-stone-300 select-none">•</span>
@@ -1700,12 +1707,12 @@ function DashboardContent() {
       <NotificationsModal
         isOpen={isNotificationsModalOpen}
         onClose={() => setIsNotificationsModalOpen(false)}
-        notifications={notifications}
-        onMarkAllAsRead={() => {
-          const updated = notifications.map((n) => ({ ...n, unread: false, read: true }));
-          setNotifications(updated);
-          apiClearAll();
-          success('Notifications Cleared', 'All alerts marked as read.');
+        notifications={bell.items}
+        onMarkAllAsRead={() => markAllAsRead(bell.owner)}
+        onClearAll={() => clearNotifications(bell.owner)}
+        onOpenTask={(taskId) => {
+          setIsNotificationsModalOpen(false);
+          openTeamTask(taskId);
         }}
         initialTab={notificationsModalTab}
         newsArticles={globalArticles}
@@ -1751,6 +1758,12 @@ function DashboardContent() {
       <SettingsModal
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
+        voice={voice}
+        statusSeconds={statusSeconds}
+        onStatusSeconds={(seconds) => {
+          localStorage.setItem(STATUS_KEY, String(seconds));
+          setStatusSeconds(seconds);
+        }}
       />
 
       {/* DIAGNOSTICS PROBE MODAL */}

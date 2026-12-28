@@ -358,6 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
         } catch (err) {
           console.warn('[AuthContext] Error syncing profile table:', err);
+          return { success: false, error: 'Your name could not be saved. Please try again.' };
         }
       }
 

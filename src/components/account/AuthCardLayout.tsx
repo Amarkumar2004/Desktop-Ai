@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { ExternalLink } from '@/components/team/Markdown';
 
 interface AuthCardLayoutProps {
   children: React.ReactNode;
@@ -36,7 +37,7 @@ export default function AuthCardLayout({
                 SUSI AI
               </span>
               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100/70 text-amber-800 border border-amber-200/60">
-                v2.1
+                v{process.env.NEXT_PUBLIC_APP_VERSION}
               </span>
             </div>
             <p className="text-[10px] font-medium text-stone-500 uppercase tracking-wider">
@@ -78,11 +79,11 @@ export default function AuthCardLayout({
         <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
           <span>© 2026 SUSI AI Technologies Inc.</span>
           <span>•</span>
-          <span className="hover:text-stone-600 transition-colors cursor-pointer">Security Overview</span>
+          <ExternalLink href="/security" className="hover:text-stone-600 transition-colors">Security Overview</ExternalLink>
           <span>•</span>
-          <span className="hover:text-stone-600 transition-colors cursor-pointer">Privacy Policy</span>
+          <ExternalLink href="/privacy" className="hover:text-stone-600 transition-colors">Privacy Policy</ExternalLink>
           <span>•</span>
-          <span className="hover:text-stone-600 transition-colors cursor-pointer">Terms of Service</span>
+          <ExternalLink href="/terms" className="hover:text-stone-600 transition-colors">Terms of Service</ExternalLink>
         </div>
       </div>
     </div>

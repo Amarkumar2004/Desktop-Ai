@@ -1,4 +1,5 @@
-import { createBrowserClient } from '@supabase/ssr';
+import { createBrowserClient, parseCookieHeader, serializeCookieHeader, type CookieMethodsBrowser } from '@supabase/ssr';
+import { withSignInLength } from '@/lib/auth/rememberMe';
 import type { Database } from '../types/database';
 
 export function getSupabaseAnonKey(): string | undefined {
@@ -37,6 +38,16 @@ export function getSupabaseConfigStatus(): {
   };
 }
 
+const browserCookies: CookieMethodsBrowser = {
+  getAll: () => parseCookieHeader(document.cookie).map(({ name, value }) => ({ name, value: value ?? '' })),
+  setAll: (cookiesToSet) => {
+    const present = parseCookieHeader(document.cookie).map(({ name, value }) => ({ name, value: value ?? '' }));
+    for (const { name, value, options } of withSignInLength(cookiesToSet, present)) {
+      document.cookie = serializeCookieHeader(name, value, options);
+    }
+  },
+};
+
 let browserClient: ReturnType<typeof createBrowserClient<Database>> | null = null;
 
 export function resetBrowserClientForTesting(): void {
@@ -53,7 +64,7 @@ export function createClient() {
 
   if (typeof window !== 'undefined') {
     if (!browserClient) {
-      browserClient = createBrowserClient<Database>(supabaseUrl, supabaseKey);
+      browserClient = createBrowserClient<Database>(supabaseUrl, supabaseKey, { cookies: browserCookies });
     }
     return browserClient;
   }

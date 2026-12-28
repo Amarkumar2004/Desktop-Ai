@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, ShieldCheck, CheckCircle2, AlertCircle, Server, Wifi, RefreshCw, Cpu } from 'lucide-react';
+import { X, ShieldCheck, CheckCircle2, AlertCircle, Server, Wifi, RefreshCw } from 'lucide-react';
+import { getStoredProviderConnections } from '@/lib/ai/providerVault';
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 
 interface DiagnosticsModalProps {
   isOpen: boolean;
@@ -11,9 +14,8 @@ interface DiagnosticsModalProps {
 export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalProps) {
   const [runningTest, setRunningTest] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
-  const [agentMetrics, setAgentMetrics] = useState({ total: 4, online: 4, active: 0 });
-  const [providersDetected, setProvidersDetected] = useState<number>(0);
-  const [environmentType, setEnvironmentType] = useState<string>('Localhost Web Node');
+  const [workingTasks, setWorkingTasks] = useState(0);
+  const [servicesReady, setServicesReady] = useState(0);
   const [healthStatus, setHealthStatus] = useState<'optimal' | 'degraded' | 'offline'>('optimal');
   const [lastProbed, setLastProbed] = useState<string | null>(null);
 
@@ -22,7 +24,7 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
     const start = performance.now();
     try {
       // 1. Probe local agent runtime API for genuine roundtrip latency
-      const runtimeRes = await fetch('/api/agents/runtime', { method: 'GET', cache: 'no-store' });
+      const runtimeRes = await fetchWithDesktopAuth('/api/agents/runtime', { method: 'GET', cache: 'no-store' });
       const elapsed = Math.round(performance.now() - start);
       setLatencyMs(elapsed);
 
@@ -34,25 +36,20 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
         }
       }
 
-      // 2. Probe AI provider registry discovery
-      let providersCount = 0;
+      // 2. AI services that can answer: the user's own keys, plus keys and models of this server
+      let ready = getStoredProviderConnections().filter((connection) => connection.status === 'connected').length;
       try {
-        const provRes = await fetch('/api/providers/discover', { method: 'GET', cache: 'no-store' });
+        const provRes = await fetchWithDesktopAuth('/api/providers/discover', { method: 'GET', cache: 'no-store' });
         if (provRes.ok) {
-          const provData = await provRes.json();
-          providersCount = Array.isArray(provData.providers)
-            ? provData.providers.length
-            : (provData.models?.length ? 1 : 0);
+          const { providers } = await provRes.json() as { providers: Array<{ available: boolean }> };
+          ready += providers.filter((provider) => provider.available).length;
         }
       } catch {
-        // Non-blocking provider probe fallback
+        // Own keys are counted already.
       }
 
-      // 3. Detect desktop runtime vs browser host
-      const isDesktop = typeof window !== 'undefined' && Boolean((window as { __TAURI__?: unknown }).__TAURI__);
-      setEnvironmentType(isDesktop ? 'Windows Desktop (Tauri IPC)' : 'Localhost Web Node (127.0.0.1:3000)');
-      setAgentMetrics({ total: 4, online: 4, active: activeAgents });
-      setProvidersDetected(providersCount);
+      setWorkingTasks(activeAgents);
+      setServicesReady(ready);
       setHealthStatus(runtimeRes.ok ? 'optimal' : 'degraded');
       setLastProbed(new Date().toLocaleTimeString());
     } catch {
@@ -120,7 +117,7 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
                   Swarm Health: {healthStatus === 'optimal' ? '100% Operational' : healthStatus === 'degraded' ? 'Degraded' : 'Offline'}
                 </div>
                 <div className="text-[10px] text-stone-500">
-                  {agentMetrics.total}/4 Core Agents Active • {agentMetrics.active > 0 ? `${agentMetrics.active} Executing Tasks` : 'All Standby'}
+                  4 agents ready • {workingTasks > 0 ? `${workingTasks} ${workingTasks === 1 ? 'task' : 'tasks'} running` : 'nothing running now'}
                 </div>
               </div>
             </div>
@@ -148,8 +145,8 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
               <span className="text-[10px] text-stone-400 font-medium flex items-center gap-1">
                 <Server className="w-3 h-3 text-blue-500" /> Environment
               </span>
-              <span className="font-bold text-stone-800 text-xs truncate block" title={environmentType}>
-                {environmentType.split(' ')[0]} {environmentType.includes('Tauri') ? '(Tauri)' : '(Web)'}
+              <span className="font-bold text-stone-800 text-xs truncate block" title={window.location.host}>
+                {isNativeDesktop() ? 'SUSI for Windows' : 'Browser'}
               </span>
             </div>
           </div>
@@ -157,7 +154,7 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
           {lastProbed && (
             <div className="px-1 text-[10px] text-stone-400 flex items-center justify-between">
               <span>Probed: {lastProbed}</span>
-              <span>Providers Discovered: {providersDetected}</span>
+              <span>AI services ready: {servicesReady}</span>
             </div>
           )}
 

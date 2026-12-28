@@ -10,6 +10,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { useNotifications } from '@/lib/hooks/useNotifications';
 import { useToast } from '@/lib/toast/ToastContext';
 
 interface UserDropdownProps {
@@ -23,6 +24,7 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
   const router = useRouter();
   const { user, logout } = useAuth();
   const { info } = useToast();
+  const { unread } = useNotifications();
 
   const displayName = user?.fullName || 'Guest';
   const displayEmail = user?.email || '';
@@ -140,7 +142,7 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
                 if (onOpenNotifications) {
                   onOpenNotifications();
                 } else {
-                  router.push('/account?tab=notifications');
+                  router.push('/?panel=notifications');
                 }
               }}
               className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-stone-700 hover:text-stone-950 hover:bg-stone-50 transition-colors cursor-pointer text-left"
@@ -149,9 +151,11 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
               <Bell className="w-4 h-4 text-blue-600" />
               <div className="flex items-center justify-between w-full">
                 <span>Notifications</span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                  3 unread
-                </span>
+                {unread > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    {unread} unread
+                  </span>
+                )}
               </div>
             </button>
           </div>

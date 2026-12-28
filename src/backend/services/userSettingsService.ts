@@ -76,7 +76,9 @@ export async function updateUserSettings(
   userId: string,
   settings: Partial<UserSettings>
 ): Promise<UserSettings> {
-  const current = getStoredUserSettings();
+  const stored = getStoredUserSettings();
+  // Somebody else may have used this browser before.
+  const current = stored.user_id === userId ? stored : await getUserSettings(userId);
   const merged: UserSettings = {
     ...current,
     ...settings,

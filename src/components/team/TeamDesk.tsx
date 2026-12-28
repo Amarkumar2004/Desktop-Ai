@@ -3,6 +3,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { X } from 'lucide-react';
+import { addNotification, mutedNotifications, type NotificationKind } from '@/backend/services/notificationService';
+import { getUserSettings } from '@/backend/services/userSettingsService';
 import { onOpenTeamTask, openTeamTask, setTeamOwner, useTeam } from '@/lib/agentTeam/client';
 import { isFinished, type TeamRunStatus } from '@/lib/agentTeam/types';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -38,8 +40,8 @@ function TaskWindow({ taskId, onClose }: { taskId: string; onClose: () => void }
   );
 }
 
-/** Tells the person when a task ends or needs them, wherever they are in the app. */
-function TeamNews() {
+/** Tells the person when a task ends or needs them, wherever they are in the app. It also goes into the bell. */
+function TeamNews({ owner }: { owner: string }) {
   const { runs } = useTeam();
   const { success, warning, error, info } = useToast();
   const known = useRef(new Map<string, TeamRunStatus>());
@@ -48,14 +50,19 @@ function TeamNews() {
       const before = known.current.get(run.taskId);
       known.current.set(run.taskId, run.status);
       if (!before || before === run.status || isFinished(before)) continue;
-      if (run.status === 'needs_choice') info('Pick a design', `The team is waiting for you: ${run.title}`);
-      else if (run.status === 'failed') error('A task was interrupted', `${run.title}. ${run.error ?? ''}`);
+      const tell = (kind: NotificationKind, show: typeof success, title: string, message: string) => {
+        if (mutedNotifications(owner).includes(kind)) return;
+        show(title, message);
+        addNotification(owner, { title, message, type: kind === 'finished' ? 'task' : 'alert', taskId: run.taskId });
+      };
+      if (run.status === 'needs_choice') tell('decision', info, 'Pick a design', `The team is waiting for you: ${run.title}`);
+      else if (run.status === 'failed') tell('interrupted', error, 'A task was interrupted', `${run.title}. ${run.error ?? ''}`);
       else if (run.status === 'completed') {
-        if (run.verdict === 'issues') warning('Finished, but some tests still fail', run.title);
-        else success(run.verdict === 'passed' ? 'Finished and tested' : 'Finished', run.title);
+        if (run.verdict === 'issues') tell('finished', warning, 'Finished, but some tests still fail', run.title);
+        else tell('finished', success, run.verdict === 'passed' ? 'Finished and tested' : 'Finished', run.title);
       }
     }
-  }, [runs, success, warning, error, info]);
+  }, [owner, runs, success, warning, error, info]);
   return null;
 }
 
@@ -71,12 +78,16 @@ export default function TeamDesk() {
   useEffect(() => {
     if (!isLoading) setTeamOwner(account);
   }, [account, isLoading]);
+  // Brings the choices about notifications to this computer.
+  useEffect(() => {
+    if (account) void getUserSettings(account).catch(() => {});
+  }, [account]);
   useEffect(() => onOpenTeamTask((taskId) => setOpened({ taskId, account })), [account]);
 
   if (WITHOUT_TEAM.includes(pathname)) return null;
   return (
     <>
-      <TeamNews />
+      <TeamNews owner={account ?? 'guest'} />
       <TesterWindow />
       {opened?.account === account && <TaskWindow taskId={opened.taskId} onClose={() => setOpened(null)} />}
     </>

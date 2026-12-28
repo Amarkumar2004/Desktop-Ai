@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { withSignInLength } from '@/lib/auth/rememberMe';
 import type { Database } from '../types/database';
 import { createClient as createSupabaseJsClient } from '@supabase/supabase-js';
 
@@ -27,7 +28,7 @@ export async function createClient() {
       },
       setAll(cookiesToSet) {
         try {
-          cookiesToSet.forEach(({ name, value, options }) =>
+          withSignInLength(cookiesToSet, cookieStore.getAll()).forEach(({ name, value, options }) =>
             cookieStore.set(name, value, options)
           );
         } catch {

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { safeAuthRedirect } from '@/lib/auth/redirect';
+import { rememberSignIn } from '@/lib/auth/rememberMe';
 import { signInWithGoogleOnDesktop } from '@/lib/desktop/googleSignIn';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { useSearchParams } from 'next/navigation';
@@ -69,6 +70,7 @@ function LoginForm() {
 
     setIsLoading(true);
     try {
+      rememberSignIn(rememberMe);
       const res = await login(email.trim(), password);
       if (res.success) {
         window.location.replace(nextUrl);
@@ -92,6 +94,7 @@ function LoginForm() {
 
     setIsLoading(true);
     try {
+      rememberSignIn(rememberMe);
       if (isNativeDesktop()) {
         const controller = new AbortController();
         pendingGoogle.current = controller;
