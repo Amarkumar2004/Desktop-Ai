@@ -51,7 +51,11 @@ export default function AccountMfa() {
       if (result.error) throw result.error;
       setFactors((previous) => previous?.filter((factor) => factor.id !== item.id) ?? null);
     }
-    const result = await supabase.auth.mfa.enroll({ factorType: 'totp', issuer: 'SUSI AI' });
+    // Supabase refuses a second authenticator with the same name, also when both have none.
+    const taken = factors.filter((factor) => factor.status === 'verified').map((factor) => factor.friendly_name);
+    let number = taken.length + 1;
+    while (taken.includes(`Authenticator ${number}`)) number++;
+    const result = await supabase.auth.mfa.enroll({ factorType: 'totp', issuer: 'SUSI AI', friendlyName: `Authenticator ${number}` });
     if (result.error) throw result.error;
     setEnrollment({ id: result.data.id, qr: result.data.totp.qr_code, secret: result.data.totp.secret });
   }

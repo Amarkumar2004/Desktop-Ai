@@ -182,6 +182,27 @@ describe('team engine', () => {
     expect((await engine.files('task-1', guest)).files.find((file) => file.path === 'script.js')?.content).toContain('// corrected');
   });
 
+  it('takes over changed lines, and asks LEX again when they do not fit', async () => {
+    const asked: string[] = [];
+    const line = JS.split('\n')[0];
+    const { engine } = setup({
+      fix: (ask) => {
+        asked.push(ask.prompt);
+        return `=== CHANGE: script.js ===\n<<<<<<< OLD\n${asked.length === 1 ? 'const nowhere = 1;' : line}\n=======\n${line}\n// corrected\n>>>>>>> NEW\n=== END CHANGE ===`;
+      },
+    });
+    const state = await start(engine);
+    const tester = testerWindow(engine, 'task-1', (round, tests) => (round === 1 ? passed(tests).map((check) => ({ ...check, status: 'failed' as const })) : passed(tests)));
+    stops.push(tester.stop);
+    await wait(() => state.status === 'completed');
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).not.toContain('YOUR LAST ANSWER');
+    expect(asked[1]).toContain('- script.js: these lines are not in the file: const nowhere = 1;');
+    expect((await engine.files('task-1', guest)).files.find((file) => file.path === 'script.js')?.content.startsWith(`${line}\n// corrected\n`)).toBe(true);
+    expect(tester.rounds).toEqual([1, 2]);
+    expect(state.verdict).toBe('passed');
+  });
+
   it('corrects its own test when LEX shows that the test is wrong', async () => {
     const asked: { fix: string[]; tests: string[] } = { fix: [], tests: [] };
     const { engine } = setup({

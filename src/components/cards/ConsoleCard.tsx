@@ -334,6 +334,7 @@ export default function ConsoleCard({ logs, onClear, onRunCommand, activePcTask,
             value={inputVal}
             onChange={(e) => setInputVal(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label="Console command"
             placeholder="Type console command or speak..."
             className="w-full bg-transparent font-mono text-[11px] text-stone-800 focus:outline-none placeholder:text-stone-400"
           />

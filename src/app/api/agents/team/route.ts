@@ -54,7 +54,7 @@ const command = z.discriminatedUnion('action', [
       detail: z.string().max(1_200).optional(),
       requirementId: z.string().max(10).optional(),
     })).max(80),
-    screens: z.array(z.object({ name: z.string().max(200), text: z.string().max(2_000) })).max(16).default([]),
+    screens: z.array(z.object({ name: z.string().max(200), text: z.string().max(6_100) })).max(16).default([]),
   }),
 ]);
 

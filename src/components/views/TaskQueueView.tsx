@@ -258,11 +258,13 @@ export default function TaskQueueView({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search tasks"
             placeholder="Search tasks by title, description, category, or agent..."
             className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-stone-50 border border-stone-200/80 focus:bg-white focus:outline-none focus:border-amber-400 text-stone-800 placeholder-stone-400"
           />
           {searchQuery && (
             <button
+              aria-label="Clear the search"
               onClick={() => setSearchQuery('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400 hover:text-stone-700"
             >
@@ -292,6 +294,7 @@ export default function TaskQueueView({
 
           {/* Agent Filter Dropdown */}
           <select
+            aria-label="Agent"
             value={agentFilter}
             onChange={(e) => setAgentFilter(e.target.value)}
             className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-stone-50 border border-stone-200/80 text-stone-700 focus:outline-none focus:border-amber-400"
@@ -305,6 +308,7 @@ export default function TaskQueueView({
 
           {/* Priority Filter */}
           <select
+            aria-label="Priority"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
             className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-stone-50 border border-stone-200/80 text-stone-700 focus:outline-none focus:border-amber-400"

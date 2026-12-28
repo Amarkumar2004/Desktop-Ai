@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { aiProvider } from '@/data/aiProviders';
 import { AiProviderError, streamAiText } from '@/backend/services/aiTextStream';
 import { providersForRequest } from '@/backend/services/providerCredentials';
 import { busyModels } from '@/backend/services/refusals';
@@ -113,6 +114,8 @@ describe('reading an answer while it is written', () => {
 });
 
 describe('choosing a model', () => {
+  const quickModels = aiProvider('google_gemini')?.quick ?? [];
+
   it('moves on to the next model when one is busy, and does not ask it again soon', async () => {
     answers(() => failure(503, 'overloaded'), () => sse([gemini('ok', 'STOP')]), () => sse([gemini('ok', 'STOP')]));
     const ai = createTeamAi(access);
@@ -124,7 +127,7 @@ describe('choosing a model', () => {
   it('waits with a readable reason when every model is busy', async () => {
     vi.useFakeTimers();
     const limit = () => failure(429, 'quota', { 'retry-after': '3' });
-    answers(limit, limit, () => sse([gemini('later', 'STOP')]));
+    answers(...quickModels.map(() => limit), () => sse([gemini('later', 'STOP')]));
     const reasons: string[] = [];
     const reply = createTeamAi(access).text({ ...ask, onWait: (reason) => reasons.push(reason) });
     await vi.advanceTimersByTimeAsync(5_000);
@@ -133,9 +136,9 @@ describe('choosing a model', () => {
   });
 
   it('stops at once when the key is refused by every model', async () => {
-    answers(() => failure(403, 'key disabled'), () => failure(403, 'key disabled'));
+    answers(...quickModels.map(() => () => failure(403, 'key disabled')));
     await expect(createTeamAi(access).text(ask)).rejects.toThrow('key disabled');
-    expect(calls).toHaveLength(2);
+    expect(calls).toEqual(quickModels);
   });
 
   it('says what to do when no provider is connected', async () => {

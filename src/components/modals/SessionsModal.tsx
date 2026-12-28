@@ -2,15 +2,16 @@
 
 import { useState } from 'react';
 import type { useConversationSessions } from '@/lib/hooks/useConversationSessions';
+import Overlay from './Overlay';
 
 type Sessions = ReturnType<typeof useConversationSessions>;
 
 export default function SessionsModal({ data, onClose }: { data: Sessions; onClose: () => void }) {
   const [deleting, setDeleting] = useState<string | null>(null);
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-    <section role="dialog" aria-modal="true" aria-labelledby="sessions-title" className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white p-5 shadow-xl">
+  return <Overlay label="My sessions" onClose={onClose}>
+    <section className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white p-5 shadow-xl">
       <header className="flex items-center justify-between gap-3 border-b pb-3">
-        <h2 id="sessions-title" className="font-bold">My Sessions</h2>
+        <h2 className="font-bold">My Sessions</h2>
         <div className="flex gap-3">
           <button disabled={data.busy} onClick={() => { void data.newSession(); }}>New session</button>
           <button onClick={onClose} aria-label="Close sessions">Close</button>
@@ -46,5 +47,5 @@ export default function SessionsModal({ data, onClose }: { data: Sessions; onClo
         </div>
       </div>
     </section>
-  </div>;
+  </Overlay>;
 }

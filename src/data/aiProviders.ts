@@ -18,8 +18,9 @@ export const AI_PROVIDERS: AiProviderConfig[] = [
     keyPage: 'https://aistudio.google.com/apikey',
     free: 'Free every day, no card needed',
     allFree: true,
-    careful: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
-    quick: ['gemini-3.5-flash-lite', 'gemini-3.6-flash'],
+    // Each model has its own free limit, and Google is often too busy for one of them only.
+    careful: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+    quick: ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite'],
   },
   {
     id: 'freellmapi',

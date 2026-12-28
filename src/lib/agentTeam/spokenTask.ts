@@ -26,6 +26,8 @@ const all = (words: Record<TeamAgentId, string>) => `(?:${Object.values(words).j
 const agent = '(?:agent|एजेंट)';
 const anyone = `(?:${all(names)}|${all(roles)})(?: (?:wale|waale|वाले))?(?: ${agent})?`;
 const named = `(?:${all(names)}(?: ${agent})?|${all(roles)} ${agent})`;
+/** Those that somebody else can be sent to. "SUSI ko bolo gaana chalaye" is meant for SUSI, not for the team. */
+const others = `(?:(?:${names.SPY}|${names.EURO}|${names.LEX})(?: ${agent})?|${all(roles)} ${agent}|team|टीम)`;
 
 const a = '(?:(?:an?|the|one|another|new|small|quick|following|this|some|my) )*';
 const ek = '(?:(?:ek|naya|nayi|new|mera|meri|ye|yeh|is|chhota|एक|नया|नई|न्यू|मेरा|मेरी|ये|यह|इस|छोटा) )*';
@@ -38,12 +40,17 @@ const make = `(?:banao|bana do|banado|bnao|banaiye|bana dijiye|bana dena|likho|l
 const give = `(?:do|de do|dedo|de|dijiye|de dijiye|de dena|dena(?: hai)?|(?:assign|असाइन) ${doIt}`
   + '|दो|दे दो|देदो|दे|दीजिए|दे दीजिए|दे देना|देना(?: है)?)';
 const to = '(?:ko|को)';
+const tell = '(?:(?:ko|se|को|से) (?:bolo|bol do|boldo|boliye|bol dijiye|bol dena|kaho|keh do|kah do|kehdo|kahiye|keh dijiye|keh dena'
+  + '|बोलो|बोल दो|बोलदो|बोलिए|बोल दीजिए|बोल देना|कहो|कह दो|कहदो|कहिए|कह दीजिए|कह देना))';
 const of = '(?:ka|ki|ke|ke liye|wala|का|की|के|के लिए|वाला)';
 const gap = '[\\s,:;.।–-]+';
 const rest = `(?:${gap}(?<text>.+))?$`;
 const more = `(?:${gap}(?<more>.+))?$`;
 const things = '(?:list|manager|management|tracker|planner|board|app|website|tool|reminder|scheduler)';
 const asks = '(?:what|why|how|who|when|where|which|kya|kyu|kyun|kyon|kaise|kaun|kab|kahan|क्या|क्यों|कैसे|कौन|कब|कहाँ|कहां)(?= |$)';
+// "LEX ko bolo ruk jaye", "tell SPY to stop" and "LEX, thank you" are no work for anybody
+const noWork = '(?:mat|nahin?|ruk\\S*|band|chup|stop|wait|pause|cancel|quit|thanks?|thank|shukriya|dhanyava?a?d|shabash|good|great|nice|ok(?:ay)?|h[ie]|hello'
+  + '|मत|नहीं|रुक\\S*|बंद|चुप|स्टॉप|कैंसल|थैंक\\S*|शुक्रिया|धन्यवाद|शाबाश|हेलो|हाय|ओके)(?= |[,.!]|$)';
 
 const forms = [
   // "create a task to …", "new task: …", "create a task for LEX to …"
@@ -56,6 +63,11 @@ const forms = [
   // "LEX ko task do …", "(LEX ke liye) ek task banao …"
   `^(?<who>${anyone}) ${to} ${ek}${work} ${give}${rest}`,
   `^(?:(?<who>${anyone}) (?:${to}|ke liye|के लिए) )?${ek}${task} ${make}${rest}`,
+  // "tell LEX to …", "LEX ko bolo …", "SPY se kaho ki …"
+  `^(?:tell|ask|get) (?:the )?(?<who>${others}) to (?!${noWork})(?<text>.+)$`,
+  `^(?<who>${others}) ${tell}(?:${gap}(?:ki|कि|that))?${gap}(?!${noWork}|${asks})(?<text>.+)$`,
+  // "LEX, ek calculator banao": only with the comma, "LEX kahan hai" is a question
+  `^(?<who>${others})[,:] (?!${noWork}|${asks})(?<text>\\S+ \\S+ .*[^?\\s])$`,
   // "LEX ko … ka task do", "… ka task LEX ko do", "… ka task banao", "… task add karo"
   `^(?<who>${anyone}) (?:${to}|ke liye|के लिए) (?<text>.+?) ${of} ${ek}${work} (?:${give}|${make})${more}`,
   `^(?<text>.+?) ${of} ${ek}${work} (?<who>${anyone}) ${to} ${give}${more}`,

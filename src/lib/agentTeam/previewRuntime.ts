@@ -460,6 +460,9 @@ export const TESTER_RUNTIME = String.raw`
     return step.do + ' ' + (step.target || '') + (step.value ? ' "' + short(step.value, 50) + '"' : '');
   }
 
+  /** The element of the last step that worked. */
+  var used = null;
+
   async function runSteps() {
     for (var index = job.from || 0; index < job.steps.length; index++) {
       var step = job.steps[index];
@@ -468,6 +471,7 @@ export const TESTER_RUNTIME = String.raw`
       susi.send('step', { index: index, text: describe(step) });
       try {
         await (step.expect ? expectations[step.expect](step) : actions[step.do](step));
+        if (step.target) used = first(step.target) || used;
       } catch (error) {
         return { ok: false, step: index, detail: 'Step ' + (index + 1) + ' (' + describe(step) + '): ' + error.message };
       }
@@ -553,8 +557,9 @@ export const TESTER_RUNTIME = String.raw`
   }
 
   // ── What is on the screen at the end ──
-  function screen() {
+  function screen(limit) {
     var lines = [''];
+    var at = 0;
     var add = function (text) { lines[lines.length - 1] += (lines[lines.length - 1] && !/\s$/.test(lines[lines.length - 1]) ? ' ' : '') + text; };
     var line = function () { if (lines[lines.length - 1]) lines.push(''); };
     (function read(node) {
@@ -564,6 +569,7 @@ export const TESTER_RUNTIME = String.raw`
       if (style.display === 'none' || style.visibility === 'hidden') return;
       var block = !/^(inline|contents)/.test(style.display);
       if (block) line();
+      if (node === used) at = lines.length - 1;
       if (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName)) {
         if (!visible(node)) return;
         var label = (node.labels && node.labels[0] ? node.labels[0].innerText : '') || node.getAttribute('aria-label') || node.placeholder || node.id;
@@ -579,7 +585,18 @@ export const TESTER_RUNTIME = String.raw`
       }
       if (block) line();
     })(document.body);
-    return lines.join('\n').trim().slice(0, 1800);
+    if (!lines[lines.length - 1]) lines.pop();
+    if (lines.join('\n').length <= limit) return lines.join('\n');
+    // Only a part of a long page is sent, and the place that was used last is always in it.
+    var from = Math.min(at, lines.length - 1);
+    var to = from;
+    var left = limit - lines[from].length;
+    for (var grew = true; grew;) {
+      grew = false;
+      if (to < lines.length - 1 && lines[to + 1].length < left) { to++; left -= lines[to].length + 1; grew = true; }
+      if (from > 0 && lines[from - 1].length < left) { from--; left -= lines[from].length + 1; grew = true; }
+    }
+    return (from ? '(...)\n' : '') + lines.slice(from, to + 1).join('\n').slice(0, limit) + (to < lines.length - 1 ? '\n(...)' : '');
   }
   // CSS such as "display: flex" silently wins over the hidden attribute.
   function stuck() {
@@ -610,7 +627,7 @@ export const TESTER_RUNTIME = String.raw`
       } catch (error) {
         result = { ok: false, detail: error && error.message ? error.message : String(error) };
       }
-      susi.send('result', { result: result, screen: screen(), stuck: stuck() });
+      susi.send('result', { result: result, screen: screen(job.kind === 'look' ? 6000 : 2400), stuck: stuck() });
     }, job.kind === 'look' ? 500 : 250);
   });
 })();

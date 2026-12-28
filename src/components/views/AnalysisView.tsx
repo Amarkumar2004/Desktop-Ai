@@ -1,11 +1,49 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, CheckCircle2, Clock3, Layers, Users, Zap } from 'lucide-react';
+import { Activity, BarChart3, CheckCircle2, Clock3, Layers, Users } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { getStoredTasks, getTasks } from '@/backend/services/taskService';
 import { getAgents, getStoredAgents } from '@/backend/services/agentService';
 import type { TaskItem, Agent } from '@/types/dashboard';
+import { openTeamTask, useTeam } from '@/lib/agentTeam/client';
+import { Duration, StatusPill } from '@/components/team/look';
+
+/** How long the last tasks of the team took, how they ended and how often the AI was asked. */
+function TeamResults() {
+  const { runs, ready, locked } = useTeam();
+  const done = runs.filter((run) => run.status === 'completed');
+  const passed = done.filter((run) => run.verdict !== 'issues').length;
+
+  return (
+    <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+      <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2"><Clock3 className="w-4 h-4" /> Last work of the team</h2>
+      {locked ? <p className="text-xs text-stone-500">Sign in to see the work of the agent team.</p>
+        : !ready ? <p className="text-xs text-stone-500">Loading…</p>
+        : !runs.length ? <p className="text-xs text-stone-500">The team has not worked on a task yet. Give it one on the Code page.</p>
+        : (
+          <>
+            <ul className="divide-y divide-stone-100">
+              {runs.slice(0, 6).map((run) => (
+                <li key={run.taskId}>
+                  <button onClick={() => openTeamTask(run.taskId)} className="group flex w-full items-center justify-between gap-3 py-2.5 text-left text-xs">
+                    <span className="min-w-0">
+                      <strong className="block truncate group-hover:underline">{run.title}</strong>
+                      <span className="text-stone-500">
+                        <Duration from={run.startedAt} to={run.finishedAt} />, {run.aiCalls} {run.aiCalls === 1 ? 'AI answer' : 'AI answers'}
+                      </span>
+                    </span>
+                    <StatusPill run={run} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {done.length > 0 && <p className="border-t border-stone-100 pt-2 text-[11px] text-stone-500">{passed} of {done.length} finished {done.length === 1 ? 'task has' : 'tasks have'} no failed check.</p>}
+          </>
+        )}
+    </section>
+  );
+}
 
 interface AnalysisViewProps {
   onNavigateToDashboard?: () => void;
@@ -75,7 +113,7 @@ export default function AnalysisView({
           <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center"><BarChart3 className="w-5 h-5" /></div>
           <div>
             <h1 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">Workforce Analysis & Telemetry</h1>
-            <p className="text-xs text-stone-500">Metrics calculated from persisted task and agent records. Unsupported metrics are not fabricated.</p>
+            <p className="text-xs text-stone-500">Counted from your saved tasks and the four agents.</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -124,12 +162,7 @@ export default function AnalysisView({
           ) : <p className="text-xs text-stone-500">No agent records are available from the configured data source.</p>}
         </section>
 
-        <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2"><Zap className="w-4 h-4" /> Provider utilization</h2>
-          <p className="text-sm font-semibold text-stone-700">Unavailable</p>
-          <p className="text-xs text-stone-500">The application does not currently expose a verified provider-usage ledger with token counts. Provider percentages and token totals are intentionally hidden until real usage events are recorded.</p>
-          <div className="pt-2 border-t border-stone-100 flex items-center gap-2 text-[11px] text-stone-400"><Clock3 className="w-3.5 h-3.5" /> Execution duration and uptime analytics: Insufficient data</div>
-        </section>
+        <TeamResults />
       </div>
     </div>
   );

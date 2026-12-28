@@ -5,7 +5,7 @@ import {
 } from '@/lib/agentTeam/types';
 import { checkProjectFiles } from './projectChecks';
 import {
-  MAX_FILE_CHARS, cleanProjectPath, fileType, looksCutOff, parseFileBlocks, parseSingleFile, runsInBrowser,
+  MAX_FILE_CHARS, cleanProjectPath, fileType, looksCutOff, parseSingleFile, readCorrection, runsInBrowser,
 } from './projectFiles';
 import { readablePalette } from './readableColors';
 import type { RunBoard } from './runBoard';
@@ -385,29 +385,34 @@ export async function fix(ctx: PhaseContext, job: FixJob, phase: TeamPhaseId): P
   };
   busy(label, startAt);
   board.log('LEX', 'request' in job ? label : `${label}: ${job.problems.map((check) => `${check.title}: ${check.detail ?? 'did not work.'}`).join(' / ')}`);
-  const reply = await ctx.ai.text({
-    ...fixPrompt(brief, asFiles(ctx.files), job), signal: ctx.signal, careful: true, temperature: 0.2,
-    onWait: (wait) => busy(wait, 0),
-    onText: (text) => busy(`${label} (${(text.length / 1024).toFixed(1)} KB)`, Math.min(90, startAt + text.length / 400)),
-  });
-  const parsed = parseFileBlocks(reply.text, brief.deliverable);
-  const changed = parsed.files.filter(({ path, content }) => {
-    const before = ctx.files.get(path);
-    // An answer that lost most of a file would break what already works.
-    return !(reply.truncated && parsed.unfinished.includes(path)) && !looksCutOff(path, content) && content !== before
-      && (!before || content.length > before.length * 0.45);
-  });
-  for (const { path, content } of changed) listFile(ctx, path, runsInBrowser(brief.deliverable) ? withHiddenRule(path, content) : content);
-  const objections = 'request' in job ? new Map<string, string>() : wrongTests(reply.text);
+  const changed = new Set<string>();
+  const objections = new Map<string, string>();
+  let missed: string[] | null = null;
+  // An answer that does not fit the files gets a second chance.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const reply = await ctx.ai.text({
+      ...fixPrompt(brief, asFiles(ctx.files), job, missed), signal: ctx.signal, careful: true, temperature: 0.2,
+      onWait: (wait) => busy(wait, 0),
+      onText: (text) => busy(`${label} (${(text.length / 1024).toFixed(1)} KB)`, Math.min(90, startAt + text.length / 200)),
+    });
+    const correction = readCorrection(reply.text, ctx.files, brief.deliverable, reply.truncated);
+    for (const { path, content } of correction.files) {
+      listFile(ctx, path, runsInBrowser(brief.deliverable) ? withHiddenRule(path, content) : content);
+      changed.add(path);
+    }
+    if (!('request' in job)) for (const [id, reason] of wrongTests(reply.text)) objections.set(id, reason);
+    if (!correction.missed.length && (changed.size || objections.size)) break;
+    missed = correction.missed;
+  }
   const outcome = [
-    changed.length ? `Changed ${changed.map((file) => file.path).join(', ')}` : '',
+    changed.size ? `Changed ${[...changed].join(', ')}` : '',
     ...[...objections].map(([id, reason]) => `The test for ${id} is wrong: ${reason}`),
   ].filter(Boolean).join('. ') || 'Found nothing to change';
   board.log('LEX', outcome);
   if (phase !== 'build') board.setAgent('LEX', { status: 'done', activity: outcome, progress: 100 });
   board.changed(true);
-  if (changed.length) await ctx.saveFiles();
-  return { changed: changed.map((file) => file.path), objections };
+  if (changed.size) await ctx.saveFiles();
+  return { changed: [...changed], objections };
 }
 
 // ── Test ───────────────────────────────────────────────

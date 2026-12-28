@@ -8,6 +8,7 @@ import Toggle from '@/components/account/ui/Toggle';
 import { LIVE_VOICES, isLiveVoice, type LiveVoiceName } from '@/lib/voice/live/shared';
 import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 import { VOICE_LANGUAGES, type VoiceLang } from '@/types/realtimeVoice';
+import Overlay from './Overlay';
 
 export const STATUS_SECONDS = [2, 5, 15];
 
@@ -46,8 +47,8 @@ export default function SettingsModal({ isOpen, onClose, voice, statusSeconds, o
   const talking = isTalking(voice);
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div role="dialog" aria-modal="true" aria-label="System preferences" className="flex max-h-full w-full max-w-md flex-col rounded-2xl border border-stone-200 bg-white shadow-2xl">
+    <Overlay label="System preferences" onClose={onClose}>
+      <div className="flex max-h-full w-full max-w-md flex-col rounded-2xl border border-stone-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-100 p-5 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-amber-100/80 border border-amber-200/80 flex items-center justify-center text-amber-800">
@@ -124,6 +125,6 @@ export default function SettingsModal({ isOpen, onClose, voice, statusSeconds, o
           </Link>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

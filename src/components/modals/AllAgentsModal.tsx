@@ -5,6 +5,7 @@ import { X, Users } from 'lucide-react';
 import { Agent } from '@/types/dashboard';
 import AgentAvatar from '@/components/common/AgentAvatar';
 import { ROOMS_DATA } from '@/data/initialData';
+import Overlay from './Overlay';
 
 interface AllAgentsModalProps {
   isOpen: boolean;
@@ -22,7 +23,7 @@ export default function AllAgentsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <Overlay label="All agents" onClose={onClose}>
       <div className="bg-white w-full max-w-2xl rounded-2xl border border-stone-200 shadow-2xl p-5 space-y-4 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-stone-100">
@@ -95,6 +96,6 @@ export default function AllAgentsModal({
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

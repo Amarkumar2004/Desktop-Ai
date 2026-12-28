@@ -25,7 +25,8 @@ export interface TeamAi {
   json<T>(ask: TeamAsk, schema: z.ZodType<T>): Promise<T>;
 }
 
-const MAX_WAIT_MS = 180_000;
+/** Free AI services are often overloaded for some minutes. The user sees the waiting and can stop it. */
+const MAX_WAIT_MS = 600_000;
 const MAX_PARALLEL_CALLS = 4;
 
 let openCalls = 0;
