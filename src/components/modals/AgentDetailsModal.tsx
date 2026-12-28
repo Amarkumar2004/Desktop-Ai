@@ -6,6 +6,7 @@ import type { Agent, TaskItem } from '@/types/dashboard';
 import AgentAvatar from '@/components/common/AgentAvatar';
 import { AgentWork } from '@/components/team/TaskTeam';
 import { isTeamAgentId } from '@/lib/agentTeam/types';
+import Overlay from './Overlay';
 
 interface AgentDetailsModalProps {
   agent: Agent | null;
@@ -21,7 +22,7 @@ export default function AgentDetailsModal({ agent, tasks, onClose }: AgentDetail
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <Overlay label={`Agent ${agent.name}`} onClose={onClose}>
       <div className="bg-white w-full max-w-md rounded-2xl border border-stone-200 shadow-2xl p-5 space-y-4 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-stone-100">
@@ -69,6 +70,6 @@ export default function AgentDetailsModal({ agent, tasks, onClose }: AgentDetail
           Close Inspector
         </button>
       </div>
-    </div>
+    </Overlay>
   );
 }

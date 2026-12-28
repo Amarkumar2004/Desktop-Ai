@@ -82,3 +82,71 @@ export function looksCutOff(path: string, content: string): boolean {
   if (type === 'css') return (end.match(/\{/g)?.length ?? 0) > (end.match(/\}/g)?.length ?? 0);
   return false;
 }
+
+const CHANGE = /^[ \t]*=== ?CHANGE: ?(.+?) ?===[ \t]*\r?\n([\s\S]*?)(?=^[ \t]*=== ?(?:END CHANGE|CHANGE:|FILE:)|$(?![\s\S]))/gm;
+const PAIR = /^[ \t]*<{5,9} ?\w*[ \t]*\r?\n([\s\S]*?)^[ \t]*={5,9}[ \t]*\r?\n([\s\S]*?)^[ \t]*>{5,9} ?\w*[ \t]*$/gm;
+
+const indentOf = (line: string) => line.slice(0, line.length - line.trimStart().length);
+
+/** The lines of one half of a change, without empty lines and code fences around them. */
+function linesOf(part: string): string[] {
+  const lines = part.replace(/\r/g, '').split('\n');
+  const idle = (line: string | undefined) => line !== undefined && (!line.trim() || /^\s*```[\w+#.-]*\s*$/.test(line));
+  while (idle(lines[0])) lines.shift();
+  while (idle(lines.at(-1))) lines.pop();
+  return lines;
+}
+
+/** Replaces lines that a model copied from the file, also when it lost their indentation. Says why when it cannot. */
+export function replaceLines(content: string, before: string, after: string): { content: string } | { problem: string } {
+  const lines = content.replace(/\r/g, '').split('\n');
+  const [old, fresh] = [linesOf(before), linesOf(after)];
+  if (!old.length) return { problem: 'the old lines are missing' };
+  const fits = (same: (a: string, b: string) => boolean) => lines.flatMap((_, start) => (
+    start + old.length <= lines.length && old.every((line, index) => same(line, lines[start + index])) ? [start] : []));
+  let places = fits((a, b) => a.trimEnd() === b.trimEnd());
+  if (!places.length) places = fits((a, b) => a.trim() === b.trim());
+  if (places.length !== 1) return { problem: places.length ? `these lines are in the file ${places.length} times` : 'these lines are not in the file' };
+  const [start] = places;
+  const [real, copied] = [indentOf(lines[start]), indentOf(old[0])];
+  const lost = real.startsWith(copied) ? real.slice(copied.length) : '';
+  lines.splice(start, old.length, ...fresh.map((line) => (line.trim() ? lost + line : line)));
+  return { content: lines.join('\n') };
+}
+
+export interface Correction {
+  files: ProjectFile[];
+  /** Parts of the answer that could not be used, in words for the model that wrote it. */
+  missed: string[];
+}
+
+/** Reads the corrections of LEX: changed lines of the files that exist, or complete files. */
+export function readCorrection(text: string, current: ReadonlyMap<string, string>, deliverable: TeamDeliverable | null, truncated = false): Correction {
+  const files = new Map<string, string>();
+  const missed: string[] = [];
+  const whole = parseFileBlocks(text, deliverable);
+  for (const { path, content } of whole.files) {
+    const before = current.get(path);
+    // An answer that lost most of a file would break what already works.
+    if ((truncated && whole.unfinished.includes(path)) || looksCutOff(path, content) || (before && content.length <= before.length * 0.45)) missed.push(`${path}: the file was not complete`);
+    else files.set(path, content);
+  }
+  for (const [, name, body] of text.matchAll(CHANGE)) {
+    const path = cleanProjectPath(name, deliverable);
+    let content = path ? files.get(path) ?? current.get(path) : undefined;
+    if (!path || content === undefined) {
+      missed.push(`${name.slice(0, 80)}: there is no such file`);
+      continue;
+    }
+    const pairs = [...body.matchAll(PAIR)];
+    if (pairs.length < (body.match(/^[ \t]*<{5,9}/gm)?.length ?? 0) || !pairs.length) missed.push(`${path}: a change without its end`);
+    for (const [, before, after] of pairs) {
+      const result = replaceLines(content, before, after);
+      if ('content' in result) content = result.content;
+      else missed.push(`${path}: ${result.problem}: ${linesOf(before).slice(0, 3).join(' ').replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+    }
+    if (looksCutOff(path, content)) missed.push(`${path}: the file is not complete after your changes`);
+    else files.set(path, content);
+  }
+  return { files: [...files].flatMap(([path, content]) => (content === current.get(path) ? [] : [{ path, content }])), missed };
+}

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { Database, X, Search, Loader2, RefreshCw } from 'lucide-react';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
+import Overlay from './Overlay';
 
 interface MemoryModalProps {
   isOpen: boolean;
@@ -85,7 +86,7 @@ export default function MemoryModal({ isOpen, onClose }: MemoryModalProps) {
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/40 backdrop-blur-xs animate-in fade-in duration-150">
+    <Overlay label="Memory of the agents" onClose={onClose}>
       <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-stone-200/80 p-5 space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-stone-100">
@@ -211,6 +212,6 @@ export default function MemoryModal({ isOpen, onClose }: MemoryModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 }

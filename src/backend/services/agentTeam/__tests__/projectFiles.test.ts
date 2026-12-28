@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectFile } from '@/lib/agentTeam/types';
 import { checkProjectFiles } from '../projectChecks';
-import { cleanProjectPath, looksCutOff, parseFileBlocks, parseSingleFile } from '../projectFiles';
+import { cleanProjectPath, looksCutOff, parseFileBlocks, parseSingleFile, readCorrection } from '../projectFiles';
 import { joinParts, tidyBlueprint, unknownTargets } from '../teamPhases';
 
 const page = (body: string, head = '') => `<!DOCTYPE html>\n<html lang="en"><head><meta name="viewport" content="width=device-width"><title>Shop</title><link rel="stylesheet" href="styles.css"><script src="script.js" defer></script>${head}</head><body>${body}</body></html>\n`;
@@ -10,6 +10,44 @@ const project = (html: string, js = 'document.getElementById("go").focus();', cs
 ];
 const failed = (files: ProjectFile[], studiedText?: string[]) => checkProjectFiles(files, { deliverable: 'website', studiedText })
   .filter((check) => check.status === 'failed').map((check) => check.id);
+
+describe('corrections by the AI', () => {
+  const css = '.card {\n  color: gray;\n  width: 480px;\n}\n.note {\n  color: gray;\n}\n';
+  const html = page('<main>\n    <ul>\n      <li>One</li>\n      <li>Two</li>\n    </ul>\n  </main>');
+  const files = new Map([['styles.css', css], ['index.html', html]]);
+  const change = (path: string, ...pairs: Array<[string, string]>) => `=== CHANGE: ${path} ===\n${pairs.map(([before, after]) => `<<<<<<< OLD\n${before}\n=======\n${after}\n>>>>>>> NEW`).join('\n')}\n=== END CHANGE ===`;
+
+  it('replaces only the lines that change, in several places', () => {
+    const { files: changed, missed } = readCorrection(`Here:\n${change('styles.css', ['  width: 480px;', '  max-width: 100%;'], ['.note {\n  color: gray;', '.note {\n  color: #444;'])}`, files, 'website');
+    expect(missed).toEqual([]);
+    expect(changed).toEqual([{ path: 'styles.css', content: '.card {\n  color: gray;\n  max-width: 100%;\n}\n.note {\n  color: #444;\n}\n' }]);
+  });
+
+  it('gives lines their indentation back when the model lost it', () => {
+    const { files: [changed] } = readCorrection(change('index.html', ['<li>Two</li>\n</ul>', '<li>Two</li>\n<li>Three</li>\n</ul>']), files, 'website');
+    expect(changed.content).toContain('\n      <li>One</li>\n      <li>Two</li>\n      <li>Three</li>\n');
+  });
+
+  it('says what it could not use, and keeps the rest', () => {
+    const { files: changed, missed } = readCorrection([
+      change('styles.css', ['  color: gray;', '  color: black;'], ['  height: 3px;', '  height: 4px;'], ['  width: 480px;', '  width: 100%;']),
+      change('other.css', ['a', 'b']), '=== CHANGE: index.html ===\n<<<<<<< OLD\n<li>One</li>\n=======\n<li>1',
+    ].join('\n'), files, 'website');
+    expect(changed.map((file) => file.path)).toEqual(['styles.css']);
+    expect(changed[0].content).toContain('  width: 100%;');
+    expect(missed).toEqual([
+      'styles.css: these lines are in the file 2 times: color: gray;', 'styles.css: these lines are not in the file: height: 3px;',
+      'other.css: there is no such file', 'index.html: a change without its end',
+    ]);
+  });
+
+  it('takes complete files too, but never one that lost most of its content', () => {
+    const whole = readCorrection(`=== FILE: styles.css ===\n${css}.new { color: red; }\n=== END FILE ===\n=== FILE: about.html ===\n${html}\n=== END FILE ===`, files, 'website');
+    expect(whole).toMatchObject({ files: [{ path: 'styles.css' }, { path: 'about.html' }], missed: [] });
+    expect(readCorrection('=== FILE: styles.css ===\n.card { width: 100%; }\n=== END FILE ===', files, 'website')).toEqual({ files: [], missed: ['styles.css: the file was not complete'] });
+    expect(readCorrection('Nothing to do.', files, 'website')).toEqual({ files: [], missed: [] });
+  });
+});
 
 describe('files written by the AI', () => {
   it('keeps every file inside the project', () => {

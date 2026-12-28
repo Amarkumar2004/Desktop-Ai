@@ -221,8 +221,8 @@ export interface TeamRunSnapshot {
 export type TeamRunSummary = Pick<
   TeamRunSnapshot,
   | 'taskId' | 'runId' | 'title' | 'assignedAgent' | 'deliverable' | 'status' | 'progress' | 'phases'
-  | 'agents' | 'helpers' | 'verdict' | 'handoff' | 'browserJob' | 'fileVersion' | 'error'
-  | 'createdAt' | 'updatedAt' | 'finishedAt'
+  | 'agents' | 'helpers' | 'verdict' | 'handoff' | 'browserJob' | 'fileVersion' | 'aiCalls' | 'error'
+  | 'createdAt' | 'startedAt' | 'updatedAt' | 'finishedAt'
 >;
 
 /** One agent as Agent Town shows it. */
@@ -289,8 +289,10 @@ export function summarizeRun(run: TeamRunSnapshot): TeamRunSummary {
     handoff: run.handoff,
     browserJob: run.browserJob,
     fileVersion: run.fileVersion,
+    aiCalls: run.aiCalls,
     error: run.error,
     createdAt: run.createdAt,
+    startedAt: run.startedAt,
     updatedAt: run.updatedAt,
     finishedAt: run.finishedAt,
   };

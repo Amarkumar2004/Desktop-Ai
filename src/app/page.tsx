@@ -63,6 +63,7 @@ import { parseSpokenTask } from '@/lib/agentTeam/spokenTask';
 import { isFinished, isTeamAgentId, taskDescription, titleFromPrompt } from '@/lib/agentTeam/types';
 import NotificationsModal from '@/components/modals/NotificationsModal';
 import AnalyticsModal from '@/components/modals/AnalyticsModal';
+import Overlay from '@/components/modals/Overlay';
 import MemoryModal from '@/components/modals/MemoryModal';
 import SettingsModal, { STATUS_SECONDS } from '@/components/modals/SettingsModal';
 import DiagnosticsModal from '@/components/modals/DiagnosticsModal';
@@ -151,6 +152,8 @@ function DashboardContent() {
   const [uptimeStr, setUptimeStr] = useState('--');
   const [ramDetails, setRamDetails] = useState<{ used: number; total: number } | null>(null);
   const [vramDetails, setVramDetails] = useState<{ used: number; total: number } | null>(null);
+  // A PC without an NVIDIA card reports zero for everything about it.
+  const gpuAvailable = telemetryAvailable && ((vramDetails?.total ?? 0) > 0 || gpuTemp > 0);
 
   // Country-Aware Global News Monitoring
   const {
@@ -713,13 +716,13 @@ function DashboardContent() {
       reply = `${ts} [RESULT] Console is responding.`;
     } else if (lower === 'analytics' || lower === 'telemetry') {
       setIsAnalyticsModalOpen(true);
-      reply = `${ts} [RESULT] Opened fleet analytics telemetry modal.`;
+      reply = `${ts} [RESULT] Opened the numbers of this PC.`;
     } else if (lower === 'memory' || lower === 'rag') {
       setIsMemoryModalOpen(true);
-      reply = `${ts} [RESULT] Opened vector memory & neural embeddings modal.`;
+      reply = `${ts} [RESULT] Opened the memory of the agents.`;
     } else if (lower === 'diagnostics') {
       setIsDiagnosticsModalOpen(true);
-      reply = `${ts} [RESULT] Initiated security & fleet health diagnostic probe.`;
+      reply = `${ts} [RESULT] Started the checks.`;
     } else {
       setConsoleLogs((lines) => [...lines, `${ts} [COMMAND] ${cmd}`]);
       const logReply = (tag: string, message: string) =>
@@ -1112,7 +1115,7 @@ function DashboardContent() {
                         <span className="text-stone-500 group-hover:text-purple-800 font-medium flex items-center gap-1.5 transition-colors">
                           <Zap className="w-3.5 h-3.5 text-purple-500" /> GPU Load
                         </span>
-                        <span className="font-bold text-purple-700 font-mono">{telemetryAvailable ? `${gpuUsage}%` : '—'}</span>
+                        <span className="font-bold text-purple-700 font-mono">{gpuAvailable ? `${gpuUsage}%` : '—'}</span>
                       </div>
                       <div className="w-full h-1.5 bg-purple-50 rounded-full overflow-hidden">
                         <div
@@ -1131,7 +1134,7 @@ function DashboardContent() {
                         <span className="text-stone-500 font-medium flex items-center gap-1">
                           <Layers className="w-3 h-3 text-indigo-500" /> VRAM
                         </span>
-                        <span className="font-bold text-indigo-700 font-mono">{vramUsage}%</span>
+                        <span className="font-bold text-indigo-700 font-mono">{gpuAvailable ? `${vramUsage}%` : '—'}</span>
                       </div>
                       <div
                         onClick={() => setIsAnalyticsModalOpen(true)}
@@ -1140,7 +1143,7 @@ function DashboardContent() {
                         <span className="text-stone-500 font-medium flex items-center gap-1">
                           <Thermometer className="w-3 h-3 text-rose-500" /> Temp
                         </span>
-                        <span className="font-bold text-rose-600 font-mono">{gpuTemp}°C</span>
+                        <span className="font-bold text-rose-600 font-mono">{gpuAvailable ? `${gpuTemp}°C` : '—'}</span>
                       </div>
                     </div>
                   </div>
@@ -1582,12 +1585,13 @@ function DashboardContent() {
 
       {/* CREATE NEW TASK MODAL */}
       {isNewTaskModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-2xl border border-stone-100 shadow-2xl p-5 space-y-4">
+        <Overlay label="Create a new task" onClose={() => setIsNewTaskModalOpen(false)}>
+          <div className="bg-white w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-stone-100 shadow-2xl p-5 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-stone-100">
               <h3 className="text-sm font-bold text-stone-900">Create New Fleet Task</h3>
               <button
                 onClick={() => setIsNewTaskModalOpen(false)}
+                aria-label="Close"
                 className="p-1 rounded-lg text-stone-400 hover:text-stone-700"
               >
                 <X className="w-4 h-4" />
@@ -1602,10 +1606,12 @@ function DashboardContent() {
               className="space-y-3 text-xs"
             >
               <div>
-                <label className="block font-semibold text-stone-700 mb-1">Task Title</label>
+                <label htmlFor="new-task-title" className="block font-semibold text-stone-700 mb-1">Task Title</label>
                 <input
+                  id="new-task-title"
                   type="text"
                   required
+                  autoFocus
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
                   placeholder="e.g. Website for my bakery"
@@ -1682,7 +1688,7 @@ function DashboardContent() {
               </div>
             </form>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* ALL AGENTS MODAL */}
@@ -1736,6 +1742,9 @@ function DashboardContent() {
       <AnalyticsModal
         isOpen={isAnalyticsModalOpen}
         onClose={() => setIsAnalyticsModalOpen(false)}
+        available={telemetryAvailable}
+        gpuAvailable={gpuAvailable}
+        seconds={statusSeconds}
         metrics={{
           cpu: cpuUsage,
           memory: memoryUsage,

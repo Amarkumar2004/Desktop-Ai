@@ -135,7 +135,7 @@ export default function ForgotPasswordForm({ invalidLink }: { invalidLink: boole
               onClick={handleResend}
               leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
             >
-              ReSend recovery email
+              Resend recovery email
             </Button>
 
             <Link

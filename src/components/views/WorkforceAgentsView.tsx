@@ -227,11 +227,13 @@ export default function WorkforceAgentsView({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search agents"
             placeholder="Search agents by name, specialty, current task, or station..."
             className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs bg-stone-50 border border-stone-200/80 focus:bg-white focus:outline-none focus:border-amber-400 text-stone-800 placeholder-stone-400"
           />
           {searchQuery && (
             <button
+              aria-label="Clear the search"
               onClick={() => setSearchQuery('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400 hover:text-stone-700"
             >
@@ -261,6 +263,7 @@ export default function WorkforceAgentsView({
 
           {/* Station dropdown */}
           <select
+            aria-label="Station"
             value={selectedStation}
             onChange={(e) => setSelectedStation(e.target.value)}
             className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-stone-50 border border-stone-200/80 text-stone-700 focus:outline-none focus:border-amber-400"

@@ -10,6 +10,7 @@ import { NotificationItem } from '@/types/dashboard';
 import type { GlobalNewsArticle } from '@/app/api/news/route';
 import { formatTimeAgo } from '@/lib/countryDetection';
 import { BookmarkRecord } from '@/lib/hooks/useNewsUserPrefs';
+import Overlay from './Overlay';
 
 export type NewsFilterTab = 'all' | 'unread' | 'read' | 'deleted' | 'saved';
 
@@ -244,13 +245,9 @@ export default function NotificationsModal({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
-      onClick={onClose}
-    >
+    <Overlay label="Notifications and news" onClose={onClose}>
       <div
         className="bg-white w-full max-w-lg rounded-2xl border border-stone-200 shadow-2xl p-5 space-y-4 overflow-hidden flex flex-col max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* ── Modal-level Tab: Notifications | Global News ── */}
         <div className="flex items-center justify-between pb-3 border-b border-stone-100 shrink-0">
@@ -713,6 +710,6 @@ export default function NotificationsModal({
           </div>
         )}
       </div>
-    </div>
+    </Overlay>
   );
 }

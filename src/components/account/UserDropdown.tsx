@@ -85,7 +85,7 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
           <span className="text-xs font-bold text-stone-800 group-hover:text-stone-950">
             {displayName}
           </span>
-          <span className="text-[10px] font-medium text-stone-500">
+          <span className="text-[10px] font-medium capitalize text-stone-500">
             {displayRole}
           </span>
         </div>
@@ -115,7 +115,7 @@ export default function UserDropdown({ onOpenNotifications, className = '' }: Us
                 <p className="text-[11px] text-stone-500 truncate">{displayEmail}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200/60">
+                  <span className="text-[10px] font-medium capitalize text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200/60">
                     {displayRole}
                   </span>
                 </div>
