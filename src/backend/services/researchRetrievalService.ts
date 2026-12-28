@@ -166,7 +166,8 @@ export class ResearchRetrievalService {
       if (!source.url || !source.title) continue;
       if (!unique.has(source.url)) unique.set(source.url, source);
     }
-    const finalSources = [...unique.values()].slice(0, maxResults);
+    // Some projects put a whole book into their description. That would use up the limit of a free AI service.
+    const finalSources = [...unique.values()].slice(0, maxResults).map((source) => ({ ...source, snippet: source.snippet.slice(0, 1_500) }));
 
     if (finalSources.length) {
       return {

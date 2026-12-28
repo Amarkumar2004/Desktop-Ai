@@ -84,7 +84,28 @@ export function looksCutOff(path: string, content: string): boolean {
 }
 
 const CHANGE = /^[ \t]*=== ?CHANGE: ?(.+?) ?===[ \t]*\r?\n([\s\S]*?)(?=^[ \t]*=== ?(?:END CHANGE|CHANGE:|FILE:)|$(?![\s\S]))/gm;
-const PAIR = /^[ \t]*<{5,9} ?\w*[ \t]*\r?\n([\s\S]*?)^[ \t]*={5,9}[ \t]*\r?\n([\s\S]*?)^[ \t]*>{5,9} ?\w*[ \t]*$/gm;
+
+/** Reads the pairs of old and new lines. Small models garble the marker lines, so the signs at their start are enough. */
+function pairsOf(body: string, closed: boolean): { pairs: Array<{ before: string; after: string }>; open: boolean } {
+  const pairs: Array<{ before: string; after: string }> = [];
+  let open = false;
+  let before: string[] | null = null;
+  let after: string[] | null = null;
+  const close = () => {
+    if (before && after) pairs.push({ before: before.join('\n'), after: after.join('\n') });
+    else if (before?.some((line) => line.trim())) open = true;
+    before = null;
+    after = null;
+  };
+  for (const line of body.split(/\r?\n/)) {
+    if (/^\s*<{4,}/.test(line)) { close(); before = []; }
+    else if (/^\s*>{4,}/.test(line)) close();
+    else if (before && !after && /^\s*={5,9}\s*$/.test(line)) after = [];
+    else (after ?? before)?.push(line);
+  }
+  if (closed) close();
+  return { pairs, open: open || before !== null };
+}
 
 const indentOf = (line: string) => line.slice(0, line.length - line.trimStart().length);
 
@@ -114,38 +135,41 @@ export function replaceLines(content: string, before: string, after: string): { 
   return { content: lines.join('\n') };
 }
 
+export interface MissedChange { path: string; problem: string }
+
 export interface Correction {
   files: ProjectFile[];
   /** Parts of the answer that could not be used, in words for the model that wrote it. */
-  missed: string[];
+  missed: MissedChange[];
 }
 
 /** Reads the corrections of LEX: changed lines of the files that exist, or complete files. */
 export function readCorrection(text: string, current: ReadonlyMap<string, string>, deliverable: TeamDeliverable | null, truncated = false): Correction {
   const files = new Map<string, string>();
-  const missed: string[] = [];
+  const missed: MissedChange[] = [];
   const whole = parseFileBlocks(text, deliverable);
   for (const { path, content } of whole.files) {
     const before = current.get(path);
     // An answer that lost most of a file would break what already works.
-    if ((truncated && whole.unfinished.includes(path)) || looksCutOff(path, content) || (before && content.length <= before.length * 0.45)) missed.push(`${path}: the file was not complete`);
+    if ((truncated && whole.unfinished.includes(path)) || looksCutOff(path, content) || (before && content.length <= before.length * 0.45)) missed.push({ path, problem: 'the file was not complete' });
     else files.set(path, content);
   }
-  for (const [, name, body] of text.matchAll(CHANGE)) {
+  for (const match of text.matchAll(CHANGE)) {
+    const [block, name, body] = match;
     const path = cleanProjectPath(name, deliverable);
     let content = path ? files.get(path) ?? current.get(path) : undefined;
     if (!path || content === undefined) {
-      missed.push(`${name.slice(0, 80)}: there is no such file`);
+      missed.push({ path: name.slice(0, 80), problem: 'there is no such file' });
       continue;
     }
-    const pairs = [...body.matchAll(PAIR)];
-    if (pairs.length < (body.match(/^[ \t]*<{5,9}/gm)?.length ?? 0) || !pairs.length) missed.push(`${path}: a change without its end`);
-    for (const [, before, after] of pairs) {
+    const { pairs, open } = pairsOf(body, /^[ \t]*=== ?END CHANGE/.test(text.slice(match.index + block.length)));
+    if (open || !pairs.length) missed.push({ path, problem: 'a change without its end' });
+    for (const { before, after } of pairs) {
       const result = replaceLines(content, before, after);
       if ('content' in result) content = result.content;
-      else missed.push(`${path}: ${result.problem}: ${linesOf(before).slice(0, 3).join(' ').replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+      else missed.push({ path, problem: `${result.problem}: ${linesOf(before).slice(0, 3).join(' ').replace(/\s+/g, ' ').trim().slice(0, 160)}` });
     }
-    if (looksCutOff(path, content)) missed.push(`${path}: the file is not complete after your changes`);
+    if (looksCutOff(path, content)) missed.push({ path, problem: 'the file is not complete after your changes' });
     else files.set(path, content);
   }
   return { files: [...files].flatMap(([path, content]) => (content === current.get(path) ? [] : [{ path, content }])), missed };

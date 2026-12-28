@@ -4,7 +4,7 @@ import type {
   BrowserStep, BrowserTest, DesignOption, ProjectFile, TeamCheck, TeamDeliverable, TeamFinding, TeamRequirement, TestScreen,
 } from '@/lib/agentTeam/types';
 import type { PageOutline } from './pageReader';
-import { fileType, runsInBrowser } from './projectFiles';
+import { fileType, runsInBrowser, type MissedChange } from './projectFiles';
 
 // Models often run a little long. Shorten instead of throwing the whole answer away.
 const text = (max: number) => z.preprocess((value) => (typeof value === 'string' ? value.trim().slice(0, max) : value), z.string().min(1));
@@ -371,13 +371,13 @@ const testList = (tests: BrowserTest[]) => tests.map((test) => `${test.requireme
 export type FixJob = { request: string } | { problems: TeamCheck[]; tests: BrowserTest[] };
 
 function fixTask(job: FixJob): string {
-  if ('request' in job) return `THE USER ASKS FOR THIS CHANGE\n${job.request}\n\nMake this change completely, in every file it touches.`;
+  if ('request' in job) return `THE USER ASKS FOR THIS CHANGE\n${job.request}\n\nMake this change completely, in every file it touches. Keep everything else as it is.`;
   const failed = job.tests.filter((test) => job.problems.some((check) => check.requirementId === test.requirementId));
   const passed = job.tests.filter((test) => !failed.includes(test));
   return `SUSI USED THE PROJECT AND FOUND THESE PROBLEMS
 ${describeProblems(job.problems)}
 ${failed.length ? `\nTHE TESTS THAT FAILED. Each starts on a freshly opened page with nothing saved.\n${testList(failed)}\n` : ''}${passed.length ? `\nTHESE TESTS PASS AND MUST KEEP PASSING\n${testList(passed)}\n` : ''}
-Find the cause of each problem and fix it in the code. Do not remove a feature to make a problem disappear.${failed.length ? `
+Find the cause of each problem and fix it in the code. Do not remove a feature to make a problem disappear. Keep everything else as it is, also the texts and the sample data.${failed.length ? `
 A test can be wrong: it expects something that nobody asked for, or the opposite of a test that passes. Never bend the code to fit a wrong test. Leave that part of the code as it is and say so in one line before the files, or instead of them when nothing has to change:
 WRONG TEST ${failed[0].requirementId}: what it should expect, and why` : ''}`;
 }
@@ -388,7 +388,7 @@ export function wrongTests(reply: string): Map<string, string> {
 }
 
 /** `missed` holds what could not be used of the first answer. */
-export function fixPrompt(brief: BuildBrief, files: ProjectFile[], job: FixJob, missed: string[] | null = null) {
+export function fixPrompt(brief: BuildBrief, files: ProjectFile[], job: FixJob, missed: MissedChange[] | null = null) {
   return {
     system: 'You are LEX, a senior developer. You change only what is needed and keep everything else working.',
     prompt: `${briefText(brief)}
@@ -400,16 +400,16 @@ ${fileBlocks(files)}
 ${fixTask(job)}
 
 ${missed ? `YOUR LAST ANSWER COULD NOT BE USED${missed.length ? ` IN THESE PLACES
-${missed.slice(0, 8).map((item) => `- ${item}`).join('\n')}
-Everything else of it is already in the files above. Give only what is still missing.` : ', BECAUSE IT CHANGED NOTHING. Answer in one of the two forms below.'}
+${missed.slice(0, 8).map(({ path, problem }) => `- ${path}: ${problem}`).join('\n')}
+Everything else of it is already in the files above. Give only what is still missing, and leave the other files alone.` : ', BECAUSE IT CHANGED NOTHING. Answer in one of the two forms below.'}
 
 ` : ''}Reply with your changes only. For a change inside a file, copy the lines as they are now and write the lines that replace them. Copy them exactly, and enough of them to be found only once in the file. One CHANGE block can hold several such pairs:
 === CHANGE: path ===
-<<<<<<< OLD
+<<<<<<< SEARCH
 (the lines as they are now)
 =======
 (the lines that replace them)
->>>>>>> NEW
+>>>>>>> REPLACE
 === END CHANGE ===
 Give a new file, or a small file that changes almost everywhere, completely:
 === FILE: path ===

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { TeamRequestError, teamEngine } from '@/backend/services/agentTeam/teamEngine';
+import { aiAccessSchema } from '@/backend/services/providerCredentials';
 import { TEAM_AGENT_IDS } from '@/lib/agentTeam/types';
 import { resolveApiCaller, withCallerContext, type ApiCallerIdentity } from '@/lib/security/agentApiAuth';
 
@@ -11,15 +12,7 @@ const taskId = z.string().min(3).max(80);
 const jobId = z.string().min(8).max(80);
 const windowId = z.string().min(8).max(80);
 
-const access = z.object({
-  selectedModel: z.string().max(200).optional(),
-  userProviders: z.record(z.string().max(40), z.object({
-    apiKey: z.string().max(4_000).optional(),
-    baseUrl: z.string().max(500).optional(),
-    selectedModel: z.string().max(200).optional(),
-  })).optional(),
-  localOnly: z.boolean().optional(),
-}).default({});
+const access = aiAccessSchema.default({});
 
 const command = z.discriminatedUnion('action', [
   z.object({

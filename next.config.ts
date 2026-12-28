@@ -55,7 +55,8 @@ const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_APP_VERSION: JSON.parse(readFileSync('package.json', 'utf8')).version },
   ...(isDesktopBuild ? { distDir: '.next-desktop' } : {}),
   // The cache on disk is left damaged when the dev server is closed abruptly. Every page then answers with error 500.
-  experimental: { turbopackFileSystemCacheForDev: false },
+  // A release is built without a cache too, so that nothing of an older build can get into it.
+  experimental: { turbopackFileSystemCacheForDev: false, turbopackFileSystemCacheForBuild: false },
   outputFileTracingExcludes: {
     '/*': ['./.git/**/*', './.cache/**/*', './scratch/**/*', './src-tauri/**/*', './agent-town/**/*', './*.msi', './*.exe'],
   },

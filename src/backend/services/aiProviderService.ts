@@ -5,6 +5,20 @@
  * Connects to configured AI providers (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Ollama)
  * without hardcoded fake success. Fails closed with honest provider diagnostics if all fail.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { aiProvider } from '@/data/aiProviders';
+import { createTeamAi } from './agentTeam/teamAi';
+import type { AiAccess } from './providerCredentials';
+
+const accessOfRequest = new AsyncLocalStorage<AiAccess>();
+
+/**
+ * Lets every agent that works inside `work` use the keys that came with the request.
+ * They are kept out of the run itself, because a run is logged and saved.
+ */
+export function withAiAccess<T>(access: AiAccess | undefined, work: () => Promise<T>): Promise<T> {
+  return access ? accessOfRequest.run(access, work) : work();
+}
 
 export interface AiInferenceOptions {
   systemPrompt?: string;
@@ -12,7 +26,8 @@ export interface AiInferenceOptions {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
-  preferredProvider?: 'google_gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter' | 'ollama' | 'auto';
+  /** The id of a service, or 'auto'. */
+  preferredProvider?: string;
   modelOverride?: string;
 }
 
@@ -385,6 +400,17 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
  * Strictly avoids fake success. Throws explicit diagnostic error if all providers fail.
  */
 export async function executeAiInference(options: AiInferenceOptions): Promise<AiInferenceResult> {
+  const access = accessOfRequest.getStore();
+  if (access) {
+    const { preferredProvider: id, modelOverride } = options;
+    const selectedModel = id && id !== 'auto' ? `${id}:${modelOverride || aiProvider(id)?.careful[0] || ''}` : access.selectedModel;
+    const reply = await createTeamAi({ ...access, selectedModel }).text({
+      system: options.systemPrompt ?? '', prompt: options.prompt, temperature: options.temperature, careful: true,
+      signal: options.signal ?? new AbortController().signal,
+    });
+    return { text: reply.text.trim(), provider: reply.provider ?? 'unknown', model: reply.model ?? 'unknown' };
+  }
+
   const allProviders = (await discoverAvailableProviders(options.signal)).filter((provider) => provider.available);
   const errors: string[] = [];
 

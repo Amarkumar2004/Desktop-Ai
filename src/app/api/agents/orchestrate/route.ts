@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { withAiAccess } from '@/backend/services/aiProviderService';
 import { multiAgentOrchestrator } from '@/backend/services/multiAgentOrchestrator';
+import { aiAccessSchema } from '@/backend/services/providerCredentials';
 import { workspaceFileWriter } from '@/backend/services/workspaceFileWriter';
 import { createTask, getTaskSteps, getTasks } from '@/backend/services/taskService';
 import {
@@ -80,6 +82,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      // Which AI the agents may use. Older callers do not say it and get the keys of this server.
+      const parsedAccess = aiAccessSchema.optional().safeParse(body.access);
+      if (!parsedAccess.success) {
+        return NextResponse.json({ success: false, error: 'The AI settings in this request are not valid.' }, { status: 400 });
+      }
+      const access = parsedAccess.data;
+
       // Real native check stdout/stderr/exit_code -> EURO diagnosis -> LEX correction -> EURO re-review
       if (body.action === 'review_check') {
         const targetTaskId = String(body.taskId || '').trim();
@@ -113,7 +122,7 @@ export async function POST(req: NextRequest) {
             : workspaceFileWriter.getDefaultWorkspaceRoot();
         const explicitOverwriteConfirmed = Boolean(body.explicitOverwriteConfirmed);
 
-        const reviewResult = await multiAgentOrchestrator.reviewWorkspaceCheckAndCorrect({
+        const reviewResult = await withAiAccess(access, () => multiAgentOrchestrator.reviewWorkspaceCheckAndCorrect({
           taskId: targetTaskId,
           title: (body.title as string)?.trim() || 'Workspace Check Remediation',
           objective: (body.objective as string)?.trim() || 'Resolve native check diagnostics',
@@ -140,7 +149,7 @@ export async function POST(req: NextRequest) {
                 })
             : undefined,
           signal: req.signal,
-        });
+        }));
 
         return NextResponse.json(reviewResult, { status: reviewResult.success ? 200 : 200 });
       }
@@ -180,7 +189,7 @@ export async function POST(req: NextRequest) {
       }
 
       const resolvedTaskId = taskId;
-      const result = await multiAgentOrchestrator.executePipeline({
+      const result = await withAiAccess(access, () => multiAgentOrchestrator.executePipeline({
         taskId: resolvedTaskId,
         title,
         objective,
@@ -196,7 +205,7 @@ export async function POST(req: NextRequest) {
                 explicitUserConfirmed: true,
               })
           : undefined,
-      });
+      }));
 
       const statusCode = result.success ? 200 : result.status === 'cancelled' ? 499 : 500;
       return NextResponse.json(result, { status: statusCode });

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import Overlay from '@/components/modals/Overlay';
 import {
   Sparkles,
   Shield,
@@ -22,6 +23,8 @@ import {
   Layers,
   History,
 } from 'lucide-react';
+import { teamAccess } from '@/lib/agentTeam/client';
+import { getUnifiedModelsList, hydrateSecureCredentials } from '@/lib/ai/providerVault';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type { AgentMessage, AgentRun } from '@/backend/types/database';
 import {
@@ -33,20 +36,17 @@ import type { FileWriteResult } from '@/backend/services/workspaceFileWriter';
 import type {
   ReviewHistoryEntry,
   ArtifactVersionRecord,
-  AgentProviderChoice,
   AgentModelSelection,
+  MultiAgentPipelineResult,
 } from '@/backend/services/multiAgentOrchestrator';
 
-interface DiscoveredProviderInfo {
-  provider: Exclude<AgentProviderChoice, 'auto'>;
-  name: string;
-  available: boolean;
-  defaultModel: string;
-  discoveredModels?: string[];
-  reason?: string;
-}
-
 const SWARM_AGENTS = ['SUSI', 'SPY', 'EURO', 'LEX'] as const;
+
+/** 'provider:model' as picked in the menu, or 'auto'. */
+function asSelection(picked = 'auto'): AgentModelSelection {
+  const at = picked.indexOf(':');
+  return at < 0 ? { preferredProvider: 'auto' } : { preferredProvider: picked.slice(0, at), modelOverride: picked.slice(at + 1) };
+}
 
 export interface ExtendedTaskItem {
   id: string;
@@ -72,6 +72,31 @@ export interface SwarmStageInfo {
   durationMs?: number;
 }
 
+/** What the server has saved about the runs of a task. */
+interface SavedRuns {
+  runs?: AgentRun[];
+  messages?: AgentMessage[];
+  steps?: Array<{
+    step_index: number;
+    status: string;
+    error?: string | null;
+    result?: {
+      artifacts?: { filename: string; content: string; language?: string }[];
+      fileOperations?: FileWriteResult[];
+      auditNotes?: string;
+      executiveSummary?: string;
+    } | null;
+  }>;
+}
+
+const STAGE_OF_STEP: Record<number, SwarmStageInfo['stage']> = { 1: 'PLANNING', 2: 'RESEARCH', 3: 'ANALYSIS', 4: 'EXECUTION', 5: 'VERIFICATION' };
+const STATUS_OF_STEP: Record<string, SwarmStageInfo['status']> = {
+  pending: 'pending', running: 'running', completed: 'completed', failed: 'failed', cancelled: 'cancelled', blocked: 'failed', requires_approval: 'pending',
+};
+const isActive = (run: AgentRun) => !['completed', 'failed', 'cancelled'].includes(run.status);
+const verdictText = (verification: { executiveSummary?: string; auditNotes?: string } | null | undefined) =>
+  [...new Set([verification?.executiveSummary, verification?.auditNotes].filter(Boolean))].join('\n\n') || null;
+
 interface MultiAgentSwarmModalProps {
   isOpen: boolean;
   task: ExtendedTaskItem | null;
@@ -88,9 +113,9 @@ export default function MultiAgentSwarmModal({
   if (!isOpen || !task) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+    <Overlay label={`Swarm: ${task.title}`} onClose={onClose}>
       <SwarmModalContent key={task.id} task={task} onClose={onClose} onTaskUpdated={onTaskUpdated} />
-    </div>
+    </Overlay>
   );
 }
 
@@ -139,30 +164,57 @@ function SwarmModalContent({
   const [isReviewingCheck, setIsReviewingCheck] = useState<boolean>(false);
   const [checkReviewSummary, setCheckReviewSummary] = useState<string | null>(null);
 
-  // Per-agent provider/model selection (discovered live from /api/providers/discover)
-  const [discoveredProviders, setDiscoveredProviders] = useState<DiscoveredProviderInfo[]>([]);
+  // Per-agent model: one of the user's own keys, or Ollama on this computer
+  const [ownModels, setOwnModels] = useState(() => getUnifiedModelsList([]));
+  const [localModels, setLocalModels] = useState<string[]>([]);
   const [showModelRouting, setShowModelRouting] = useState<boolean>(false);
-  const [agentModels, setAgentModels] = useState<Record<string, AgentModelSelection>>({
-    SUSI: { preferredProvider: 'auto' },
-    SPY: { preferredProvider: 'auto' },
-    EURO: { preferredProvider: 'auto' },
-    LEX: { preferredProvider: 'auto' },
-  });
+  const [pickedModels, setPickedModels] = useState<Record<string, string>>({});
+  const agentModels = Object.fromEntries(SWARM_AGENTS.map((agent) => [agent, asSelection(pickedModels[agent])]));
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  /** The run that was there before "Launch". Until the new one exists, the server still answers with it. */
+  const earlierRunRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Discover configured & local (Ollama) providers for per-agent routing
+  function showSaved({ runs, messages: savedMessages, steps }: SavedRuns) {
+    const run = runs?.[0];
+    if (!run || run.id === earlierRunRef.current) return;
+    setRunId(run.id);
+    setIsVerified(isActive(run) ? null : run.status === 'completed');
+    // A run goes on when its window is closed, and is followed again when it is opened.
+    if (isActive(run)) setIsRunning(true);
+    else if (!abortControllerRef.current) setIsRunning(false);
+    if (savedMessages) setMessages([...savedMessages].sort((left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime()));
+    if (!steps) return;
+    const stepOf = (stage: SwarmStageInfo['stage']) => steps.find((step) => STAGE_OF_STEP[step.step_index] === stage);
+    setStages((previous) => previous.map((stage) => {
+      const step = stepOf(stage.stage);
+      return step ? { ...stage, status: STATUS_OF_STEP[step.status] || stage.status, summary: step.error || stage.summary } : stage;
+    }));
+    const execution = stepOf('EXECUTION')?.result;
+    if (execution?.artifacts?.length) setArtifacts(execution.artifacts);
+    if (execution?.fileOperations?.length) setFileOperations(execution.fileOperations);
+    if (!isActive(run)) setVerificationSummary((shown) => verdictText(stepOf('VERIFICATION')?.result) ?? shown);
+  }
+
+  // Offer the models of the user's keys and of Ollama on this computer
   useEffect(() => {
     let mounted = true;
+    hydrateSecureCredentials()
+      .then((connections) => {
+        if (mounted) setOwnModels(getUnifiedModelsList(connections.filter((connection) => connection.capabilities.code)));
+      })
+      .catch(() => {
+        // "Auto" is still offered.
+      });
     fetchWithDesktopAuth('/api/providers/discover')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!mounted || !data?.providers) return;
-        setDiscoveredProviders(data.providers as DiscoveredProviderInfo[]);
+        const local = (data?.providers as Array<{ id: string; models?: string[] }> | undefined)?.find((provider) => provider.id === 'ollama');
+        if (mounted && local?.models) setLocalModels(local.models);
       })
       .catch(() => {
-        // Provider discovery remains empty if server is unreachable
+        // Only the models of the user's keys are offered then.
       });
     return () => {
       mounted = false;
@@ -174,54 +226,7 @@ function SwarmModalContent({
     let isMounted = true;
     fetchWithDesktopAuth(`/api/agents/orchestrate?taskId=${encodeURIComponent(task.id)}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!isMounted || !data) return;
-        if (data.runs && data.runs.length > 0) {
-          const latestRun: AgentRun = data.runs[0];
-          setRunId(latestRun.id);
-          if (latestRun.status === 'completed') {
-            setIsVerified(true);
-            setStages((prev) => prev.map((s) => ({ ...s, status: 'completed' })));
-          } else if (latestRun.status === 'failed') {
-            setIsVerified(false);
-          }
-        }
-        if (data.messages && data.messages.length > 0) {
-          setMessages(data.messages);
-        }
-        if (Array.isArray(data.steps)) {
-          const stageByIndex: Record<number, SwarmStageInfo['stage']> = {
-            1: 'PLANNING',
-            2: 'RESEARCH',
-            3: 'ANALYSIS',
-            4: 'EXECUTION',
-            5: 'VERIFICATION',
-          };
-          const statusMap: Record<string, SwarmStageInfo['status']> = {
-            pending: 'pending',
-            running: 'running',
-            completed: 'completed',
-            failed: 'failed',
-            cancelled: 'cancelled',
-            blocked: 'failed',
-            requires_approval: 'pending',
-          };
-          setStages((previous) =>
-            previous.map((stage) => {
-              const persisted = (
-                data.steps as Array<{ step_index: number; status: string; error?: string | null }>
-              ).find((step) => stageByIndex[step.step_index] === stage.stage);
-              return persisted
-                ? {
-                    ...stage,
-                    status: statusMap[persisted.status] || stage.status,
-                    summary: persisted.error || stage.summary,
-                  }
-                : stage;
-            })
-          );
-        }
-      })
+      .then((data) => { if (isMounted && data) showSaved(data); })
       .catch((err) => {
         console.warn('[MultiAgentSwarmModal] Past run fetch failed:', err);
       });
@@ -279,61 +284,7 @@ function SwarmModalContent({
         );
         if (!response.ok) return;
         const data = await response.json();
-        if (disposed) return;
-
-        if (Array.isArray(data.runs) && data.runs.length > 0) {
-          const latestRun = data.runs[0] as AgentRun;
-          setRunId(latestRun.id);
-          if (latestRun.status === 'completed') setIsVerified(true);
-          if (latestRun.status === 'failed' || latestRun.status === 'cancelled') setIsVerified(false);
-        }
-
-        if (Array.isArray(data.messages)) {
-          setMessages((previous) => {
-            const byId = new Map(previous.map((message) => [message.id, message]));
-            for (const message of data.messages as AgentMessage[]) byId.set(message.id, message);
-            return Array.from(byId.values()).sort(
-              (left, right) => new Date(left.created_at).getTime() - new Date(right.created_at).getTime()
-            );
-          });
-        }
-
-        if (Array.isArray(data.steps)) {
-          const stageByIndex: Record<number, SwarmStageInfo['stage']> = {
-            1: 'PLANNING',
-            2: 'RESEARCH',
-            3: 'ANALYSIS',
-            4: 'EXECUTION',
-            5: 'VERIFICATION',
-          };
-          const statusMap: Record<string, SwarmStageInfo['status']> = {
-            pending: 'pending',
-            running: 'running',
-            completed: 'completed',
-            failed: 'failed',
-            cancelled: 'cancelled',
-            blocked: 'failed',
-            requires_approval: 'pending',
-          };
-          setStages((previous) =>
-            previous.map((stage) => {
-              const persisted = (
-                data.steps as Array<{
-                  step_index: number;
-                  status: string;
-                  title?: string | null;
-                  error?: string | null;
-                }>
-              ).find((step) => stageByIndex[step.step_index] === stage.stage);
-              if (!persisted) return stage;
-              return {
-                ...stage,
-                status: statusMap[persisted.status] || stage.status,
-                summary: persisted.error || stage.summary,
-              };
-            })
-          );
-        }
+        if (!disposed) showSaved(data);
       } catch (pollError) {
         console.warn('[MultiAgentSwarmModal] Runtime state sync failed:', pollError);
       }
@@ -356,6 +307,7 @@ function SwarmModalContent({
 
   const handleStartSwarm = async () => {
     if (isRunning) return;
+    earlierRunRef.current = runId;
     setError(null);
     setIsRunning(true);
     setVerificationSummary(null);
@@ -387,6 +339,7 @@ function SwarmModalContent({
           taskId: task.id,
           title: task.title,
           objective: task.description || task.title,
+          access: await teamAccess(),
           explicitOverwriteConfirmed,
           context: {
             priority: task.priority,
@@ -401,15 +354,15 @@ function SwarmModalContent({
         signal: controller.signal,
       });
 
-      const data = await res.json();
+      const data: MultiAgentPipelineResult = await res.json();
+      // SUSI can reject a result. The work and her reasons are worth reading all the same.
+      if (!data.susiVerification) throw new Error(data.error || 'Pipeline execution failed.');
 
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Pipeline execution failed.');
-      }
-
+      const verified = data.susiVerification.verified === true;
       setRunId(data.runId);
-      setIsVerified(data.susiVerification?.verified ?? true);
-      setVerificationSummary(data.susiVerification?.executiveSummary || data.finalOutput || null);
+      setIsVerified(verified);
+      setVerificationSummary(verdictText(data.susiVerification) ?? data.finalOutput ?? null);
+      if (!verified) setError(data.susiVerification.auditNotes || 'The result does not meet the goal of the task.');
 
       if (data.lexExecution?.artifacts) {
         setArtifacts(data.lexExecution.artifacts);
@@ -428,18 +381,20 @@ function SwarmModalContent({
       }
 
       setStages((prev) =>
-        prev.map((s) => ({
-          ...s,
-          status: 'completed',
-        }))
+        prev.map((s) => {
+          const step = data.steps?.find((item) => item.stage === s.stage);
+          return { ...s, status: step?.status ?? 'completed', summary: step?.summary ?? s.summary };
+        })
       );
 
-      onTaskUpdated?.({
-        ...task,
-        progress: 100,
-        completed: true,
-        status: 'Completed',
-      });
+      if (verified) {
+        onTaskUpdated?.({
+          ...task,
+          progress: 100,
+          completed: true,
+          status: 'Completed',
+        });
+      }
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') {
         setError('Pipeline execution aborted by user.');
@@ -456,13 +411,25 @@ function SwarmModalContent({
     } finally {
       setIsRunning(false);
       abortControllerRef.current = null;
+      // The last messages are saved after the answer was on its way.
+      window.setTimeout(() => {
+        void fetchWithDesktopAuth(`/api/agents/orchestrate?taskId=${encodeURIComponent(task.id)}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => { if (data) showSaved(data); })
+          .catch(() => {});
+      }, 600);
     }
   };
 
-  const handleAbortSwarm = () => {
+  const handleAbortSwarm = async () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
+      return;
     }
+    // This run was started before the window was opened again.
+    await fetchWithDesktopAuth(`/api/agents/orchestrate?taskId=${encodeURIComponent(task.id)}`, { method: 'DELETE' }).catch(() => null);
+    setIsRunning(false);
+    setStages((prev) => prev.map((s) => (s.status === 'running' ? { ...s, status: 'cancelled' } : s)));
   };
 
   const handleCopyCode = (filename: string, content: string) => {
@@ -513,6 +480,7 @@ function SwarmModalContent({
           workspaceRoot: workspaceRoot.trim() || undefined,
           applyChanges,
           explicitOverwriteConfirmed: Boolean(applyChanges && userConfirmedOverwrite),
+          access: await teamAccess(),
           agentModels,
           artifacts: displayedArtifacts,
           checkResult: {
@@ -596,6 +564,7 @@ function SwarmModalContent({
 
         <button
           onClick={onClose}
+          aria-label="Close"
           className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors"
         >
           <X className="w-5 h-5" />
@@ -666,6 +635,7 @@ function SwarmModalContent({
           <Folder className="w-4 h-4 text-stone-500 shrink-0" />
           <input
             type="text"
+            aria-label="Workspace folder"
             value={workspaceRoot}
             onChange={(e) => setWorkspaceRoot(e.target.value)}
             placeholder="Workspace Root (e.g. D:\projects\my-app)"
@@ -708,88 +678,19 @@ function SwarmModalContent({
 
         {showModelRouting && (
           <div className="w-full pt-2 mt-1 border-t border-stone-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {SWARM_AGENTS.map((agent) => {
-              const current = agentModels[agent] || { preferredProvider: 'auto' };
-              const selectedProviderInfo = discoveredProviders.find(
-                (p) => p.provider === current.preferredProvider
-              );
-              const modelOptions = selectedProviderInfo?.discoveredModels?.length
-                ? selectedProviderInfo.discoveredModels
-                : selectedProviderInfo?.defaultModel
-                ? [selectedProviderInfo.defaultModel]
-                : [];
-
-              return (
-                <div
-                  key={agent}
-                  className="bg-white border border-stone-200 rounded-lg p-2 space-y-1"
+            {SWARM_AGENTS.map((agent) => (
+              <label key={agent} className="bg-white border border-stone-200 rounded-lg p-2 space-y-1 text-[10px] font-bold text-stone-700">
+                <span className="block">{agent}</span>
+                <select
+                  value={pickedModels[agent] ?? 'auto'}
+                  onChange={(e) => setPickedModels((prev) => ({ ...prev, [agent]: e.target.value }))}
+                  className="w-full px-1.5 py-1 text-[11px] font-normal bg-stone-50 border border-stone-300 rounded text-stone-800"
                 >
-                  <div className="flex items-center justify-between text-[10px] font-bold text-stone-700">
-                    <span>{agent}</span>
-                    {selectedProviderInfo && (
-                      <span
-                        className={
-                          selectedProviderInfo.available
-                            ? 'text-emerald-600'
-                            : 'text-amber-600'
-                        }
-                      >
-                        {selectedProviderInfo.available ? 'Ready' : 'Unavailable'}
-                      </span>
-                    )}
-                  </div>
-                  <select
-                    aria-label={`${agent} provider`}
-                    value={current.preferredProvider || 'auto'}
-                    onChange={(e) => {
-                      const nextProvider = e.target.value as AgentProviderChoice;
-                      const matched = discoveredProviders.find((p) => p.provider === nextProvider);
-                      setAgentModels((prev) => ({
-                        ...prev,
-                        [agent]: {
-                          preferredProvider: nextProvider,
-                          modelOverride:
-                            nextProvider === 'auto'
-                              ? undefined
-                              : matched?.discoveredModels?.[0] || matched?.defaultModel,
-                        },
-                      }));
-                    }}
-                    className="w-full px-1.5 py-1 text-[11px] bg-stone-50 border border-stone-300 rounded text-stone-800"
-                  >
-                    <option value="auto">Auto (Configured Priority)</option>
-                    {discoveredProviders.map((prov) => (
-                      <option key={prov.provider} value={prov.provider}>
-                        {prov.name} {prov.available ? '●' : '(Not configured)'}
-                      </option>
-                    ))}
-                  </select>
-                  {current.preferredProvider && current.preferredProvider !== 'auto' && (
-                    <input
-                      type="text"
-                      list={`models-${agent}`}
-                      value={current.modelOverride || ''}
-                      onChange={(e) =>
-                        setAgentModels((prev) => ({
-                          ...prev,
-                          [agent]: {
-                            ...prev[agent],
-                            modelOverride: e.target.value || undefined,
-                          },
-                        }))
-                      }
-                      placeholder="Model name"
-                      className="w-full px-1.5 py-1 text-[11px] font-mono bg-white border border-stone-300 rounded text-stone-800"
-                    />
-                  )}
-                  <datalist id={`models-${agent}`}>
-                    {modelOptions.map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                </div>
-              );
-            })}
+                  {ownModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                  {localModels.map((model) => <option key={`ollama:${model}`} value={`ollama:${model}`}>{model} (Ollama on this computer)</option>)}
+                </select>
+              </label>
+            ))}
           </div>
         )}
       </div>
@@ -852,7 +753,7 @@ function SwarmModalContent({
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold">Execution Error</div>
+              <div className="font-bold">{isVerified === false && artifacts.length ? 'SUSI did not approve this result' : 'Execution Error'}</div>
               <div>{error}</div>
             </div>
           </div>
@@ -1090,6 +991,7 @@ function SwarmModalContent({
 
                 <div className="flex items-center gap-2">
                   <select
+                    aria-label="Check to run"
                     value={checkAction}
                     onChange={(e) => setCheckAction(e.target.value as NativeWorkspaceCheckAction)}
                     className="text-xs font-mono font-medium bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-stone-800"
