@@ -181,7 +181,7 @@ ${pages ? `PAGES YOU OPENED. ${FROM_WEBSITES}\n<pages>\n${pages}\n</pages>` : `R
 YOUR ANGLE: ${input.angle.title}. ${input.angle.brief}
 
 Return this JSON:
-{"name": "2 to 4 words", "idea": "your recommendation in one sentence", ${pages ? '"facts": [{"text": "a fact from your pages that decides this question, with its numbers", "source": 1}], ' : ''}"layout": [], "features": ["a concrete point or step"], "strengths": ["..."], "risks": ["..."], "palette": null, "fonts": null}
+{"name": "2 to 4 words that say what it is, not your own name", "idea": "your recommendation in one sentence", ${pages ? '"facts": [{"text": "a fact from your pages that decides this question, with its numbers", "source": 1}], ' : ''}"layout": [], "features": ["a concrete point or step"], "strengths": ["..."], "risks": ["..."], "palette": null, "fonts": null}
 Write in ${inLanguage(input.language)}.${pages ? ' 2 to 4 facts in your own words. "source" is the number of the page that says it. Leave out pages about something else.' : ''}`,
     };
   }
@@ -193,7 +193,7 @@ YOUR DIRECTION: ${input.angle.title}. ${input.angle.brief}
 
 Return this JSON:
 {
-  "name": "2 to 3 word name for this version",
+  "name": "2 to 3 word name for this version, not your own name",
   "idea": "one sentence: what makes this version different from the usual websites of this kind",
   "layout": ["Section name: what it shows and what people can do there"],
   "features": ["..."],
@@ -514,7 +514,7 @@ Return this JSON: {"reviews": [{"requirement": "R1", "met": true, "reason": "the
 export function answerPrompt(input: { request: string; goal: string; language: string; requirements: TeamRequirement[]; findings: TeamFinding[]; options: DesignOption[]; chosen: DesignOption | null }) {
   const sources = [...new Map(input.findings.flatMap((item) => (item.source ? [[item.source.url, item.source.title]] : []))).entries()] as Array<[string, string]>;
   return {
-    system: 'You write the final answer for the person who asked. Clear, short and honest: say what is known, what is general knowledge and what is uncertain.',
+    system: 'You write the final answer for the person who asked, like a helpful expert talks. Clear, short and honest.',
     prompt: `REQUEST
 """
 ${input.request}
@@ -526,7 +526,7 @@ ${points(input.requirements)}
 RESEARCH
 ${input.findings.map((item) => `- ${item.text}${item.source ? ` (${item.source.url})` : ' (general knowledge)'}`).join('\n') || '- none'}
 ${input.options.length ? `\nOPTIONS THAT WERE COMPARED\n${input.options.map((option) => `- ${option.name}: ${option.idea} Score ${option.total ?? '-'}/100. ${option.reason}`).join('\n')}\nBest: ${input.chosen?.name ?? '-'}\n` : ''}
-Write in ${inLanguage(input.language)}. Use Markdown and 150 to 450 words. Start with the answer itself, then the reasons, then what to do next.
+Write in ${inLanguage(input.language)}. Use Markdown and 150 to 450 words. Start with the answer itself, then the reasons, then what to do next. Where no page proves an important point, or you are not sure of it, say so in a normal sentence. Never put labels like "Known fact:" or "Uncertain:" in front of a sentence.
 ${sources.length ? 'Link a page as [title](address) where you use it. Use only addresses from the research above.' : 'No live source was available, so say that the answer is based on general knowledge.'}`,
   };
 }
