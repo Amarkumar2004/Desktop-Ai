@@ -15,6 +15,8 @@ export interface PastedKey {
   address?: string;
   /** Set when the text is a secret that no AI service here can use. */
   problem?: string;
+  /** The key belongs to ElevenLabs. It cannot answer, but it can give SUSI a voice. */
+  voice?: true;
 }
 
 const MAX_LENGTH = 20_000;
@@ -27,7 +29,6 @@ const NOT_AI_KEYS: Array<[RegExp, string]> = [
   [/tgo_v1_[\w-]{10,}/, 'This is a Together AI organization key. It cannot answer questions. Create a project key there.'],
   [/github_pat_\w{20,}|gh[pousr]_\w{30,}/, 'This is a GitHub token, not an AI key. It gives access to your code, so do not share it.'],
   [/[sr]k_(?:live|test)_\w{10,}/, 'This is a payment key from Stripe, not an AI key. Do not share it.'],
-  [/\bsk_[0-9a-f]{40,}/, 'This is an ElevenLabs key. It is for voices and cannot answer questions.'],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/, 'This is an Amazon AWS key, not an AI key. Do not share it.'],
   [/\bxox[abeoprs]-[\w-]{10,}/, 'This is a Slack token, not an AI key.'],
   [/\bGOCSPX-[\w-]{10,}/, 'This is a Google sign-in secret, not a Gemini key. Create a key in Google AI Studio.'],
@@ -36,6 +37,10 @@ const NOT_AI_KEYS: Array<[RegExp, string]> = [
   [/\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/, 'This is a login token, not an AI key.'],
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'This is a private key, not an AI key. Do not share it.'],
 ];
+
+const VOICE_KEY = /\bsk_[0-9a-f]{40,}/;
+const VOICE_NAME = /ELEVEN(?:_?LABS)?\w*KEY|\bXI[-_]API[-_]KEY/i;
+const VOICE_ONLY = 'This is an ElevenLabs key. It is for voices and cannot answer questions.';
 
 /** Words in a variable name or an address that name the service. */
 const NAMES: Array<[RegExp, AiProviderId]> = [
@@ -106,6 +111,9 @@ export function readPastedKey(pasted: string): PastedKey | null {
     const found = form.exec(text);
     if (found) return { key: found[0], providers: [], sure: false, problem };
   }
+
+  const voiceKey = VOICE_KEY.exec(text)?.[0] ?? (VOICE_NAME.test(text) ? bareValue(text) : '');
+  if (voiceKey.length >= 20) return { key: voiceKey, providers: [], sure: false, problem: VOICE_ONLY, voice: true };
 
   const { address, host } = readAddress(text);
   for (const { id, keyForm } of AI_PROVIDERS) {

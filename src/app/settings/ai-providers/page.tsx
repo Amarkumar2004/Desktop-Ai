@@ -8,6 +8,7 @@ import AddKeyForm from '@/components/providers/AddKeyForm';
 import ConnectionCard from '@/components/providers/ConnectionCard';
 import Dialog from '@/components/providers/Dialog';
 import ModelsDialog from '@/components/providers/ModelsDialog';
+import OwnVoiceSection from '@/components/providers/OwnVoiceSection';
 import { aiProvider } from '@/data/aiProviders';
 import { KeyProblem, keyInputOf, moved, testModel, withConnection } from '@/lib/ai/providerClient';
 import { getStoredProviderConnections, hydrateSecureCredentials, saveStoredProviderConnections } from '@/lib/ai/providerVault';
@@ -130,6 +131,11 @@ function Connections({ owner }: { owner: string }) {
     setNotice(`${connection.displayName} is ready to use`);
   };
 
+  const voiceAdded = (name: string) => {
+    setAdding(false);
+    setNotice(`${name} now speaks for SUSI`);
+  };
+
   const test = async (connection: ProviderConnectionMetadata) => {
     setTesting(connection.id);
     explain(connection.id, '');
@@ -159,7 +165,7 @@ function Connections({ owner }: { owner: string }) {
     <>
       {connections.length === 0 ? (
         <section aria-label="Add your first key" className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-6">
-          <AddKeyForm connections={connections} start={start} onSave={add} />
+          <AddKeyForm connections={connections} start={start} onSave={add} onVoice={voiceAdded} />
         </section>
       ) : (
         <section className="space-y-3">
@@ -184,9 +190,11 @@ function Connections({ owner }: { owner: string }) {
         </section>
       )}
 
+      <OwnVoiceSection owner={owner} onNotice={setNotice} />
+
       {adding && connections.length > 0 && (
         <Dialog title="Add a key" onClose={() => setAdding(false)}>
-          <AddKeyForm connections={connections} start={start} onSave={add} onCancel={() => setAdding(false)} />
+          <AddKeyForm connections={connections} start={start} onSave={add} onVoice={voiceAdded} onCancel={() => setAdding(false)} />
         </Dialog>
       )}
       {choosing && (

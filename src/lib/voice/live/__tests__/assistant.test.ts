@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { permissionManager } from '@/lib/security/permissionManager';
+import type { OwnSpeech } from '../../ownSpeech';
 import { LiveAssistant, type LiveEvents } from '../assistant';
 import type { TalkEvents } from '../talk';
 
@@ -49,12 +50,12 @@ const loud = Int16Array.from({ length: 640 }, (_, at) => at % 2 ? 8_000 : -8_000
 const hear = (piece: Int16Array, ms: number) => { for (let at = 0; at < ms; at += 40) fake.microphone.hear(piece); };
 const settled = () => vi.advanceTimersByTimeAsync(0);
 
-async function setUp() {
+async function setUp(own?: OwnSpeech) {
   const events: { [Name in keyof LiveEvents]: ReturnType<typeof vi.fn> } = {
     onState: vi.fn(), onLevel: vi.fn(), onWords: vi.fn(), onCaption: vi.fn(), onUserTurn: vi.fn(),
     onReply: vi.fn(), onNotice: vi.fn(), onFailed: vi.fn(),
   };
-  const assistant = new LiveAssistant({}, vi.fn(), events as unknown as LiveEvents);
+  const assistant = new LiveAssistant({}, vi.fn(), events as unknown as LiveEvents, own);
   await assistant.start('mic-1');
   return { assistant, events, talk: fake.talk, say: fake.talk.events };
 }
@@ -238,6 +239,63 @@ describe('LiveAssistant', () => {
     say.onTurnEnd();
     fake.player.change(false);
     expect(assistant.active).toBe(false);
+  });
+
+  describe('with the voice of the user', () => {
+    /** It begins at once and has finished when the test says so. */
+    const slowVoice = () => {
+      let finish = () => {};
+      const own = { ready: {}, async *speak() { yield sound; await new Promise<void>((resolve) => { finish = resolve; }); } };
+      return { own: own as unknown as OwnSpeech, finish: () => finish() };
+    };
+
+    it('hangs up only after it has said goodbye', async () => {
+      const { own, finish } = slowVoice();
+      const { assistant, events, say } = await setUp(own);
+      say.onHeard('ठीक है, बाय', true);
+      say.onCalls([{ id: 'a', name: 'hang_up', args: {}, connection: 1 }]);
+      say.onSound(sound);
+      say.onSaid('फिर मिलेंगे!');
+      say.onTurnEnd();
+      await settled();
+      expect(events.onState).toHaveBeenLastCalledWith('speaking');
+      finish();
+      await settled();
+      expect(assistant.active).toBe(true);
+      fake.player.change(false);
+      expect(assistant.active).toBe(false);
+    });
+
+    it('stops when the user talks into an answer that is over for Google, but not for a late word of the question', async () => {
+      const { events, say } = await setUp(slowVoice().own);
+      hear(quiet, 2_400);
+      say.onSound(sound);
+      say.onSaid('यह एक लंबा जवाब है। ');
+      say.onTurnEnd();
+      await settled();
+      say.onHeard('क्या?', true);
+      expect(events.onState).toHaveBeenLastCalledWith('speaking');
+      hear(loud, 200);
+      say.onHeard('रुको', true);
+      expect(events.onState).toHaveBeenLastCalledWith('listening');
+      expect(fake.player.stop).toHaveBeenCalled();
+    });
+
+    it('reads out a line from the app only after it has finished', async () => {
+      const { own, finish } = slowVoice();
+      const { assistant, say, talk } = await setUp(own);
+      say.onSaid('यह एक लंबा जवाब है। ');
+      say.onTurnEnd();
+      await settled();
+      assistant.tell('A reminder is due.');
+      hear(quiet, 1_200);
+      expect(talk.tell).not.toHaveBeenCalled();
+      finish();
+      await settled();
+      fake.player.change(false);
+      hear(quiet, 40);
+      expect(talk.tell).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('A reminder is due.'));
+    });
   });
 
   it('turns the microphone off when nobody has needed SUSI for a quarter of an hour', async () => {

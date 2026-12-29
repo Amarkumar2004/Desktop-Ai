@@ -78,6 +78,15 @@ describe('whose key is it', () => {
       .toEqual({ key: 'my-secret-token-1', providers: ['custom_openai'], sure: true, address: 'https://ai.example.org/v1' });
   });
 
+  it('knows a key of ElevenLabs, which is no AI but gives SUSI a voice', () => {
+    const key = `sk_${'0a1b2c3d'.repeat(6)}`;
+    const older = '0a1b2c3d'.repeat(4);
+    expect(readPastedKey(key)).toMatchObject({ key, voice: true, providers: [], problem: expect.stringContaining('ElevenLabs') });
+    expect(readPastedKey(`ELEVENLABS_API_KEY="${older}"`)).toMatchObject({ key: older, voice: true });
+    expect(readPastedKey(`xi-api-key: ${older}`)).toMatchObject({ key: older, voice: true });
+    for (const other of [older, `OPENAI_API_KEY=sk-${letters}`, `sk_live_${letters}`]) expect(readPastedKey(other)?.voice).toBeUndefined();
+  });
+
   it.each([
     [`ghp_${letters.slice(0, 36)}`, 'GitHub'],
     [`sk_${'0a1b2c3d'.repeat(6)}`, 'ElevenLabs'],

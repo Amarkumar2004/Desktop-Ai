@@ -12,7 +12,7 @@ Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, 
 
 | | |
 | --- | --- |
-| **Voice** | One click, or Ctrl+Alt+S in any app, and SUSI keeps listening. Talk in Hindi, Hinglish or English and interrupt it any time. It carries out what you mean, reminds you, remembers what you tell it and says what is on your screen. Eight voices to choose from. |
+| **Voice** | One click, or Ctrl+Alt+S in any app, and SUSI keeps listening. Talk in Hindi, Hinglish or English and interrupt it any time. It carries out what you mean, reminds you, remembers what you tell it and says what is on your screen. Eight voices to choose from, or your own from ElevenLabs. |
 | **Four agents** | You give every task to SUSI, the manager. A question goes to SPY, who researches real websites, a comparison to EURO, a design to the designers, and a whole project to everybody: LEX writes the code and SUSI tests it. Every part shows its live progress. |
 | **284 specialists** | Developers, designers, testers, marketers, tax and legal experts and many more. SUSI calls the right ones for every project. You can also give a task to one of them directly, by hand or by voice. |
 | **Agent Town** | A house in 2D with an office for the four agents, a cabin for the leader of each of the 18 departments, a coffee shop, a library and a test lab. Whoever has work sits down to it, brings the result to a colleague and shows the live progress. Click anybody to give the manager a task. |
@@ -49,7 +49,7 @@ You get a live preview, all files, the research with links, the test results and
 3. Create an account and confirm it with the link in the e-mail.
 4. A setup in four steps follows:
    1. **AI**: paste a key. SUSI recognises whose key it is, checks it and shows the models it can use. Instead of that, or in addition, SUSI installs a free model that runs on your PC and fits its graphics card.
-   2. **Voice**: choose the language and test the microphone and the speaker.
+   2. **Voice**: choose the language and the voice, and test the microphone and the speaker.
    3. **PC control**: choose what SUSI may do on your PC.
    4. **Finish**: everything at a glance. All of it can be changed later in the settings.
 
@@ -66,10 +66,20 @@ SUSI tells you when there is a newer version. Close SUSI before you open the new
 - Free keys have daily limits. When a model is busy or used up, SUSI goes on with the next one.
 - A ChatGPT Plus subscription does not include an API key.
 
+### Your own voice from ElevenLabs
+
+With an [ElevenLabs key](https://elevenlabs.io/app/developers/api-keys) and the ID of a voice or an agent, SUSI speaks with that voice, live or simple. Add both under AI Providers, in the list of voices on the dashboard, or in the setup.
+
+- Allow the key Text to Speech and Voices (Read), for the ID of an agent also ElevenAgents (Read). A new key is allowed nothing at first.
+- From an agent SUSI takes only the voice. What she says and does stays her own.
+- Voices of the ElevenLabs library need a paid plan there. Every sentence uses credits of your ElevenLabs account.
+- When ElevenLabs cannot speak, for example because the credits are used up, SUSI goes on with another voice and tells you why.
+
 ## Your data
 
 - Keys are stored encrypted in your account (Supabase Vault). Other accounts cannot read them.
 - What you say or type goes to the AI service whose key you use. While the live voice is on, the microphone sound goes to Google. It switches itself off after 15 minutes without use.
+- With a voice from ElevenLabs, the text of what SUSI says goes there. Your microphone sound does not.
 - Notes and reminders stay on your PC. When you ask what is on your screen, one picture of it goes to the AI service; it is not kept.
 - Websites and tools that the agents build run in a sealed preview without access to your PC or your account.
 
@@ -93,7 +103,7 @@ The desktop build only takes the two public Supabase values from `.env.local`. P
 A new version is out when its setup file, the `.sha256` and `version.json` are on the branch `download`. The installed apps read `version.json` and offer the new version:
 
 ```json
-{ "version": "0.1.24", "notes": ["What is new, in one short line"] }
+{ "version": "0.1.25", "notes": ["What is new, in one short line"] }
 ```
 
 ## Credits

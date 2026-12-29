@@ -15,6 +15,8 @@ import type { LiveHost } from './live/functions';
 import { MicrophoneProblem } from './live/microphone';
 import { DEFAULT_LIVE_VOICE, type LiveAnswer, type LiveProblem, type LiveVoiceName } from './live/shared';
 import { notes } from './notes';
+import { OwnSpeech } from './ownSpeech';
+import { fittingVoice, type OwnVoice } from './ownVoice';
 import { VoiceEngine } from './VoiceEngine';
 
 export type { VoiceMode, VoiceState, VoiceLang, VoiceProcessResult };
@@ -60,9 +62,10 @@ export class HybridVoiceEngine {
   private readonly userTurns = listeners<string>();
   private readonly responses = listeners<VoiceProcessResult>();
   private readonly transcripts = listeners<{ text: string; final: boolean }>();
+  private readonly own = new OwnSpeech((message) => this.notices.tell(message));
 
   constructor(onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string, host: LiveHost = {}) {
-    this.simple = new VoiceEngine(onPcCommand, host);
+    this.simple = new VoiceEngine(onPcCommand, host, this.own);
     this.live = new LiveAssistant(host, (handle) => this.askForTalk(handle), {
       onState: (state) => this.states.tell(state),
       onLevel: (level) => this.levels.tell(level),
@@ -78,7 +81,7 @@ export class HybridVoiceEngine {
       },
       onNotice: (message) => this.notices.tell(message),
       onFailed: (problem, message) => void this.fallBack(problem, message),
-    });
+    }, this.own);
 
     this.simple.onStateChange((state) => { if (this.kind === 'simple') this.states.tell(state); });
     this.simple.onMicrophoneLevel((level) => { if (this.kind === 'simple') this.levels.tell(level); });
@@ -109,7 +112,11 @@ export class HybridVoiceEngine {
     if (changed) this.startAnew();
   }
 
-  setVoice(voice: LiveVoiceName): void {
+  /** One of Google's voices, or the user's own at ElevenLabs. Then a voice of Google only steps in for it. */
+  setVoice(chosen: LiveVoiceName, own: OwnVoice | null = null): void {
+    this.own.use(own);
+    // It also tells the AI whether SUSI speaks as a woman or as a man, so it has to fit what is heard.
+    const voice = fittingVoice(chosen, own);
     const changed = voice !== this.voice;
     this.voice = voice;
     this.simple.setVoice(voice);

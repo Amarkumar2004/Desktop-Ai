@@ -7,17 +7,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addNotification } from '@/backend/services/notificationService';
 import { ActionPipeline } from '@/lib/actions/ActionPipeline';
-import { providerOwner } from '@/lib/ai/providerVault';
+import { hydrateSecureCredentials, providerOwner } from '@/lib/ai/providerVault';
 import { showNews } from '@/lib/desktop/shell';
 import { useToast } from '@/lib/toast/ToastContext';
-import { VOICE_LANGUAGES, type VoiceLang, type VoiceMode, type VoiceState } from '@/types/realtimeVoice';
+import type { VoiceLang, VoiceMode, VoiceState } from '@/types/realtimeVoice';
 import { HybridVoiceEngine, type VoiceKind } from './HybridVoiceEngine';
 import type { LiveHost } from './live/functions';
 import { DEFAULT_LIVE_VOICE, isLiveVoice, type LiveVoiceName } from './live/shared';
+import type { OwnVoice } from './ownVoice';
 import { takeDue } from './reminders';
 import { setTalking } from './talking';
+import { chooseOwnVoice, LANGUAGE_KEY, savedLanguage, useOwnVoice } from './voiceChoice';
 
-const LANGUAGE_KEY = 'susi-voice-language';
 const VOICE_KEY = 'susi-live-voice';
 const MICROPHONE_KEY = 'susi-voice-microphone';
 
@@ -42,8 +43,10 @@ export interface VoiceAssistant {
   caption: string;
   language: VoiceLang;
   setLanguage(language: VoiceLang): void;
-  voice: LiveVoiceName;
-  setVoice(voice: LiveVoiceName): void;
+  /** One of Google's voices, or "own" for the user's voice at ElevenLabs. */
+  voice: LiveVoiceName | 'own';
+  setVoice(voice: LiveVoiceName | 'own'): void;
+  ownVoice: OwnVoice | null;
   handsFree: boolean;
   setHandsFree(on: boolean): void;
   microphones: MediaDeviceInfo[];
@@ -66,6 +69,7 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
   const [caption, setCaption] = useState('');
   const [language, setLanguage] = useState<VoiceLang>('hi-IN');
   const [voice, setVoice] = useState<LiveVoiceName>(DEFAULT_LIVE_VOICE);
+  const { own, inUse: speaksOwn } = useOwnVoice();
   const [handsFree, setHandsFree] = useState(true);
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const [microphoneId, setMicrophoneId] = useState('');
@@ -142,10 +146,9 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
 
     void findMicrophones();
     // Kept in this browser. They are read here because the server does not know them.
-    const savedLanguage = localStorage.getItem(LANGUAGE_KEY);
     const savedVoice = localStorage.getItem(VOICE_KEY);
     queueMicrotask(() => {
-      if (savedLanguage && savedLanguage in VOICE_LANGUAGES) setLanguage(savedLanguage as VoiceLang);
+      setLanguage(savedLanguage());
       if (isLiveVoice(savedVoice)) setVoice(savedVoice);
       setMicrophoneId(localStorage.getItem(MICROPHONE_KEY) ?? '');
     });
@@ -157,6 +160,14 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
       engine.cleanup();
       engineRef.current = null;
     };
+  }, []);
+
+  // The user's own voice is known as soon as the account was read, so that it also says the first sentence.
+  useEffect(() => {
+    const readAccount = () => { void hydrateSecureCredentials().catch(() => { /* Whoever needs a key reads again and tells why it does not work. */ }); };
+    readAccount();
+    window.addEventListener('susi-providers-updated', readAccount);
+    return () => window.removeEventListener('susi-providers-updated', readAccount);
   }, []);
 
   // Reminders also come while the microphone is off.
@@ -179,7 +190,7 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
 
   useEffect(() => engineRef.current?.setMode(mode), [mode]);
   useEffect(() => engineRef.current?.setLanguage(language), [language]);
-  useEffect(() => engineRef.current?.setVoice(voice), [voice]);
+  useEffect(() => engineRef.current?.setVoice(voice, speaksOwn ? own : null), [voice, own, speaksOwn]);
   useEffect(() => engineRef.current?.setContinuousMode(handsFree), [handsFree]);
   useEffect(() => engineRef.current?.setMicrophone(microphoneId), [microphoneId]);
 
@@ -209,12 +220,14 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
   }, [state, info]);
 
   return {
-    state, live, mode, heard, caption, language, voice, handsFree, setHandsFree, microphones, microphoneId, press, forget,
+    state, live, mode, heard, caption, language, voice: speaksOwn ? 'own' : voice, ownVoice: own, handsFree, setHandsFree, microphones, microphoneId, press, forget,
     setLanguage: useCallback((next: VoiceLang) => {
       localStorage.setItem(LANGUAGE_KEY, next);
       setLanguage(next);
     }, []),
-    setVoice: useCallback((next: LiveVoiceName) => {
+    setVoice: useCallback((next: LiveVoiceName | 'own') => {
+      chooseOwnVoice(next === 'own');
+      if (next === 'own') return;
       localStorage.setItem(VOICE_KEY, next);
       setVoice(next);
     }, []),

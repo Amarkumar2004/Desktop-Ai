@@ -13,8 +13,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { VoiceMemory } from '@/components/voice/VoiceMemory';
+import VoiceSelect from '@/components/voice/VoiceSelect';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
-import { LIVE_VOICES, isLiveVoice, type LiveVoiceName } from '@/lib/voice/live/shared';
 import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 import type { Agent } from '@/types/dashboard';
 import { VOICE_LANGUAGES, type VoiceLang, type VoiceState } from '@/types/realtimeVoice';
@@ -89,13 +89,6 @@ interface OracleVoiceCardProps {
 }
 
 const never = () => () => {};
-
-const VOICE_GROUPS = [
-  { label: 'Female voices', female: true },
-  { label: 'Male voices', female: false },
-].map(({ label, female }) => ({
-  label, voices: (Object.keys(LIVE_VOICES) as LiveVoiceName[]).filter((name) => LIVE_VOICES[name].female === female),
-}));
 
 export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChangeMode }: OracleVoiceCardProps) {
   const { state: sessionState, live, mode: voiceMode, heard, caption, handsFree, microphones, microphoneId, followLevel } = voice;
@@ -313,21 +306,7 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
               </select>
 
               {voiceMode !== 'offline' && (
-                <select
-                  aria-label="Voice of SUSI"
-                  title="Voice of SUSI"
-                  value={voice.voice}
-                  onChange={(event) => { if (isLiveVoice(event.target.value)) voice.setVoice(event.target.value); }}
-                  className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9px] font-bold text-blue-800"
-                >
-                  {VOICE_GROUPS.map((group) => (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.voices.map((name) => (
-                        <option key={name} value={name}>{`${name} (${LIVE_VOICES[name].style})`}</option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                <VoiceSelect voice={voice} className="max-w-44 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9px] font-bold text-blue-800" />
               )}
 
               {/* Continuous Hands-Free Mode Toggle */}

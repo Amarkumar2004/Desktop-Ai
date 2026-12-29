@@ -1,9 +1,11 @@
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import { ownFreeLlm, ownVoiceKey } from '@/lib/ai/providerVault';
 import { DEFAULT_LIVE_VOICE, type LiveVoiceName } from './live/shared';
+import type { OwnSpeech } from './ownSpeech';
+import { speakingVoice } from './ownVoice';
 /**
- * Speech for the simple voice. The server asks Google or ElevenLabs, and without them the browser
- * reads the text. Playback can be cancelled at any moment.
+ * Speech for the simple voice. The server asks for the user's own voice, then for one of Google's,
+ * and without them the browser reads the text. Playback can be cancelled at any moment.
  */
 
 import type { ITextToSpeech, VoiceLang } from '@/types/realtimeVoice';
@@ -31,7 +33,7 @@ export class TextToSpeech implements ITextToSpeech {
   /** The same voice as in the live talk. */
   public voice: LiveVoiceName = DEFAULT_LIVE_VOICE;
 
-  constructor(language: VoiceLang = 'hi-IN') {
+  constructor(language: VoiceLang = 'hi-IN', private readonly own?: OwnSpeech) {
     this.language = language;
     if (typeof window !== 'undefined') {
       this.synth = window.speechSynthesis;
@@ -102,6 +104,7 @@ export class TextToSpeech implements ITextToSpeech {
 
     const controller = new AbortController();
     this.requests.add(controller);
+    const own = this.own?.ready;
 
     try {
       const res = await fetchWithDesktopAuth('/api/voice/tts', {
@@ -112,13 +115,16 @@ export class TextToSpeech implements ITextToSpeech {
           voice: options?.voice || this.voice,
           apiKey: ownVoiceKey('google_gemini'),
           ...ownFreeLlm(),
+          own: own ? speakingVoice(own) : undefined,
         }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        // When the user's own voice does not answer, the server still has to ask for another one.
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(own ? 12_000 : 8_000)]),
       });
 
       if (!res.ok) {
         throw new Error(`TTS API returned ${res.status}`);
       }
+      if (own) this.own?.learn(res);
 
       if (res.headers.get('content-type')?.includes('audio')) {
         return await res.arrayBuffer();

@@ -2,12 +2,13 @@
 import { ApprovalService } from '@/lib/security/approvalService';
 import { permissionManager } from '@/lib/security/permissionManager';
 import type { VoiceState } from '@/types/realtimeVoice';
+import { OwnSpeech } from '../ownSpeech';
 import { LiveFunctions, type LiveHost } from './functions';
 import { LiveMicrophone } from './microphone';
-import { LivePlayer } from './player';
 import { APP_LINE, type LiveAnswer, type LiveProblem } from './shared';
 import { SpeechGate } from './speechGate';
 import { LiveTalk, type LiveCall } from './talk';
+import { LiveVoice } from './voice';
 
 export interface LiveEvents {
   onState(state: VoiceState): void;
@@ -28,6 +29,8 @@ const GOODBYE_MS = 8_000;
 const PAUSE_MS = 900;
 /** A line that got no answer for so long will not get one any more. */
 const ANSWER_WITHIN_MS = 20_000;
+/** Words arrive at most so long after they were spoken. */
+const WORDS_WITHIN_MS = 2_000;
 /** Functions that change something. Once is enough, however often the model asks for it. */
 const CHANGES = new Set(['use_pc', 'give_task', 'change_project', 'choose_design', 'stop']);
 
@@ -35,7 +38,7 @@ export class LiveAssistant {
   handsFree = true;
   private microphone: LiveMicrophone | null = null;
   private opening = false;
-  private readonly player: LivePlayer;
+  private readonly voice: LiveVoice;
   private readonly talk: LiveTalk;
   private readonly functions: LiveFunctions;
   private gate = new SpeechGate();
@@ -60,21 +63,22 @@ export class LiveAssistant {
   private goodbye: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe: (() => void) | null = null;
 
-  constructor(host: LiveHost, ask: (handle?: string) => Promise<LiveAnswer>, private readonly events: LiveEvents) {
-    this.player = new LivePlayer(() => this.settle());
+  constructor(host: LiveHost, ask: (handle?: string) => Promise<LiveAnswer>, private readonly events: LiveEvents, own = new OwnSpeech()) {
+    this.voice = new LiveVoice(own, () => this.settle());
     this.functions = new LiveFunctions(host, (line) => this.tell(line));
     this.talk = new LiveTalk(ask, {
       onSound: (samples) => {
         this.meantForSusi();
         this.answering = true;
-        this.player.play(samples);
+        this.voice.sound(samples);
       },
       onHeard: (words, final) => this.hear(words, final),
       onSaid: (words) => {
         this.reply += words;
+        this.voice.words(words);
         this.events.onCaption(this.reply.trim());
       },
-      onInterrupted: () => this.player.stop(),
+      onInterrupted: () => this.voice.interrupt(),
       onTurnEnd: () => this.endTurn(),
       onCalls: (calls) => { for (const call of calls) void this.call(call); },
       onCancelled: () => { /* What was started goes on. The model only no longer waits for it. */ },
@@ -99,7 +103,7 @@ export class LiveAssistant {
     this.opening = true;
     this.gate = new SpeechGate();
     this.lastUse = Date.now();
-    this.player.open();
+    this.voice.open();
     // Both take a moment. What is said meanwhile is kept and sent as soon as the line is open.
     this.talk.open();
     try {
@@ -133,7 +137,7 @@ export class LiveAssistant {
     this.unsubscribe = null;
     this.functions.stop();
     this.talk.close();
-    this.player.close();
+    this.voice.close();
     clearTimeout(this.goodbye);
     this.takeTurn();
     this.answering = false;
@@ -146,7 +150,7 @@ export class LiveAssistant {
 
   /** Cuts SUSI short. She keeps listening. */
   stopTalking(): void {
-    this.player.stop();
+    this.voice.hush();
   }
 
   /** Has SUSI tell the user something, as soon as nobody is talking. */
@@ -157,7 +161,7 @@ export class LiveAssistant {
   }
 
   private tellNext(): void {
-    if (!this.lines.length || !this.microphone || this.answering || this.player.speaking || this.gate.quietMs < PAUSE_MS) return;
+    if (!this.lines.length || !this.microphone || this.answering || this.voice.speaking || this.gate.quietMs < PAUSE_MS) return;
     this.answering = true;
     this.toldAt = this.lastUse = Date.now();
     this.telling = this.lines.splice(0);
@@ -165,7 +169,7 @@ export class LiveAssistant {
   }
 
   private listen(samples: Int16Array): void {
-    const { send, closed } = this.gate.push(samples, this.player.speaking);
+    const { send, closed } = this.gate.push(samples, this.voice.speaking);
     this.events.onLevel(this.gate.level);
     for (const piece of send) this.talk.hear(piece);
     if (closed) this.talk.endOfSound();
@@ -177,6 +181,8 @@ export class LiveAssistant {
   }
 
   private hear(words: string, final: boolean): void {
+    // For Google the answer is over. That it is still being heard, and that the user talks into it, is only known here.
+    if (!this.answering && this.voice.speaking && this.gate.quietMs < WORDS_WITHIN_MS) this.voice.interrupt();
     if (!final) return this.events.onWords(`${this.heard}${words}`.trim(), false);
     this.heard += words;
     this.started.clear();
@@ -205,6 +211,7 @@ export class LiveAssistant {
   }
 
   private endTurn(): void {
+    this.voice.end();
     this.answering = false;
     this.telling = [];
     this.takeTurn();
@@ -231,7 +238,7 @@ export class LiveAssistant {
       return;
     }
     const silent = call.name === 'stop' && call.args.what === 'talking';
-    if (silent) this.player.stop();
+    if (silent) this.voice.hush();
     this.running++;
     this.settle();
     const key = `${call.name} ${JSON.stringify(call.args)}`;
@@ -247,12 +254,12 @@ export class LiveAssistant {
 
   /** Shows what is going on, and hangs up after the last word when that was agreed. */
   private settle(): void {
-    if (this.leaving && !this.answering && !this.player.speaking && !this.running && this.reply === '' && this.microphone) {
+    if (this.leaving && !this.answering && !this.voice.speaking && !this.running && this.reply === '' && this.microphone) {
       this.leaving = false;
       this.stop();
       return;
     }
-    const state: VoiceState = !this.active ? 'idle' : this.player.speaking ? 'speaking' : this.running ? 'thinking' : 'listening';
+    const state: VoiceState = !this.active ? 'idle' : this.voice.speaking ? 'speaking' : this.running ? 'thinking' : 'listening';
     if (state === this.state) return;
     this.state = state;
     this.events.onState(state);

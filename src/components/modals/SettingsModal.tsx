@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { X, Settings, Volume2, Bell, Activity, KeyRound, ChevronRight } from 'lucide-react';
 import NotificationChoices from '@/components/account/NotificationChoices';
 import Toggle from '@/components/account/ui/Toggle';
-import { LIVE_VOICES, isLiveVoice, type LiveVoiceName } from '@/lib/voice/live/shared';
+import VoiceSelect from '@/components/voice/VoiceSelect';
 import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 import { VOICE_LANGUAGES, type VoiceLang } from '@/types/realtimeVoice';
 import Overlay from './Overlay';
@@ -77,11 +77,7 @@ export default function SettingsModal({ isOpen, onClose, voice, statusSeconds, o
               </select>
             </Row>
             <Row label="Voice of SUSI">
-              <select className={field} value={voice.voice} onChange={(event) => { if (isLiveVoice(event.target.value)) voice.setVoice(event.target.value); }}>
-                {(Object.keys(LIVE_VOICES) as LiveVoiceName[]).map((name) => (
-                  <option key={name} value={name}>{`${name} (${LIVE_VOICES[name].female ? 'female' : 'male'}, ${LIVE_VOICES[name].style})`}</option>
-                ))}
-              </select>
+              <VoiceSelect voice={voice} className={field} />
             </Row>
             <Row label="Microphone">
               <select className={field} value={voice.microphoneId} disabled={talking} onChange={(event) => voice.setMicrophone(event.target.value)}>

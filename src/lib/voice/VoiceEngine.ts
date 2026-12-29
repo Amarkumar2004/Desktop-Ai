@@ -14,6 +14,7 @@ import type {
   VoiceProcessResult,
 } from '@/types/realtimeVoice';
 import { VoiceActivityDetection } from './VoiceActivityDetection';
+import type { OwnSpeech } from './ownSpeech';
 import { SpeechToText } from './SpeechToText';
 import { TextToSpeech } from './TextToSpeech';
 import type { ThoughtRound, VoiceCall } from '@/backend/services/voiceBrain';
@@ -124,11 +125,11 @@ export class VoiceEngine {
   private responseListeners: Set<(res: VoiceProcessResult) => void> = new Set();
   private errorListeners: Set<(err: string) => void> = new Set();
 
-  constructor(private readonly onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string, host?: LiveHost) {
+  constructor(private readonly onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string, host?: LiveHost, own?: OwnSpeech) {
     this.functions = host ? new LiveFunctions(host, (line, urgent) => urgent ? this.askForClick() : this.tell(line)) : null;
     this.vad = new VoiceActivityDetection({ energyThreshold: 0.008, silenceDelayMs: 1500, speechHoldMs: 100, maxSpeechMs: 15_000 });
     this.stt = new SpeechToText(this.language);
-    this.tts = new TextToSpeech(this.language);
+    this.tts = new TextToSpeech(this.language, own);
     this.wakeWord = new WakeWordDetector();
     this.tools = new ToolExecutor();
     this.chunker = new TextChunker();

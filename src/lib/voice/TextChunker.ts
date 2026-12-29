@@ -16,10 +16,11 @@ export class TextChunker {
   private sequenceCounter = 0;
   private isFirstChunk = true;
 
-  // Primary sentence terminators
-  private sentenceRegex = /([.?!।\n]+)(?:\s+|$)/;
-  // Natural clause break terminators for first-phrase low latency
-  private clauseRegex = /([,;:—]+)(?:\s+|$)/;
+  // Primary sentence terminators. After a digit the rest of a number such as 3.5 may still come.
+  private sentenceRegex = /([.?!।\n]+)(?:\s+|(?<!\d\.)$)/;
+  // The first phrase may end at a comma, so that the answer begins soon. A single word would sound cut off.
+  // The digits of 1,25,000 and 10:30 may still come.
+  private clauseRegex = /^([^.?!।\n]{12,}?[,;:—]+)(?:\s+|(?<!\d[,:])$)/;
 
   /**
    * Appends incoming LLM token/delta and returns any completed natural speech chunks

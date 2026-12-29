@@ -17,6 +17,7 @@ const SECTIONS: InfoSection[] = [
   { title: 'What goes to other services', points: [
     'What you ask, together with the files you add, goes to the AI service whose key you use.',
     'While the live voice is on, the sound of your microphone goes to Google. It switches itself off after 15 minutes without use. The simple voice sends single recordings to the speech service whose key you use, and the text it speaks to the service that reads it aloud.',
+    'If you use a voice from ElevenLabs, the text of what SUSI says goes to ElevenLabs, together with your key from there. The sound of your microphone does not.',
     'When you ask what is on your screen, one picture of the screen goes to the AI service whose key you use. This is only possible if you have allowed it in the setup. SUSI does not keep the picture.',
     'For research, SUSI sends search words to search services such as DuckDuckGo and Wikipedia and opens the websites it reads.',
     'For the weather, SUSI sends the name of the place to Open-Meteo.',

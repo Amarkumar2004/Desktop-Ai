@@ -7,6 +7,7 @@ import type {
 import { createClient } from '@/backend/supabase/client';
 import type { Json } from '@/backend/types/database';
 import { aiProvider } from '@/data/aiProviders';
+import { isOwnVoice, type OwnVoice } from '@/lib/voice/ownVoice';
 
 export const STORAGE_KEY_SELECTED_MODEL = 'susi_ai_selected_model_v2';
 const CREDENTIAL_SERVICE = 'susi-ai';
@@ -115,6 +116,8 @@ type ProviderAccount = {
   id: string;
   revision: string | null;
   connections: ProviderConnectionMetadata[];
+  /** The user's voice at ElevenLabs. It is stored in the same place, but it is no AI that answers. */
+  voice: OwnVoice | null;
   loading?: Promise<ProviderConnectionMetadata[]>;
 };
 
@@ -128,12 +131,31 @@ function notifyProviderUpdate() {
 
 export function setBrowserProviderOwner(owner: string | null) {
   if (typeof window === 'undefined' || (providerAccount?.id ?? null) === owner) return;
-  providerAccount = owner ? { id: owner, revision: null, connections: [] } : null;
+  providerAccount = owner ? { id: owner, revision: null, connections: [], voice: null } : null;
   notifyProviderUpdate();
 }
 
 export function getStoredProviderConnections(): ProviderConnectionMetadata[] {
   return providerAccount?.connections ?? [];
+}
+
+export const getOwnVoice = (): OwnVoice | null => providerAccount?.voice ?? null;
+
+const VOICE_SERVICE = 'elevenlabs';
+
+/** Versions before 0.1.25 list it among the AI services. For them it is one that is not connected. */
+const storedVoice = ({ key, ...voice }: OwnVoice) => ({
+  id: VOICE_SERVICE, workspaceId: '', provider: VOICE_SERVICE, providerLabel: 'ElevenLabs', displayName: 'ElevenLabs voice',
+  maskedKeySuffix: `••••${key.slice(-4)}`, rawKey: key, selectedModel: voice.model, availableModels: [], status: 'not_connected',
+  capabilities: { voice: false, chat: false, code: false }, createdAt: new Date().toISOString(), voice,
+});
+
+/** Separates the voice from the AI services. */
+function sortStored(stored: unknown[]): Pick<ProviderAccount, 'connections' | 'voice'> {
+  const isVoice = (entry: unknown) => (entry as { provider?: unknown } | null)?.provider === VOICE_SERVICE;
+  const found = stored.find(isVoice) as { rawKey?: unknown; voice?: object } | undefined;
+  const voice = found && { ...found.voice, key: found.rawKey };
+  return { connections: stored.filter((entry) => !isVoice(entry)) as ProviderConnectionMetadata[], voice: isOwnVoice(voice) ? voice : null };
 }
 
 const voiceConnection = (provider: AiProviderId) => getStoredProviderConnections().find((connection) =>
@@ -171,27 +193,31 @@ export function hydrateSecureCredentials(): Promise<ProviderConnectionMetadata[]
       throw new Error('Could not load the API keys for this account.');
     }
     account.revision = data.revision;
-    account.connections = data.connections as unknown as ProviderConnectionMetadata[];
+    Object.assign(account, sortStored(data.connections));
     notifyProviderUpdate();
     return account.connections;
   })().finally(() => { account.loading = undefined; });
   return account.loading;
 }
 
-export async function saveStoredProviderConnections(
-  connections: ProviderConnectionMetadata[],
-  expectedOwner: string | null,
-): Promise<void> {
+export const saveStoredProviderConnections = (connections: ProviderConnectionMetadata[], expectedOwner: string | null): Promise<void> =>
+  writeAccount({ connections }, expectedOwner);
+
+/** Null removes the voice. */
+export const saveOwnVoice = (voice: OwnVoice | null, expectedOwner: string | null): Promise<void> => writeAccount({ voice }, expectedOwner);
+
+async function writeAccount(change: Partial<Pick<ProviderAccount, 'connections' | 'voice'>>, expectedOwner: string | null): Promise<void> {
   const account = providerAccount;
   if (!account || account.id !== expectedOwner) throw new Error('Sign in to save API keys for this account.');
   const client = createClient();
   if (!client) throw new Error('API key storage is unavailable.');
   if (account.revision === null) throw new Error('Load the account API keys before saving changes.');
+  const { connections = account.connections, voice = account.voice } = change;
 
   const { data, error } = await client.rpc('write_provider_connections', {
     p_owner: account.id,
     p_revision: account.revision,
-    p_connections: connections as unknown as Json,
+    p_connections: [...connections, ...(voice ? [storedVoice(voice)] : [])] as unknown as Json,
   });
   if (account !== providerAccount) throw new Error('The signed-in account changed.');
   if (error?.code === '40001') {
@@ -201,7 +227,7 @@ export async function saveStoredProviderConnections(
   }
   if (error || typeof data !== 'string') throw new Error('Could not save the API keys to the database.');
   account.revision = data;
-  account.connections = connections;
+  Object.assign(account, { connections, voice });
   notifyProviderUpdate();
 }
 

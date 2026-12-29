@@ -3,9 +3,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { ArrowUpRight, CheckCircle2, CircleAlert, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { ExternalLink } from '@/components/team/Markdown';
+import OwnVoiceForm from '@/components/voice/OwnVoiceForm';
 import { AI_PROVIDERS, aiProvider } from '@/data/aiProviders';
 import { readPastedKey } from '@/lib/ai/keyDetection';
+import { getOwnVoice } from '@/lib/ai/providerVault';
 import { MAX_CONNECTIONS, buildConnection, readKeyModels, testModel, type KeyModels, type KeyProblem, type ProviderKeyInput } from '@/lib/ai/providerClient';
+import { savedLanguage } from '@/lib/voice/voiceChoice';
 import type { AiProviderConfig, AiProviderId, ProviderConnectionMetadata } from '@/types/aiProviders';
 import ModelList from './ModelList';
 import UseSwitches from './UseSwitches';
@@ -32,11 +35,13 @@ function KeyPages({ providers }: { providers: AiProviderConfig[] }) {
 }
 
 /** Paste a key: SUSI recognises whose it is, reads which models it can use and saves it after a test. */
-export default function AddKeyForm({ connections, start, onSave, onCancel }: {
+export default function AddKeyForm({ connections, start, onSave, onVoice, onCancel }: {
   connections: ProviderConnectionMetadata[];
   /** The service that is assumed until the key says something else. */
   start?: AiProviderId;
   onSave: (connection: ProviderConnectionMetadata) => Promise<void>;
+  /** The key was one of ElevenLabs, and its voice now speaks for SUSI. */
+  onVoice?: (name: string) => void;
   onCancel?: () => void;
 }) {
   const [pasted, setPasted] = useState('');
@@ -49,6 +54,7 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
   const [uses, setUses] = useState({ voice: true, chat: true, code: true });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [voiceName, setVoiceName] = useState('');
   /** Typing is not finished with the first letter, a paste is. */
   const delay = useRef(0);
   /** The check waits for the end of the typing. Enter does not wait. */
@@ -88,7 +94,8 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
   const address = givenAddress ?? found?.address ?? config?.baseUrl ?? '';
   const model = found?.models.some((item) => item.id === picked) ? picked : found?.recommended ?? '';
   const previous = connections.find((connection) => connection.provider === provider);
-  const full = !previous && connections.length >= MAX_CONNECTIONS;
+  // The voice from ElevenLabs takes one of the places.
+  const full = !previous && connections.length + (getOwnVoice() ? 1 : 0) >= MAX_CONNECTIONS;
   const costs = found && !config?.allFree && !found.models.find((item) => item.id === model)?.free;
 
   const showModels = () => list.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
@@ -144,8 +151,18 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
     }
   };
 
+  if (key?.voice) {
+    return (
+      <div className="space-y-4">
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">This is a key of ElevenLabs. It cannot answer questions, but it gives SUSI a voice.</p>
+        <OwnVoiceForm language={savedLanguage()} startKey={key.key} onCancel={() => read('', 0)} onSaved={({ name }) => { read('', 0); setVoiceName(name); onVoice?.(name); }} />
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={(event) => void save(event)} className="space-y-4" autoComplete="off">
+      {voiceName && !pasted && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs leading-relaxed text-emerald-900"><strong>{voiceName}</strong> now speaks for SUSI. To think, SUSI also needs the key of an AI.</p>}
       <div>
         <label htmlFor={keyId} className="mb-1.5 block text-xs font-bold text-stone-800">Paste your API key</label>
         <div className="relative">
@@ -233,7 +250,7 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
         </section>
       )}
 
-      {full && found && <p role="alert" className="text-xs font-semibold text-rose-800">You have {MAX_CONNECTIONS} services. Remove one before you add another.</p>}
+      {full && found && <p role="alert" className="text-xs font-semibold text-rose-800">Your account holds {MAX_CONNECTIONS} services. Remove one before you add another.</p>}
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-relaxed text-rose-900">{error}</p>}
 
       {(onCancel || found) && (
