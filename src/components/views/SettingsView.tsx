@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { desktopSetupEnabled, isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { LOOK_FOR_UPDATE } from '@/lib/desktop/update';
 import {
   Settings,
   User,
@@ -10,8 +11,6 @@ import {
   KeyRound,
   ChevronRight,
   Shield,
-  Bell,
-  Sparkles,
 } from 'lucide-react';
 
 interface SettingsViewProps {
@@ -27,10 +26,10 @@ export default function SettingsView({
   onNavigateToAccount,
   onNavigateToDashboard,
 }: SettingsViewProps) {
-  const [showDesktopSetup, setShowDesktopSetup] = useState(false);
-  useEffect(() => setShowDesktopSetup(desktopSetupEnabled && isNativeDesktop()), []);
+  const [isDesktop, setIsDesktop] = useState(false);
+  useEffect(() => setIsDesktop(isNativeDesktop()), []);
   const settingsSections = [
-    ...(showDesktopSetup ? [{
+    ...(isDesktop && desktopSetupEnabled ? [{
       id: 'desktop-setup',
       title: 'Desktop Setup',
       description: 'Set up local AI, change PC permissions, or test your microphone.',
@@ -144,16 +143,26 @@ export default function SettingsView({
           }
 
           return (
-            <div
+            <button
+              type="button"
               key={section.id}
               onClick={section.onClick}
-              className="block h-full"
+              className="block h-full w-full text-left"
             >
               {content}
-            </div>
+            </button>
           );
         })}
       </div>
+
+      {isDesktop && (
+        <p className="text-center text-xs text-stone-500">
+          SUSI {process.env.NEXT_PUBLIC_APP_VERSION} for Windows ·{' '}
+          <button type="button" onClick={() => window.dispatchEvent(new Event(LOOK_FOR_UPDATE))} className="font-semibold text-stone-700 underline underline-offset-2 hover:text-amber-700">
+            Look for a new version
+          </button>
+        </p>
+      )}
     </div>
   );
 }

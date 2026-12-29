@@ -43,7 +43,7 @@ function withTeamWork(agents: AgentRuntimeState[], caller: ApiCallerIdentity): A
       taskId: task.taskId,
       title: task.title,
       place: task.place,
-      helpers: task.helpers.map(({ id, name, job, status, activity }) => ({ id, name, job, status, activity })),
+      helpers: task.helpers.map(({ id, name, job, status, activity, specialist, role }) => ({ id, name, job, status, activity, specialist, role })),
     };
   });
 }

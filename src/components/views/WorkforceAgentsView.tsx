@@ -18,7 +18,9 @@ import {
   Zap,
 } from 'lucide-react';
 import AgentAvatar from '@/components/common/AgentAvatar';
+import SpecialistDirectory from '@/components/team/SpecialistDirectory';
 import { AgentLog, agentTask, AgentWork, TaskTeamButton, TaskTeamLine, useTaskRuns } from '@/components/team/TaskTeam';
+import { SPECIALISTS } from '@/data/specialists';
 import { useTeam } from '@/lib/agentTeam/client';
 import { isTeamAgentId } from '@/lib/agentTeam/types';
 import { Agent, TaskItem, AgentId } from '@/types/dashboard';
@@ -155,6 +157,13 @@ export default function WorkforceAgentsView({
 
           {/* Quick Global Actions */}
           <div className="flex items-center gap-2.5 flex-wrap">
+            <a
+              href="#specialists"
+              className="px-3.5 py-2 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-xl flex items-center gap-2 transition-all shadow-2xs active:scale-95"
+            >
+              <Users className="w-4 h-4 text-amber-500" />
+              {SPECIALISTS.length} specialists
+            </a>
             <button
               onClick={onNavigateToTown}
               className="px-3.5 py-2 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-xl flex items-center gap-2 transition-all shadow-2xs cursor-pointer active:scale-95"
@@ -199,8 +208,8 @@ export default function WorkforceAgentsView({
               <Users className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-[11px] font-semibold text-stone-500">Helpers working</div>
-              <div className="text-base font-black text-stone-900 font-mono">{workingHelpers}</div>
+              <div className="text-[11px] font-semibold text-stone-500">Specialists working</div>
+              <div className="text-base font-black text-stone-900 font-mono">{workingHelpers} of {SPECIALISTS.length}</div>
             </div>
           </div>
 
@@ -540,6 +549,8 @@ export default function WorkforceAgentsView({
           );
         })}
       </div>
+
+      <SpecialistDirectory id="specialists" />
 
       {/* ========================================================================= */}
       {/* 4. WORKFORCE STATIONS & FACILITY OVERVIEW                                  */}

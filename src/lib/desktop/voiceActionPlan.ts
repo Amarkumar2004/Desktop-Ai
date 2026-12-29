@@ -10,7 +10,11 @@ export function voiceActionsToPlan(actions: Array<{ type: string; payload?: Reco
   return actions.map(({ type, payload = {} }) => {
     let label: string;
     switch (type) {
-      case 'OPEN_APP': label = `open ${quote(payload.appName ?? payload.target)}`; break;
+      case 'OPEN_APP':
+        label = `open app ${quote(payload.appName ?? payload.target)}`;
+        // Several steps in one name were not understood.
+        if (/\s(?:then|phir|फिर)\s/iu.test(label)) throw new Error('This is not the name of an app.');
+        break;
       case 'OPEN_URL': label = `open ${quote(payload.url ?? payload.target)}`; break;
       case 'OPEN_SPECIAL_FOLDER': label = `open folder ${quote(payload.folder)}`; break;
       case 'TAKE_SCREENSHOT': label = 'take a screenshot'; break;

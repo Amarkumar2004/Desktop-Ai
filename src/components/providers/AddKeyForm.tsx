@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
-import { ArrowUpRight, Check, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowUpRight, CheckCircle2, CircleAlert, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { ExternalLink } from '@/components/team/Markdown';
 import { AI_PROVIDERS, aiProvider } from '@/data/aiProviders';
 import { readPastedKey } from '@/lib/ai/keyDetection';
@@ -51,6 +51,11 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
   const [error, setError] = useState('');
   /** Typing is not finished with the first letter, a paste is. */
   const delay = useRef(0);
+  /** The check waits for the end of the typing. Enter does not wait. */
+  const waiting = useRef(false);
+  /** Enter was pressed before the models were there, so they get the focus when they come. */
+  const toModels = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
   const keyId = useId();
   const addressId = useId();
   const serviceId = useId();
@@ -58,15 +63,18 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
   const key = useMemo(() => readPastedKey(pasted), [pasted]);
   const provider = choice ?? (key?.sure ? key.providers[0] : start);
   const config = provider ? aiProvider(provider) : undefined;
-  const address = ownAddress ?? key?.address ?? config?.baseUrl ?? '';
-  const ready = Boolean(key && !key.problem && config && (!config.ownAddress || looksLikeAddress(address)));
-  const id = ready ? JSON.stringify([provider, key!.key, config!.ownAddress ? address.trim() : null, attempt]) : '';
+  /** Typed, or copied together with the key. Without it SUSI looks for the program itself. */
+  const givenAddress = ownAddress ?? key?.address;
+  const ready = Boolean(key && !key.problem && config && (!config.ownAddress || looksLikeAddress(givenAddress ?? config.baseUrl)));
+  const id = ready ? JSON.stringify([provider, key!.key, config!.ownAddress ? givenAddress?.trim() ?? null : null, attempt]) : '';
 
   useEffect(() => {
     if (!id) return;
     const [service, apiKey, baseUrl] = JSON.parse(id) as [AiProviderId, string, string | null];
     const controller = new AbortController();
+    waiting.current = delay.current > 0;
     const timer = setTimeout(() => {
+      waiting.current = false;
       readKeyModels({ provider: service, apiKey, baseUrl: baseUrl ?? undefined }, controller.signal).then(
         (found) => setCheck({ id, found }),
         (problem: KeyProblem) => { if (!controller.signal.aborted) setCheck({ id, problem }); },
@@ -77,13 +85,33 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
 
   const result = check?.id === id ? check : undefined;
   const found = result?.found;
+  const address = givenAddress ?? found?.address ?? config?.baseUrl ?? '';
   const model = found?.models.some((item) => item.id === picked) ? picked : found?.recommended ?? '';
   const previous = connections.find((connection) => connection.provider === provider);
   const full = !previous && connections.length >= MAX_CONNECTIONS;
   const costs = found && !config?.allFree && !found.models.find((item) => item.id === model)?.free;
 
+  const showModels = () => list.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+  useEffect(() => {
+    if (!found || !toModels.current) return;
+    toModels.current = false;
+    showModels();
+  }, [found]);
+
+  /** Enter shows the models of the key at once. In the list it saves the chosen one. */
+  const enter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (found) return showModels();
+    toModels.current = true;
+    if (!waiting.current && !result?.problem) return;
+    delay.current = 0;
+    setAttempt(attempt + 1);
+  };
+
   const read = (text: string, wait: number) => {
     delay.current = wait;
+    toModels.current = false;
     setPasted(text);
     setChoice(undefined);
     setOwnAddress(undefined);
@@ -122,7 +150,7 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
         <label htmlFor={keyId} className="mb-1.5 block text-xs font-bold text-stone-800">Paste your API key</label>
         <div className="relative">
           <input id={keyId} autoFocus type={visible ? 'text' : 'password'} value={key?.key ?? pasted} spellCheck={false} autoComplete="off" autoCapitalize="off"
-            placeholder="From any AI service. SUSI finds out which one." onPaste={paste} onChange={(event) => read(event.target.value, 700)} className={`${field} pr-10 ${key ? 'font-mono' : ''}`} />
+            placeholder="From any AI service. SUSI finds out which one." onPaste={paste} onKeyDown={enter} onChange={(event) => read(event.target.value, 700)} className={`${field} pr-10 ${key ? 'font-mono' : ''}`} />
           <button type="button" onClick={() => setVisible(!visible)} aria-label={visible ? 'Hide the key' : 'Show the key'} className="absolute inset-y-0 right-0 grid w-10 place-items-center text-stone-500 hover:text-stone-900">
             {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
@@ -145,10 +173,17 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
         )}
 
         {key && !key.problem && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-3 py-2 ${found ? 'border-emerald-200 bg-emerald-50' : result?.problem ? 'border-rose-200 bg-rose-50' : 'border-stone-200 bg-stone-50'}`}>
             {config && (
-              <p className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
-                <Check className="h-4 w-4 text-emerald-600" aria-hidden /> {config.name}{choice || !key.sure ? '' : ' key'}
+              <p role="status" className="flex min-w-0 items-center gap-2 text-xs text-stone-800">
+                {found ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden />
+                  : result?.problem ? <CircleAlert className="h-4 w-4 shrink-0 text-rose-700" aria-hidden />
+                    : id && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600 motion-reduce:animate-none" aria-hidden />}
+                <span>
+                  <strong className="text-stone-900">{config.name} key.</strong>{' '}
+                  {found ? `${found.tested ? 'It works' : 'It is right'}, with ${found.models.length === 1 ? '1 model' : `${found.models.length} models`}.`
+                    : result?.problem ? 'It does not work yet.' : id && 'Checking it and reading its models'}
+                </span>
               </p>
             )}
             <label htmlFor={serviceId} className="ml-auto text-[11px] text-stone-600">{config ? 'Not right?' : 'All services'}</label>
@@ -157,6 +192,15 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
               {!provider && <option value="" disabled>Choose a service</option>}
               {AI_PROVIDERS.map(({ id: service, name }) => <option key={service} value={service}>{name}</option>)}
             </select>
+            {result?.problem && (
+              <div role="alert" className="w-full space-y-1.5 pb-1 text-xs leading-relaxed text-rose-900">
+                <p>{result.problem.message}</p>
+                <p className="flex gap-4">
+                  <button type="button" onClick={() => { delay.current = 0; setAttempt(attempt + 1); }} className="font-bold underline underline-offset-2">Try again</button>
+                  {config?.keyPage && result.problem.reason !== 'unreachable' && <ExternalLink href={config.keyPage} className="inline-flex items-center gap-0.5 font-bold underline underline-offset-2">Open {config.name}<ArrowUpRight className="h-3 w-3" aria-hidden /></ExternalLink>}
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -167,28 +211,9 @@ export default function AddKeyForm({ connections, start, onSave, onCancel }: {
           </div>
         )}
 
-        {id && !result && (
-          <p role="status" className="flex items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-3 text-xs text-stone-700">
-            <Loader2 className="h-4 w-4 animate-spin text-amber-600 motion-reduce:animate-none" aria-hidden /> Asking {config?.company} which models your key can use
-          </p>
-        )}
-
-        {result?.problem && (
-          <div role="alert" className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-relaxed text-rose-900">
-            <p>{result.problem.message}</p>
-            <p className="flex gap-4">
-              <button type="button" onClick={() => { delay.current = 0; setAttempt(attempt + 1); }} className="font-bold underline underline-offset-2">Try again</button>
-              {config?.keyPage && result.problem.reason !== 'unreachable' && <ExternalLink href={config.keyPage} className="inline-flex items-center gap-0.5 font-bold underline underline-offset-2">Open {config.name}<ArrowUpRight className="h-3 w-3" aria-hidden /></ExternalLink>}
-            </p>
-          </div>
-        )}
-
         {found && (
-          <div className="space-y-2">
-            <p className="text-xs text-stone-700">
-              <strong className="text-stone-900">{found.models.length === 1 ? '1 model' : `${found.models.length} models`}</strong> for this key.
-              {found.tested && ' The key works.'}
-            </p>
+          <div ref={list} className="space-y-2">
+            <p className="text-xs font-bold text-stone-800">Which model should SUSI use?</p>
             {found.note && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{found.note} You can save the key now, SUSI uses it as soon as it answers.</p>}
             <ModelList models={found.models} value={model} recommended={found.recommended} onChange={setPicked} />
             {costs && <p className="text-[11px] text-stone-600">Answers of this model may cost money at {config?.company}. SUSI uses no other paid model there.</p>}

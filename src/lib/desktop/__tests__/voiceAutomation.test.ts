@@ -160,7 +160,7 @@ describe('natural scrolling and validated PC plans', () => {
     try {
       await engine.processCommandStreaming('mere liye browser chala dena');
       expect(dispatch).toHaveBeenCalledTimes(2); // Initial local check, then one structured plan.
-      expect(dispatch.mock.calls[1]).toEqual(['mere liye browser chala dena', true, 'open "Edge"']);
+      expect(dispatch.mock.calls[1]).toEqual(['mere liye browser chala dena', true, 'open app "Edge"']);
       expect(response).not.toHaveBeenCalled();
     } finally {
       engine.cleanup();

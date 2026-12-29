@@ -1,11 +1,24 @@
 import type { SeatState } from "@/types/game";
 import type { SeatDef } from "@/components/game/utils/MapHelpers";
+import type { SpecialistSection } from "@/data/specialists";
 import type { AgentRuntimeState, TeamHandoff } from "./agentTeam/types";
 import { createLogger } from "./logger";
 
 const log = createLogger("GameEventBus");
 
 export interface GameEventMap {
+  /** The house is on the screen and can show somebody. */
+  "town-ready": [];
+  /** Moves the view to the cabin of a department, or back to the whole house. */
+  "show-department": [section: SpecialistSection | null];
+  /** Closer or further away. */
+  "zoom-town": [direction: 1 | -1];
+  /**
+   * The user wants to give a task. All tasks go to the manager, who passes the work on.
+   * `clicked` is the person on the map who was clicked instead of the manager.
+   */
+  "open-manager": [clicked?: string];
+  "manager-closed": [];
   "seats-discovered": [seats: SeatDef[]];
   /** What the four agents really do now, and the last thing one of them handed to another. */
   "susi-runtime-updated": [agents: AgentRuntimeState[], handoff: TeamHandoff | null];
@@ -20,15 +33,8 @@ export interface GameEventMap {
   "task-completed": [runId: string];
   "task-failed": [runId: string];
   "subagent-assigned": [runId: string, parentRunId: string, label: string, seatId?: string];
-  "open-terminal": [seatId?: string];
-  "open-terminal-queue": [seatId: string];
   "stop-task": [runId: string, seatId: string];
-  /** The user clicked a character on the map, or asked in its menu to see its task. */
-  "seat-clicked": [seatId: string];
-  "stop-team-task": [taskId: string];
-  "terminal-closed": [];
   "new-session-for-seat": [seatId: string];
-  "open-session-history": [seatId: string];
 }
 
 type Listener<T extends unknown[]> = (...args: T) => void;

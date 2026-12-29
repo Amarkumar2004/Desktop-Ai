@@ -6,6 +6,7 @@ import { deleteTask } from '@/backend/services/taskService';
 import {
   buildDesign, changeProject, chooseDesign, continueTeamTask, removeTeamTask, stopTeamTask, testProjectAgain, useTeamRun,
 } from '@/lib/agentTeam/client';
+import { specialist } from '@/data/specialists';
 import { isFinished, type TeamRunSnapshot } from '@/lib/agentTeam/types';
 import { folderName, makeZip } from '@/lib/agentTeam/zip';
 import { useToast } from '@/lib/toast/ToastContext';
@@ -13,9 +14,11 @@ import { Duration, ProgressBar, StatusPill } from './look';
 import Markdown from './Markdown';
 import ProjectPreview from './ProjectPreview';
 import { DesignsPanel, FilesPanel, LogPanel, ResearchPanel, TestsPanel } from './RunPanels';
+import SpecialistFace from './SpecialistFace';
 import TeamBoard, { PhaseSteps } from './TeamBoard';
+import WorkflowChart from './WorkflowChart';
 
-type Tab = 'answer' | 'preview' | 'files' | 'research' | 'designs' | 'tests' | 'log';
+type Tab = 'workflow' | 'answer' | 'preview' | 'files' | 'research' | 'designs' | 'tests' | 'log';
 
 const complete = (run: TeamRunSnapshot) => run.files.length > 0 && run.files.every((file) => file.status === 'done');
 const isWeb = (run: TeamRunSnapshot) => run.deliverable === 'website' || run.deliverable === 'web_tool';
@@ -24,6 +27,7 @@ function tabsFor(run: TeamRunSnapshot): Array<{ id: Tab; label: string }> {
   const has = (id: string) => run.phases.some((phase) => phase.id === id);
   const builds = has('build');
   return [
+    { id: 'workflow', label: 'Workflow' },
     ...(!builds ? [{ id: 'answer' as const, label: 'Answer' }] : []),
     ...(builds && (isWeb(run) || !run.deliverable) ? [{ id: 'preview' as const, label: 'Preview' }] : []),
     ...(builds ? [{ id: 'files' as const, label: 'Files' }] : []),
@@ -38,12 +42,8 @@ function tabsFor(run: TeamRunSnapshot): Array<{ id: Tab; label: string }> {
 function liveTab(run: TeamRunSnapshot): Tab {
   if (run.status === 'needs_choice') return 'designs';
   if (run.answer) return 'answer';
-  const phase = run.phases.find((item) => item.status === 'working' || item.status === 'failed')?.id;
-  if (phase === 'analysis') return 'designs';
-  if (phase === 'build') return 'files';
-  if (phase === 'test') return 'tests';
-  if (isFinished(run.status) && run.files.length) return isWeb(run) && complete(run) ? 'preview' : 'files';
-  return 'research';
+  if (run.status === 'completed' && run.files.length) return isWeb(run) && complete(run) ? 'preview' : 'files';
+  return 'workflow';
 }
 
 function ChangeForm({ busy, onSend }: { busy: boolean; onSend: (wish: string) => Promise<boolean> }) {
@@ -99,6 +99,7 @@ export default function TeamRunView({ taskId, onOpen, onRemoved }: { taskId: str
   const wanted = picked ?? liveTab(run);
   const tab = tabs.some((item) => item.id === wanted) ? wanted : tabs[0].id;
   const written = finished && files.length > 0 && complete(run);
+  const person = specialist(run.specialist);
 
   const download = () => {
     const url = URL.createObjectURL(new Blob([makeZip(folderName(run.title), files)], { type: 'application/zip' }));
@@ -126,7 +127,8 @@ export default function TeamRunView({ taskId, onOpen, onRemoved }: { taskId: str
             <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
               <StatusPill run={run} />
               <Duration from={run.startedAt} to={run.finishedAt ?? (run.status === 'needs_choice' ? run.updatedAt : null)} />
-              <span>{run.assignedAgent === 'SUSI' ? 'Whole team' : `${run.assignedAgent} alone`}</span>
+              {person ? <span className="flex items-center gap-1.5"><SpecialistFace id={person.id} size={18} className="rounded" />{person.name}, {person.role}</span>
+                : <span>{run.assignedAgent === 'SUSI' ? 'Whole team' : `${run.assignedAgent} alone`}</span>}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -162,6 +164,7 @@ export default function TeamRunView({ taskId, onOpen, onRemoved }: { taskId: str
         ))}
       </div>
       <div role="tabpanel" id="team-panel" aria-labelledby={`team-tab-${tab}`}>
+        {tab === 'workflow' && <WorkflowChart run={run} />}
         {tab === 'answer' && (run.answer ? <Markdown text={run.answer} /> : <p className="p-10 text-center text-xs text-stone-500">The answer appears here while it is written.</p>)}
         {tab === 'preview' && (complete(run) ? <ProjectPreview files={files} title={run.title} />
           : <p className="p-10 text-center text-xs text-stone-500">The project opens here as soon as LEX has written every file{run.files.length ? ` (${run.files.filter((file) => file.status === 'done').length} of ${run.files.length} so far)` : ''}.</p>)}

@@ -23,7 +23,6 @@ export function VoiceButton({ voice }: { voice: VoiceAssistant }) {
       <button
         type="button"
         onClick={voice.press}
-        disabled={voice.state === 'thinking' && !voice.live}
         aria-label={label}
         title={label}
         className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${className}`}

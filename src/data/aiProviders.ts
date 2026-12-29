@@ -28,8 +28,10 @@ export const AI_PROVIDERS: AiProviderConfig[] = [
     company: 'the FreeLLMAPI app on this computer',
     description: 'The app on your computer that joins many free AI services behind one key.',
     dialect: 'openai',
-    baseUrl: 'http://localhost:3001/v1',
+    // The Windows app starts at this port, an installation with Docker at the other one.
+    baseUrl: 'http://localhost:31415/v1',
     ownAddress: true,
+    otherAddresses: ['http://localhost:3001/v1'],
     keyForm: /freellmapi-[\w-]{16,}/,
     keyExample: 'freellmapi-…',
     keyPage: 'https://github.com/tashfeenahmed/freellmapi/releases/latest',

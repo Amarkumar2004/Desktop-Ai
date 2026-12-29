@@ -82,10 +82,15 @@ if (!existsSync(licenseCache)) {
   writeFileSync(licenseCache, Buffer.from(await license.arrayBuffer()));
 }
 copy(licenseCache, join(destination, 'node-LICENSE.txt'));
+copy(join(root, 'THIRD_PARTY_NOTICES.md'), join(destination, 'THIRD_PARTY_NOTICES.md'));
 for (const name of ['server.js', 'package.json', 'node_modules', '.next-desktop']) {
   copy(join(standalone, name), join(destination, name));
 }
 copy(join(root, 'public'), join(destination, 'public'));
+// The app loads the finished map. These are only needed to draw it (scripts/build-town-map.mjs).
+for (const name of ['tilesets', 'maps/office2.json', 'maps/office2.tmx']) {
+  rmSync(join(destination, 'public', name), { recursive: true, force: true });
+}
 copy(join(output, 'static'), join(destination, '.next-desktop/static'));
 
 // The runtime loads only the explicitly public Supabase client configuration.

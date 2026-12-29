@@ -1,6 +1,5 @@
 import { gameEvents } from "@/lib/events";
 import type { WorkerManager } from "./WorkerManager";
-import type { InteractionManager } from "./InteractionManager";
 import type { TeamDirector } from "./TeamDirector";
 
 /**
@@ -9,16 +8,15 @@ import type { TeamDirector } from "./TeamDirector";
  */
 export function initSceneEventBridge(
   workerManager: WorkerManager,
-  interactionManager: InteractionManager,
   teamDirector: TeamDirector,
   sessionBindings: Map<string, string>,
-  setTerminalOpen: (open: boolean) => void,
+  setManagerOpen: (open: boolean) => void,
 ): () => void {
   const unsubs: Array<() => void> = [];
 
   unsubs.push(
     gameEvents.on("seat-configs-updated", (seats) => {
-      workerManager.syncWorkers(seats, (w) => interactionManager.clearIfNearest(w));
+      workerManager.syncWorkers(seats);
       teamDirector.reseat(seats);
     }),
   );
@@ -121,9 +119,8 @@ export function initSceneEventBridge(
   );
 
   unsubs.push(
-    gameEvents.on("terminal-closed", () => {
-      setTerminalOpen(false);
-    }),
+    gameEvents.on("open-manager", () => setManagerOpen(true)),
+    gameEvents.on("manager-closed", () => setManagerOpen(false)),
   );
 
   return () => {

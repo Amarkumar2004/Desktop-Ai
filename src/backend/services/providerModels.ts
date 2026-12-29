@@ -9,6 +9,8 @@ export interface ModelList {
   models: ProviderModel[];
   /** The best model to start with. */
   recommended: string;
+  /** Where the program on this computer answered, when SUSI had to look for it. */
+  address?: string;
 }
 
 /** Models for pictures, sound, search or safety checks, which cannot hold a conversation. */
@@ -76,8 +78,14 @@ function withoutDatedCopies<T extends { id: string }>(models: T[]): T[] {
 
 export function readModelList(provider: ProviderKey['provider'], payload: unknown): ProviderModel[] {
   const from = payload as { data?: unknown; models?: unknown } | unknown[] | null;
-  const list = Array.isArray(from) ? from : Array.isArray(from?.data) ? from.data : Array.isArray(from?.models) ? from.models : [];
+  let list: unknown[] = Array.isArray(from) ? from : Array.isArray(from?.data) ? from.data : Array.isArray(from?.models) ? from.models : [];
   const seen = new Set<string>();
+  if (provider === 'freellmapi') {
+    // It always lists its own choices, also while it has no free key that could answer.
+    if (list.every((entry) => (entry as { owned_by?: unknown } | null)?.owned_by === 'freellmapi')) return [];
+    // And it understands these two without listing them.
+    if (list.some((entry) => (entry as { id?: unknown } | null)?.id === 'auto')) list = [...list, 'auto:fast', 'auto:smart'];
+  }
   const models = list.flatMap((entry) => {
     const model = readEntry(provider, entry);
     if (!model || seen.has(model.id)) return [];
@@ -111,7 +119,7 @@ const LIST_ADDRESS: Partial<Record<ProviderKey['provider'], string>> = {
 async function read(url: string, input: ProviderKey, signal: AbortSignal): Promise<unknown | FailedCheck> {
   const response = await fetch(url, { headers: keyHeaders(input.provider, input.apiKey), redirect: 'error', cache: 'no-store', signal });
   const payload = await response.json().catch(() => null);
-  if (response.ok) return payload;
+  if (response.ok) return payload ?? failedCheck('unreachable', 'This address has no model list. Check the address.');
   const { reason, message } = explainFailure(aiProvider(input.provider)?.name ?? 'The service', response.status, payload);
   // A missing list says nothing about the models.
   return failedCheck(reason === 'model' ? 'unreachable' : reason, reason === 'model' ? 'This address has no model list. Check the address.' : message);
@@ -119,7 +127,22 @@ async function read(url: string, input: ProviderKey, signal: AbortSignal): Promi
 
 const isFailure = (value: unknown): value is FailedCheck => (value as { ok?: unknown } | null)?.ok === false && 'reason' in (value as object);
 
+/** Reads the models at the given address. Without one, SUSI looks for the program at its usual places. */
 export async function listProviderModels(input: ProviderKey, signal: AbortSignal): Promise<ModelList | FailedCheck> {
+  const { baseUrl, otherAddresses } = aiProvider(input.provider) ?? {};
+  if (input.baseUrl || !baseUrl || !otherAddresses) return listModelsAt(input, signal);
+  let missing: FailedCheck | undefined;
+  for (const address of [baseUrl, ...otherAddresses]) {
+    const result = await listModelsAt({ ...input, baseUrl: address }, signal);
+    if (result.ok) return { ...result, address };
+    // Something else than silence is the answer of the program itself.
+    if (result.reason !== 'unreachable') return result;
+    missing ??= result;
+  }
+  return missing!;
+}
+
+async function listModelsAt(input: ProviderKey, signal: AbortSignal): Promise<ModelList | FailedCheck> {
   const { provider } = input;
   const config = aiProvider(provider);
   const address = checkedAddress(input);
@@ -166,7 +189,7 @@ export async function checkKeyAndModels(input: ProviderKey, signals: { list: Abo
   const candidates = [...new Set([list.recommended, ...preferred(input.provider, ids), ...ids])].slice(0, 3);
   let last: FailedCheck | undefined;
   for (const model of candidates) {
-    const result = await verifyProvider({ ...input, model }, signals.test());
+    const result = await verifyProvider({ ...input, baseUrl: list.address ?? input.baseUrl, model }, signals.test());
     if (result.ok) return { ...list, recommended: model, tested: model };
     last = result;
     // Another model helps only when this one was the problem.

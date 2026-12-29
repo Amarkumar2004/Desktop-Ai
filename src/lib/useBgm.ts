@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_BGM_VOLUME } from "@/lib/constants";
 import { loadBgmVolume, saveBgmVolume } from "@/lib/persistence";
+import { followTalking } from "@/lib/voice/talking";
 
 const BGM_SRC = "/audio/bgm.mp3";
+/** While SUSI listens or talks, nobody should have to speak against the music. */
+const WHILE_TALKING = 0.15;
 
 function clampVolume(value: number) {
   if (!Number.isFinite(value)) return DEFAULT_BGM_VOLUME;
@@ -30,14 +33,19 @@ export interface BgmState {
 export function useBgm(): BgmState {
   const [volume, setVolume] = useState(() => clampVolume(loadBgmVolume()));
   const volumeRef = useRef(volume);
+  const talkingRef = useRef(false);
 
   useEffect(() => {
     volumeRef.current = volume;
   }, [volume]);
 
+  useEffect(() => followTalking((talking) => {
+    talkingRef.current = talking;
+    getAudio().volume = volumeRef.current * (talking ? WHILE_TALKING : 1);
+  }), []);
+
   useEffect(() => {
     const audio = getAudio();
-    audio.volume = volume;
     if (volume > 0) {
       audio.play().catch(() => {});
     }
@@ -65,7 +73,7 @@ export function useBgm(): BgmState {
     setVolume(v);
     saveBgmVolume(v);
     const audio = getAudio();
-    audio.volume = v;
+    audio.volume = v * (talkingRef.current ? WHILE_TALKING : 1);
     if (v > 0 && audio.paused) {
       audio.play().catch(() => {});
     }

@@ -128,7 +128,7 @@ describe('provider key verification', () => {
     expect(await verifyProvider({ provider: 'freellmapi', apiKey, model: 'auto', baseUrl: 'http://127.0.0.1:4100/v1/' }, signal)).toEqual({ ok: true });
     expect(await verifyProvider({ provider: 'custom_openai', apiKey, model, baseUrl: 'http://localhost:1234/v1' }, signal)).toEqual({ ok: true });
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      'http://localhost:3001/v1/chat/completions',
+      'http://localhost:31415/v1/chat/completions',
       'http://127.0.0.1:4100/v1/chat/completions',
       'http://localhost:1234/v1/chat/completions',
     ]);

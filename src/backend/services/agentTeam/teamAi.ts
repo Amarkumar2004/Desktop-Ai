@@ -4,8 +4,10 @@
  */
 import type { z } from 'zod';
 import { AiProviderError, streamAiText } from '@/backend/services/aiTextStream';
+import { isLoopback } from '@/backend/services/providerAddress';
 import { providersForRequest, type AiAccess } from '@/backend/services/providerCredentials';
 import { busyModels } from '@/backend/services/refusals';
+import { aiProvider } from '@/data/aiProviders';
 import { withoutFence } from './projectFiles';
 
 export interface TeamAsk {
@@ -31,11 +33,15 @@ export interface TeamReply {
 export interface TeamAi {
   text(ask: TeamAsk): Promise<TeamReply>;
   json<T>(ask: TeamAsk, schema: z.ZodType<T>): Promise<T>;
+  /** Whether the connected keys allow a large crew without a thought about limits or costs. */
+  manyAnswers?(): Promise<boolean>;
 }
 
 /** Free AI services are often overloaded for some minutes. The user sees the waiting and can stop it. */
 const MAX_WAIT_MS = 600_000;
 const MAX_PARALLEL_CALLS = 4;
+/** Programs on this computer that did not answer last time, by address. Every helper and task knows about them. */
+const notRunning = new Set<string>();
 
 let openCalls = 0;
 const callQueue: Array<() => void> = [];
@@ -115,7 +121,10 @@ export function createTeamAi(access: AiAccess, onCall: () => void = () => {}): T
           busyModels.allow(slow.key, slow.provider.apiKey);
           continue;
         }
-        input.onWait?.(`The AI service is busy. Trying again in ${Math.max(1, Math.ceil((at - Date.now()) / 1_000))} s`);
+        // The user cannot hurry a busy service, but can start a program on this computer.
+        const closed = open.find(({ provider }) => notRunning.has(provider.baseUrl))?.provider.name;
+        const why = closed ? `${closed} is not running. Start it and the work goes on.` : 'The AI service is busy.';
+        input.onWait?.(`${why} Trying again in ${Math.max(1, Math.ceil((at - Date.now()) / 1_000))} s`);
         await pause(Math.max(50, at - Date.now()), input.signal);
         continue;
       }
@@ -134,10 +143,13 @@ export function createTeamAi(access: AiAccess, onCall: () => void = () => {}): T
           onText: input.onText,
         }));
         failures.delete(next.key);
+        notRunning.delete(next.provider.baseUrl);
         return { ...reply, provider: next.provider.id, model: next.model };
       } catch (error) {
         if (input.signal.aborted || !(error instanceof AiProviderError)) throw error;
         last = error;
+        if (error.reason === 'unreachable' && isLoopback(next.provider.baseUrl)) notRunning.add(next.provider.baseUrl);
+        else notRunning.delete(next.provider.baseUrl);
         if (error.kind === 'refused') {
           refused.add(next.key);
         } else {
@@ -151,6 +163,11 @@ export function createTeamAi(access: AiAccess, onCall: () => void = () => {}): T
 
   return {
     text: ask,
+    // One free key often gives some 20 answers a day, and a paid one costs money for each. FreeLLMAPI joins many free keys.
+    async manyAnswers() {
+      const free = (await providers).filter(({ id }) => aiProvider(id)?.allFree);
+      return free.length > 1 || free.some(({ id }) => id === 'freellmapi');
+    },
     async json(input, schema) {
       const first = await ask({ ...input, json: true });
       let problem: string;

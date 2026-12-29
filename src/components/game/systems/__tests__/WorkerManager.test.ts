@@ -18,13 +18,13 @@ describe("Agent Town runtime visuals", () => {
       isAwayFromDesk: () => true,
       navigateHome: vi.fn(),
     };
-    const manager = new WorkerManager({} as never, [{ seatId: "susi-seat" } as never], [], {} as never);
+    const manager = new WorkerManager({} as never, [{ seatId: "susi-seat" } as never], {} as never, {} as never);
     manager.workers = [worker as never];
     const seat = {
       seatId: "susi-seat", assigned: true, spriteKey: "worker", label: "SUSI",
       seatType: "agent", runId: "cloud-task", status: "reviewing",
     } satisfies Partial<SeatState>;
-    const sync = (status: SeatState["status"]) => manager.syncWorkers([{ ...seat, status } as SeatState], vi.fn());
+    const sync = (status: SeatState["status"]) => manager.syncWorkers([{ ...seat, status } as SeatState]);
 
     sync("reviewing");
     sync("reviewing");

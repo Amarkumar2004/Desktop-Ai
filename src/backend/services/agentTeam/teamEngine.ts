@@ -6,9 +6,10 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { ApiCallerIdentity } from '@/lib/security/agentApiAuth';
+import { specialist } from '@/data/specialists';
 import {
   TEAM_AGENT_IDS, TEAM_PHASES, isFinished, summarizeRun,
-  type BrowserTest, type ProjectFile, type TeamAgentId, type TeamHelper, type TeamPhaseId,
+  type BrowserTest, type CrewSize, type ProjectFile, type TeamAgentId, type TeamHelper, type TeamPhaseId,
   type TeamPlace, type TeamRunSnapshot, type TeamRunSummary,
 } from '@/lib/agentTeam/types';
 import type { AiAccess } from '@/backend/services/providerCredentials';
@@ -107,11 +108,17 @@ export class TeamEngine {
   // ── Commands ─────────────────────────────────────────
 
   async start(input: {
-    taskId?: string; title?: string; prompt: string; agent: TeamAgentId; chooseDesign?: boolean; access: AiAccess; caller: ApiCallerIdentity;
+    taskId?: string; title?: string; prompt: string; agent: TeamAgentId; chooseDesign?: boolean;
+    /** Without a choice the connected keys decide. */
+    crew?: CrewSize;
+    /** The specialist who is asked directly, instead of one of the four agents. */
+    specialist?: string;
+    access: AiAccess; caller: ApiCallerIdentity;
   } & TaskListing): Promise<TeamRunSnapshot> {
     const prompt = input.prompt.trim();
     if (prompt.length < 3) throw new TeamRequestError('Write what should be made first.');
     if (prompt.length > MAX_PROMPT) throw new TeamRequestError(`The request is too long. Use at most ${MAX_PROMPT.toLocaleString('en')} characters.`);
+    if (input.specialist && !specialist(input.specialist)) throw new TeamRequestError('This specialist does not exist.');
     const taskId = input.taskId?.trim() || `task-${Date.now()}-${randomUUID().slice(0, 8)}`;
     if (!/^[\w-]{3,80}$/.test(taskId)) throw new TeamRequestError('This task has an invalid id.');
     const active = this.runs.get(taskId);
@@ -120,7 +127,7 @@ export class TeamEngine {
       return active.board.state;
     }
     this.requireRoom(input.caller);
-    const { state, notes } = newRun({ taskId, title: input.title, prompt, agent: input.agent, chooseDesign: input.chooseDesign });
+    const { state, notes } = newRun({ taskId, title: input.title, prompt, agent: input.agent, chooseDesign: input.chooseDesign, crew: input.crew, specialist: input.specialist });
     return this.open(state, notes, input);
   }
 
@@ -135,10 +142,13 @@ export class TeamEngine {
       title: `${source.state.title.replace(/ \([^)]*\)$/, '')} (${option.name})`.slice(0, 110),
       prompt: source.state.prompt,
       agent: 'SUSI',
+      crew: source.notes.crew ?? undefined,
     });
     const { deliverable, requirements, findings, researchNote, options, helpers, agents } = structuredClone(source.state);
     Object.assign(state, {
-      deliverable, requirements: requirements.filter((item) => !/^Change:/.test(item.text)), findings, researchNote, options, helpers,
+      deliverable, requirements: requirements.filter((item) => !/^Change:/.test(item.text)), findings, researchNote, options,
+      // Those who did the research and the designs. Others are called for the new project.
+      helpers: helpers.filter((helper) => !helper.task || helper.task === 'research' || helper.task === 'design'),
       agents: { ...state.agents, SPY: agents.SPY, EURO: agents.EURO }, chosenOptionId: option.id,
     });
     Object.assign(notes, { goal: source.notes.goal, language: source.notes.language, research: source.notes.research });
@@ -533,21 +543,24 @@ export class TeamEngine {
     if (id === 'plan') {
       await atDesk(desk, async () => {
         await makePlan(ctx, id);
-        if (state.deliverable === 'answer') board.setPhases(['plan', 'research', 'analysis', 'report']);
-        board.finish(id, `Planned ${count(state.requirements.length, 'requirement')}`);
+        const specialists = state.helpers.length ? `, called ${count(state.helpers.length, 'specialist')}` : '';
+        board.finish(id, `Planned ${count(state.requirements.length, 'requirement')}${specialists}`);
       });
-      board.handoff('SUSI', 'SPY', `Find out how "${state.title}" is done best`);
+      const next = state.phases.find((phase) => phase.status !== 'done')?.id;
+      if (next === 'research') board.handoff('SUSI', 'SPY', state.deliverable === 'answer' ? `Find out the facts for "${state.title}"` : `Find out how "${state.title}" is done best`);
+      else if (next === 'analysis') board.handoff('SUSI', 'EURO', `Compare the ways for "${state.title}"`);
+      else if (next === 'build') board.handoff('SUSI', 'LEX', `Please build "${state.title}"`);
     } else if (id === 'research') {
       await atDesk(desk, async () => {
-        if (alone) await makePlan(ctx, id);
+        await makePlan(ctx, id);
         if (!state.findings.length) await research(ctx, alone ? 70 : 95);
         if (alone) await writeAnswer(ctx, id, 'bookshelf');
         board.finish(id, state.researchNote ?? 'Research finished');
       });
-      if (!alone) board.handoff('SPY', 'EURO', `${count(state.findings.length, 'finding')}. ${state.researchNote ?? ''}`);
+      if (!alone) board.handoff('SPY', state.phases.some((phase) => phase.id === 'analysis') ? 'EURO' : 'SUSI', `${count(state.findings.length, 'finding')}. ${state.researchNote ?? ''}`);
     } else if (id === 'analysis') {
       await atDesk(desk, async () => {
-        if (alone) await makePlan(ctx, id);
+        await makePlan(ctx, id);
         if (!state.chosenOptionId) await analyse(ctx, alone ? 80 : 95);
         if (alone) await writeAnswer(ctx, id, 'whiteboard');
         board.finish(id, state.options.length > 1 ? `Compared ${state.options.length} ways` : 'Analysis finished');
@@ -555,12 +568,12 @@ export class TeamEngine {
       if (!alone) await this.handOverDesign(ctx, run);
     } else if (id === 'build') {
       await atDesk(desk, async () => {
-        if (alone) await makePlan(ctx, id);
         if (notes.change) {
           const { changed } = await fix(ctx, { request: notes.change }, id);
           if (!changed.length) throw new Error('The change could not be made. Describe it in other words and try again.');
           notes.change = null;
         } else {
+          await makePlan(ctx, id);
           await build(ctx);
         }
         board.finish(id, `${count(run.files.size, 'file')} ready`);
@@ -574,6 +587,7 @@ export class TeamEngine {
       board.finish(id, state.verdict === 'passed' ? (hints ? `${count(passed, 'check')} passed, ${count(hints, 'hint')} left` : `All ${passed} checks passed`) : state.verdict === 'issues' ? 'Finished with open problems' : `${count(passed, 'check')} passed, not run in a browser`);
     } else {
       await atDesk(desk, async () => {
+        await makePlan(ctx, id);
         await writeAnswer(ctx, id);
         board.finish(id, 'The answer is ready');
       });

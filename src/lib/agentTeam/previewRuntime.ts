@@ -369,6 +369,8 @@ export const TESTER_RUNTIME = String.raw`
     if (element) return element;
     throw new Error(first(target) ? short(target) + ' exists but cannot be seen.' : short(target) + ' was not found on the page.');
   }
+  /** The step makes no sense on this page. That says nothing about the project. */
+  function wrongTest(text) { var error = new Error(text); error.wrongTest = true; return error; }
   function keyEvent(type, key) { return new KeyboardEvent(type, { key: key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, bubbles: true, cancelable: true }); }
 
   var actions = {
@@ -386,7 +388,7 @@ export const TESTER_RUNTIME = String.raw`
       element.focus({ preventScroll: true });
       if (element.isContentEditable) { element.textContent = step.value || ''; fire(element, 'input'); return; }
       if (element instanceof HTMLSelectElement) return actions.select(step);
-      if (!('value' in element)) throw new Error(short(step.target) + ' is not a field.');
+      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) throw wrongTest(short(step.target) + ' is not a field.');
       setValue(element, step.value || '');
       if (step.value && !element.value) throw new Error('The field ' + nameOf(element) + ' (type ' + element.type + ') does not accept "' + short(step.value, 40) + '".');
       element.dispatchEvent(keyEvent('keydown', (step.value || ' ').slice(-1)));
@@ -473,7 +475,7 @@ export const TESTER_RUNTIME = String.raw`
         await (step.expect ? expectations[step.expect](step) : actions[step.do](step));
         if (step.target) used = first(step.target) || used;
       } catch (error) {
-        return { ok: false, step: index, detail: 'Step ' + (index + 1) + ' (' + describe(step) + '): ' + error.message };
+        return { ok: false, wrongTest: error.wrongTest === true, step: index, detail: 'Step ' + (index + 1) + ' (' + describe(step) + '): ' + error.message };
       }
       await pause(60);
     }

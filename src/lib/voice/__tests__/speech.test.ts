@@ -62,6 +62,19 @@ describe('/api/voice/tts', () => {
     expect(asked()).toEqual(['gemini-3.8-flash-tts', 'EXAVITQu4vr4xnSDxMaL']);
   });
 
+  it('speaks through the user\'s FreeLLMAPI when there is no Google key', async () => {
+    vi.stubEnv('SUSI_MANAGED_DESKTOP', '1');
+    net.mockImplementation(async (_url, init) => JSON.parse(String(init?.body)).model.includes('lite')
+      ? new Response('unknown model', { status: 400 })
+      : new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'audio/wav' } }));
+    const response = await say({ text: 'नमस्ते', voice: 'Leda', freellmapi: 'own-free-key', freellmapiAddress: 'http://127.0.0.1:31415/v1' });
+    expect(response.headers.get('content-type')).toBe('audio/wav');
+    expect((await response.arrayBuffer()).byteLength).toBe(3);
+    const [url, init] = net.mock.calls.at(-1)!;
+    expect(String(url)).toBe('http://127.0.0.1:31415/v1/audio/speech');
+    expect(JSON.parse(String(init?.body))).toMatchObject({ input: 'नमस्ते', voice: 'Leda' });
+  });
+
   it('leaves the text to the browser when nobody can speak it', async () => {
     expect(await (await say({ text: 'Hello' })).json()).toMatchObject({ fallback: true });
     expect(net).not.toHaveBeenCalled();

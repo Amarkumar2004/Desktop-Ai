@@ -1,7 +1,8 @@
 /**
  * The voice of SUSI. It talks live with a speech model whenever a Gemini key is there: it hears Hindi
- * directly, answers at once in a natural voice and can be interrupted. Without a key, offline, or when
- * the free limit is used up, the step-by-step engine (recording, text, AI, speech) takes over.
+ * directly, answers at once in a natural voice and can be interrupted. With any other key, offline, or
+ * when the free limit is used up, the simple engine (recording, text, AI, speech) takes over. Both can
+ * do the same things for the user.
  */
 
 'use client';
@@ -13,6 +14,7 @@ import { LiveAssistant } from './live/assistant';
 import type { LiveHost } from './live/functions';
 import { MicrophoneProblem } from './live/microphone';
 import { DEFAULT_LIVE_VOICE, type LiveAnswer, type LiveProblem, type LiveVoiceName } from './live/shared';
+import { notes } from './notes';
 import { VoiceEngine } from './VoiceEngine';
 
 export type { VoiceMode, VoiceState, VoiceLang, VoiceProcessResult };
@@ -46,7 +48,8 @@ export class HybridVoiceEngine {
   private microphoneId = '';
   private turns: Turn[] = [];
   private restUntil = 0;
-  private toldAboutKey = false;
+  /** The live voice needs a Gemini key, and nobody has entered one. */
+  private noKey = false;
 
   private readonly states = listeners<VoiceState>();
   private readonly kinds = listeners<VoiceKind>();
@@ -59,7 +62,7 @@ export class HybridVoiceEngine {
   private readonly transcripts = listeners<{ text: string; final: boolean }>();
 
   constructor(onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string, host: LiveHost = {}) {
-    this.simple = new VoiceEngine(onPcCommand);
+    this.simple = new VoiceEngine(onPcCommand, host);
     this.live = new LiveAssistant(host, (handle) => this.askForTalk(handle), {
       onState: (state) => this.states.tell(state),
       onLevel: (level) => this.levels.tell(level),
@@ -81,7 +84,11 @@ export class HybridVoiceEngine {
     this.simple.onMicrophoneLevel((level) => { if (this.kind === 'simple') this.levels.tell(level); });
     this.simple.onTranscript((text, final) => this.transcripts.tell({ text, final }));
     this.simple.onUserTurn((text) => { this.remember('user', text); this.userTurns.tell(text); });
-    this.simple.onResponse((result) => { this.remember('assistant', result.replyText); this.responses.tell(result); });
+    this.simple.onResponse((result) => {
+      this.remember('assistant', result.replyText);
+      this.responses.tell(result);
+      if (this.kind === 'simple') this.captions.tell(result.replyText);
+    });
     this.simple.onError((message) => this.errors.tell(message));
   }
 
@@ -123,7 +130,7 @@ export class HybridVoiceEngine {
 
   async startListening(): Promise<void> {
     if (this.live.active) return;
-    if (this.mode === 'offline' || Date.now() < this.restUntil || typeof AudioWorkletNode === 'undefined') {
+    if (this.mode === 'offline' || Date.now() < this.restUntil || typeof AudioWorkletNode === 'undefined' || (this.noKey && !ownVoiceKey('google_gemini'))) {
       this.use('simple');
       return this.simple.startListening();
     }
@@ -138,9 +145,11 @@ export class HybridVoiceEngine {
     }
   }
 
+  /** Turns the microphone off. Whoever is still thinking about an answer stops as well. */
   stopListening(): void {
-    if (this.live.active) this.live.stop();
-    else void this.simple.stopListening();
+    if (this.live.active) return this.live.stop();
+    if (this.simple.getState() === 'thinking') this.simple.stopSpeaking();
+    void this.simple.stopListening();
   }
 
   stopSpeaking(): void {
@@ -157,6 +166,17 @@ export class HybridVoiceEngine {
   announcePcResult(text: string): void {
     if (this.live.active) this.live.tell(`The PC reports: ${text.slice(0, 600)}`);
     else this.simple.announcePcResult(text);
+  }
+
+  /** A reminder is also spoken while the microphone is off. */
+  remind(text: string, late: boolean): void {
+    if (this.live.active) {
+      this.live.tell(`${late ? 'This reminder was due while the app was closed' : 'A reminder that the user asked for is due now'}: "${text}"`);
+    } else if (this.language === 'hi-IN') {
+      this.simple.say(`${late ? 'यह याद दिलाना रह गया था' : 'याद दिला दूँ'}: ${text}`);
+    } else {
+      this.simple.say(`${late ? 'A reminder from before' : 'A reminder'}: ${text}`);
+    }
   }
 
   async restoreConversation(history: Array<{ role: string; content: string }>): Promise<void> {
@@ -216,6 +236,7 @@ export class HybridVoiceEngine {
         voice: this.voice,
         handle,
         history: handle ? undefined : this.turns.map((turn) => ({ ...turn, content: turn.content.slice(0, 1_000) })),
+        notes: notes.read(),
         now: new Date().toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
       }),
       signal: AbortSignal.timeout(15_000),
@@ -228,9 +249,8 @@ export class HybridVoiceEngine {
   /** The user pressed the button to talk, so the simple engine goes on listening. */
   private async fallBack(problem: LiveProblem, message: string): Promise<void> {
     if (problem === 'quota') this.restUntil = Date.now() + QUOTA_REST_MS;
-    // Without a key this happens at every start. Once is enough.
-    if (problem !== 'no_key' || !this.toldAboutKey) this.notices.tell(message);
-    this.toldAboutKey ||= problem === 'no_key';
+    this.noKey = problem === 'no_key';
+    this.notices.tell(message);
     this.use('simple');
     await this.simple.restoreConversation(this.turns);
     await this.simple.startListening();

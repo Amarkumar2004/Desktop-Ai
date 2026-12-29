@@ -15,6 +15,8 @@ const wish = z.object({
   voice: z.string().refine(isLiveVoice).default(DEFAULT_LIVE_VOICE),
   handle: z.string().min(1).max(2_000).optional(),
   now: z.string().max(120).regex(/^[^\r\n]*$/).optional(),
+  /** What the user asked SUSI to remember. */
+  notes: z.array(z.string().max(300)).max(40).optional(),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8_000) })).max(24).optional(),
 });
 

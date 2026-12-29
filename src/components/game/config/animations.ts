@@ -14,6 +14,9 @@ export const SHEET_COLUMNS = 56;
 
 const FRAMES_PER_DIR = 6;
 
+/** Standing. The row above it only holds previews. */
+export const FIRST_FRAME = SHEET_COLUMNS;
+
 /** Pixel/sec movement speed */
 export const MOVE_SPEED = 160;
 
@@ -79,9 +82,6 @@ const WORK_FRAMES: Record<string, readonly [number, number, number, number]> = {
   "sit-right": [5, 0, 6, 4],
   "sit-left": [5, 6, 6, 4],
 };
-
-/** The rows of a sheet that the walking, standing and working characters need. */
-export const USED_ROWS = [1, 2, ...new Set(Object.values(WORK_FRAMES).map(([row]) => row))];
 
 export function makeWorkAnims(spriteKey: string): AnimDef[] {
   return Object.entries(WORK_FRAMES).map(([move, [row, column, count, frameRate]]) => ({

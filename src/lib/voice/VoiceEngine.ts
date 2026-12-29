@@ -1,8 +1,7 @@
 /**
- * Upgraded Real-Time Asynchronous Voice Engine
- * Architecture:
- * Mic → VAD → Low-Latency STT → ConversationManager → Streaming LLM → TextChunker → AudioQueue → Speaker
- * Supports continuous conversation, true barge-in, parallel task orchestration, and local/global routing.
+ * The simple voice, step by step: microphone, recording, text, AI, speech.
+ * It works with every AI service that can write text. The AI has the same functions as the live voice:
+ * it asks for one, the page carries it out, and the AI tells the user what came of it.
  */
 
 'use client';
@@ -17,7 +16,12 @@ import type {
 import { VoiceActivityDetection } from './VoiceActivityDetection';
 import { SpeechToText } from './SpeechToText';
 import { TextToSpeech } from './TextToSpeech';
-import type { LiveVoiceName } from './live/shared';
+import type { ThoughtRound, VoiceCall } from '@/backend/services/voiceBrain';
+import { LiveFunctions, type LiveHost } from './live/functions';
+import { APP_LINE, DEFAULT_LIVE_VOICE, type LiveVoiceName } from './live/shared';
+import { notes } from './notes';
+import { pcResultInHindi } from './pcResultInHindi';
+import { serverEvents } from './serverEvents';
 import { WakeWordDetector } from './WakeWordDetector';
 import { ToolExecutor } from './ToolExecutor';
 import { TextChunker } from './TextChunker';
@@ -29,9 +33,28 @@ import { permissionManager } from '@/lib/security/permissionManager';
 import { getStoredOllamaModel, getStoredProviderConnections, getStoredSelectedModel, hydrateSecureCredentials, packageActiveProvidersPayload } from '@/lib/ai/providerVault';
 import { ApprovalService } from '@/lib/security/approvalService';
 import { voiceActionsToPlan } from '@/lib/desktop/voiceActionPlan';
+import { isWholePcCommand } from '@/lib/desktop/pcControlQueue';
 import { parseSpokenTask } from '@/lib/agentTeam/spokenTask';
 
 const dashboardVoiceActions = new Set(['NAVIGATE_TAB', 'CREATE_TASK', 'RUN_DIAGNOSTICS', 'SYSTEM_INFO']);
+/** Without any sign for so long, nobody works on the answer any more. */
+const SILENCE_MS = 45_000;
+/** The server accepts at most this many finished rounds. */
+const MOST_ROUNDS = 5;
+/** Functions that change something. Once is enough, however often the AI asks for it. */
+const CHANGES = new Set(['use_pc', 'give_task', 'change_project', 'choose_design', 'remind_me', 'stop']);
+
+/** What came back from one question to the AI. */
+interface Thought {
+  speech: string;
+  calls: VoiceCall[];
+  metadata: { assignedAgent?: VoiceProcessResult['assignedAgent']; action?: VoiceProcessResult['action']; actions?: VoiceProcessResult['actions'] } | null;
+  /** A simple PC command that was recognized without an AI and is carried out now. */
+  delegated: boolean;
+  sourceProvider?: VoiceProcessResult['sourceProvider'];
+  modelName?: string;
+  mode?: 'offline' | 'online';
+}
 
 async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -79,6 +102,14 @@ export class VoiceEngine {
   private autoListenTimer: NodeJS.Timeout | null = null;
   private activeAbortController: AbortController | null = null;
   private unsubscribePermission: (() => void) | null = null;
+  /** Null when nobody can carry out what the AI asks for. */
+  private readonly functions: LiveFunctions | null;
+  private voice: LiveVoiceName = DEFAULT_LIVE_VOICE;
+  /** Lines from the app that the user has not heard yet. */
+  private lines: string[] = [];
+  private tellTimer: NodeJS.Timeout | null = null;
+  /** The user has said goodbye. The microphone goes off after the last word. */
+  private parting = false;
   private lastMetrics: VoiceTimingMetrics = {
     sttDurationMs: 0,
     firstTokenMs: 0,
@@ -93,7 +124,8 @@ export class VoiceEngine {
   private responseListeners: Set<(res: VoiceProcessResult) => void> = new Set();
   private errorListeners: Set<(err: string) => void> = new Set();
 
-  constructor(private readonly onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string) {
+  constructor(private readonly onPcCommand?: (text: string, recognized?: boolean, planText?: string) => boolean | string, host?: LiveHost) {
+    this.functions = host ? new LiveFunctions(host, (line, urgent) => urgent ? this.askForClick() : this.tell(line)) : null;
     this.vad = new VoiceActivityDetection({ energyThreshold: 0.008, silenceDelayMs: 1500, speechHoldMs: 100, maxSpeechMs: 15_000 });
     this.stt = new SpeechToText(this.language);
     this.tts = new TextToSpeech(this.language);
@@ -157,9 +189,9 @@ export class VoiceEngine {
       if (this.state === 'speaking') {
         console.log('[VoiceEngine] TTS Audio playback completed.');
         this.setState(this.activeAbortController ? 'thinking' : 'idle');
-        if (!this.activeAbortController && this.continuousMode && this.micEnabled) {
-          this.scheduleAutoListen(400);
-        }
+        if (this.activeAbortController) return;
+        if (this.parting) this.sayGoodbye();
+        else if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(400);
       }
     });
 
@@ -186,7 +218,7 @@ export class VoiceEngine {
       if (req && req.status === 'PENDING' && !this.quiet) {
         const promptToSpeak =
           this.language === 'hi-IN'
-            ? req.voicePromptHi || 'Kya aap is action ki ijazat dete hain?'
+            ? req.voicePromptHi || 'क्या आप इसकी इजाज़त देते हैं?'
             : req.voicePromptEn || 'Do you authorize this action?';
 
         console.log(`[VoiceEngine] Speaking permission request: "${promptToSpeak}"`);
@@ -237,6 +269,7 @@ export class VoiceEngine {
   }
 
   public setVoice(voice: LiveVoiceName): void {
+    this.voice = voice;
     this.tts.voice = voice;
   }
 
@@ -293,15 +326,58 @@ export class VoiceEngine {
     return () => this.errorListeners.delete(cb);
   }
 
+  /** The result of a PC command that was carried out without the AI. */
   public announcePcResult(text: string): void {
+    const ready = this.language === 'hi-IN' ? pcResultInHindi(text) : null;
+    if (ready || !this.functions || this.mode === 'offline' || this.language.startsWith('en')) this.say(ready ?? text);
+    else this.tell(`The PC reports: ${text.slice(0, 600)}`, text);
+  }
+
+  /** Says a sentence as it is. While it is heard, the microphone does not listen. */
+  public say(text: string): void {
     const replyText = text.slice(0, 350);
     this.responseListeners.forEach((cb) => cb({ replyText, assignedAgent: 'SUSI', modeUsed: this.mode === 'offline' ? 'offline' : 'online', sourceProvider: 'local_smart', action: { type: 'CHAT_REPLY' } }));
-    if (this.state === 'listening') {
-      this.vad.stop();
-      void this.stt.stopListening({ transcribe: false }).catch(() => {});
-      this.setState('speaking');
-    }
+    this.pauseListening();
     this.enqueueChunkToAudioQueue(replyText);
+  }
+
+  /** Has the AI tell the user something, as soon as nobody is talking. Without an AI the line itself is read. */
+  public tell(line: string, otherwise = line): void {
+    if (this.mode === 'offline') return this.say(otherwise);
+    this.lines.push(line);
+    this.tellNext(otherwise);
+  }
+
+  private tellNext(otherwise: string): void {
+    if (this.tellTimer) clearTimeout(this.tellTimer);
+    this.tellTimer = null;
+    if (!this.lines.length) return;
+    if (['thinking', 'speaking'].includes(this.state) || this.startingMic || this.audioQueue.isBusy() || this.vad.isUserSpeaking()) {
+      this.tellTimer = setTimeout(() => this.tellNext(otherwise), 700);
+      return;
+    }
+    const lines = this.lines.splice(0).join(' ');
+    this.pauseListening();
+    this.setState('thinking');
+    void this.converse(`${APP_LINE} ${lines}`, '', otherwise);
+  }
+
+  /** A function waits until the user has allowed a step on the screen. */
+  private askForClick(): void {
+    this.say(this.language === 'hi-IN' ? 'इसके लिए screen पर Allow दबाइए।' : 'Please press Allow on the screen.');
+  }
+
+  /** What was heard so far was not meant for SUSI, or she wants to say something first. */
+  private pauseListening(): void {
+    if (this.state !== 'listening') return;
+    this.vad.stop();
+    void this.stt.stopListening({ transcribe: false }).catch(() => {});
+    this.setState('speaking');
+  }
+
+  private sayGoodbye(): void {
+    this.parting = false;
+    void this.stopListening();
   }
 
   private setState(state: VoiceState): void {
@@ -323,6 +399,7 @@ export class VoiceEngine {
     this.micEnabled = true;
     this.micDenied = false;
     this.startingMic = true;
+    this.parting = false;
 
     // Stop speaking immediately on active listen start
     this.stopSpeaking();
@@ -330,6 +407,7 @@ export class VoiceEngine {
     try {
       await this.stt.startListening();
       if (!this.micEnabled) return;
+      this.functions?.start();
       console.log('[VoiceEngine] Microphone started listening.');
       this.setState('listening');
 
@@ -400,7 +478,7 @@ export class VoiceEngine {
       }
     } else if (this.wakeWord.processTranscript(rawSpokenText)) {
       // Only "Hey SUSI" was said. Answer, then hands-free mode listens for the request.
-      this.enqueueChunkToAudioQueue(this.language === 'hi-IN' ? 'Ji, boliye.' : 'Yes, I am listening.');
+      this.enqueueChunkToAudioQueue(this.language === 'hi-IN' ? 'जी, बोलिए।' : 'Yes, I am listening.');
     } else {
       console.warn('[VoiceEngine] No speech detected in transcript.');
       this.setState('idle');
@@ -418,6 +496,8 @@ export class VoiceEngine {
   public async stopListening(): Promise<void> {
     console.log('[VoiceEngine] stopListening called - turning microphone OFF completely.');
     this.micEnabled = false;
+    this.functions?.stop();
+    this.lines = [];
     if (this.autoListenTimer) {
       clearTimeout(this.autoListenTimer);
       this.autoListenTimer = null;
@@ -429,10 +509,7 @@ export class VoiceEngine {
     }
   }
 
-  /**
-   * Real-Time Streaming Command Processor
-   * Streams LLM tokens, chunks into natural phrases, and feeds AudioQueue immediately
-   */
+  /** Does what the user said: at once when it is a plain PC command, otherwise with the AI. */
   public async processCommandStreaming(text: string): Promise<VoiceProcessResult | null> {
     const trimmed = text.trim();
     if (!trimmed) return null;
@@ -448,55 +525,23 @@ export class VoiceEngine {
       return null;
     }
     this.lastProcessedUtterance = { text: trimmed, timestamp: now };
-    this.userTurnListeners.forEach((callback) => callback(trimmed));
 
-    // 0. Permission Gatekeeper Interceptor: Check if active permission request is awaiting decision
-    const activePerm = permissionManager.getActiveRequest();
-    if (activePerm && activePerm.status === 'PENDING') {
-      const voiceDecision = ApprovalService.handleVoiceInput(trimmed);
-      if (voiceDecision.handled) {
-        const isApproved = voiceDecision.decision === 'APPROVED';
-        const reply = isApproved
-          ? (this.language === 'hi-IN' ? 'Ijazat mil gayi hai. Action execute kiya ja raha hai.' : 'Permission granted. Executing action.')
-          : (this.language === 'hi-IN' ? 'Action cancel kar diya gaya hai.' : 'Action has been cancelled.');
-
-        this.conversation.addUserTurn(trimmed);
-        this.conversation.addAssistantTurn(reply);
-        this.transcriptListeners.forEach((cb) => cb(trimmed, true));
-        this.enqueueChunkToAudioQueue(reply);
-        this.setState('speaking');
-
-        const result: VoiceProcessResult = {
-          replyText: reply,
-          assignedAgent: 'SUSI',
-          modeUsed: 'offline',
-          sourceProvider: 'local_smart',
-          modelName: 'Permission Gatekeeper',
-          action: { type: 'CHAT_REPLY' },
-        };
-        this.responseListeners.forEach((cb) => cb(result));
-        return result;
-      }
-    }
-
-    const requestStartTime = performance.now();
-    let firstTokenRecorded = false;
-    let firstPhraseRecorded = false;
-
-    // Barge-in: abort active controller
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
-    }
+    const decision = this.decidePermission(trimmed);
+    if (decision) return decision;
 
     this.stopSpeaking();
-    this.chunker.reset();
     this.setState('thinking');
     this.transcriptListeners.forEach((cb) => cb(trimmed, true));
 
     const dashboardNavigation = /^(?:please\s+)?(?:open|show)\s+(?:the\s+)?(?:code(?: assistant)?|tasks?|agents?)\s+(?:tab|board)[.!?]?$/i.test(trimmed);
+    // An AI understands a sentence better than fixed patterns do, so with one only a plain command goes straight to the PC.
     // "A player with play and pause" in a task for the agents is not a command for this PC.
-    const pcResult = !dashboardNavigation && !parseSpokenTask(trimmed) && this.onPcCommand?.(trimmed);
+    const plain = this.functions && this.canThink() ? isWholePcCommand(trimmed) : !dashboardNavigation && !parseSpokenTask(trimmed);
+    const pcResult = plain && this.onPcCommand?.(trimmed);
+    if (!pcResult) return this.converse(trimmed, trimmed);
+
+    this.userTurnListeners.forEach((callback) => callback(trimmed));
+    this.conversation.addUserTurn(trimmed);
     if (typeof pcResult === 'string') {
       const result: VoiceProcessResult = {
         replyText: pcResult,
@@ -509,31 +554,141 @@ export class VoiceEngine {
       this.enqueueChunkToAudioQueue(pcResult);
       return result;
     }
-    if (pcResult) {
-      this.setState('idle');
-      if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
-      return null;
-    }
+    this.setState('idle');
+    if (this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
+    return null;
+  }
 
+  /** An online AI service has a key that may be used for the voice. */
+  private canThink(): boolean {
+    return this.mode !== 'offline' && !getStoredSelectedModel().startsWith('ollama:')
+      && getStoredProviderConnections().some((connection) => connection.capabilities.voice && connection.rawKey);
+  }
+
+  /** A clear yes or no, when SUSI has just asked for a permission. */
+  private decidePermission(said: string): VoiceProcessResult | null {
+    if (permissionManager.getActiveRequest()?.status !== 'PENDING') return null;
+    const voiceDecision = ApprovalService.handleVoiceInput(said);
+    if (!voiceDecision.handled) return null;
+    const hindi = this.language === 'hi-IN';
+    const reply = voiceDecision.decision === 'APPROVED'
+      ? hindi ? 'ठीक है, इजाज़त मिल गई।' : 'Permission granted. Executing action.'
+      : hindi ? 'ठीक है, यह नहीं होगा।' : 'Action has been cancelled.';
+
+    this.userTurnListeners.forEach((callback) => callback(said));
+    this.conversation.addUserTurn(said);
+    this.conversation.addAssistantTurn(reply);
+    this.transcriptListeners.forEach((cb) => cb(said, true));
+    this.enqueueChunkToAudioQueue(reply);
+    this.setState('speaking');
+
+    const result: VoiceProcessResult = {
+      replyText: reply,
+      assignedAgent: 'SUSI',
+      modeUsed: 'offline',
+      sourceProvider: 'local_smart',
+      modelName: 'Permission Gatekeeper',
+      action: { type: 'CHAT_REPLY' },
+    };
+    this.responseListeners.forEach((cb) => cb(result));
+    return result;
+  }
+
+  /**
+   * Asks the AI, says what it answers and does what it asks for, until the wish is fulfilled.
+   * `said` is empty when the line comes from the app. `otherwise` is said when no AI answers.
+   */
+  private async converse(prompt: string, said: string, otherwise = ''): Promise<VoiceProcessResult | null> {
     // The voice API adds the current prompt after the previous turns.
-    const history = this.conversation.getHistory();
-    this.conversation.addUserTurn(trimmed);
-
+    const history = this.conversation.getHistory().slice(-8);
     const controller = new AbortController();
     this.activeAbortController = controller;
     this.bargeIn.setActiveAbortController(controller);
-    const deadline = setTimeout(() => controller.abort(new Error('Voice response timed out. Please try again.')), 45_000);
+    const { signal } = controller;
 
-    let fullAccumulatedReply = '';
-    let metadata: any = null;
-    let finalSourceProvider: VoiceProcessResult['sourceProvider'];
-    let finalModelName: string | undefined;
-    let responseMode: 'offline' | 'online' | undefined;
-    let apiError: string | null = null;
-    let delegatedPcAction = false;
+    let heard = !said;
+    /** Until the AI has shown that it was meant for SUSI, nothing is written into the conversation. */
+    const meantForSusi = () => {
+      if (heard) return;
+      heard = true;
+      this.userTurnListeners.forEach((callback) => callback(said));
+      this.conversation.addUserTurn(said);
+    };
+    const rounds: ThoughtRound[] = [];
+    const started = new Map<string, Promise<string>>();
+    let result: VoiceProcessResult | null = null;
 
     try {
-      if (this.mode !== 'offline') await abortable(hydrateSecureCredentials().catch(() => {}), controller.signal);
+      for (;;) {
+        const thought = await this.think({ prompt, history, rounds }, controller, meantForSusi);
+        const ignored = thought.calls.length > 0 && thought.calls.every(({ name }) => name === 'ignore') && !thought.speech;
+        if (ignored) {
+          this.transcriptListeners.forEach((cb) => cb('', true));
+          return null;
+        }
+        meantForSusi();
+        if (thought.delegated) return null;
+        if (thought.speech) {
+          this.conversation.addAssistantTurn(thought.speech);
+          result = {
+            replyText: thought.speech,
+            assignedAgent: thought.metadata?.assignedAgent || 'SUSI',
+            modeUsed: thought.mode || (thought.sourceProvider === 'gemini' ? 'online' : 'offline'),
+            sourceProvider: thought.sourceProvider,
+            modelName: thought.modelName,
+            action: thought.metadata?.action || { type: 'CHAT_REPLY' },
+            actions: thought.metadata?.actions || (thought.metadata?.action ? [thought.metadata.action] : []),
+          };
+          const spoken = result;
+          this.responseListeners.forEach((cb) => cb(spoken));
+        }
+        const calls = await this.carryOut(thought.calls, said, started, signal);
+        if (!calls.length || rounds.length === MOST_ROUNDS - 1) return result;
+        rounds.push({ said: thought.speech, calls });
+      }
+    } catch (error) {
+      if (signal.aborted && !(signal.reason instanceof Error && signal.reason.name !== 'AbortError')) return null;
+      const reason = error instanceof Error ? error.message : 'The AI could not answer.';
+      console.error('[VoiceEngine] No answer:', reason);
+      meantForSusi();
+      if (otherwise) this.say(otherwise);
+      else this.errorListeners.forEach((cb) => cb(`Voice processing failure: ${reason}`));
+      return null;
+    } finally {
+      // A newer question has its own controller. Then this one no longer decides about the microphone.
+      if (this.activeAbortController === controller || this.activeAbortController === null) {
+        this.activeAbortController = null;
+        this.bargeIn.setActiveAbortController(null);
+        if (this.state !== 'listening' && !this.startingMic) {
+          const busy = this.audioQueue.isBusy();
+          this.setState(busy ? 'speaking' : 'idle');
+          if (!busy && this.parting) this.sayGoodbye();
+          else if (!busy) this.scheduleAutoListen(400);
+        }
+      }
+    }
+  }
+
+  /** One question to the AI. What it says is spoken while it is still being written. */
+  private async think(
+    { prompt, history, rounds }: { prompt: string; history: unknown[]; rounds: ThoughtRound[] },
+    controller: AbortController,
+    onFirstSign: () => void,
+  ): Promise<Thought> {
+    const { signal } = controller;
+    const askedAt = performance.now();
+    this.chunker.reset();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const stillThere = () => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => controller.abort(new Error('Voice response timed out. Please try again.')), SILENCE_MS);
+    };
+    stillThere();
+
+    const thought: Thought = { speech: '', calls: [], metadata: null, delegated: false };
+    let problem = '';
+    try {
+      if (this.mode !== 'offline') await abortable(hydrateSecureCredentials().catch(() => {}), signal);
       const providers = this.mode === 'offline' ? {} : packageActiveProvidersPayload(
         getStoredProviderConnections().filter((connection) => connection.capabilities.voice && connection.rawKey),
       );
@@ -543,182 +698,105 @@ export class VoiceEngine {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: trimmed,
-          history: history.slice(-6),
+          prompt,
+          history,
+          rounds,
+          functions: Boolean(this.functions),
           mode: this.mode,
           language: this.language,
+          voice: this.voice,
+          notes: notes.read(),
+          now: new Date().toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
           localModel: getStoredOllamaModel(),
           userProviders: providers,
           // A model whose key may not be used for the voice falls back to Auto.
           selectedModel: selectedProvider === 'ollama' || providers[selectedProvider]?.apiKey ? selectedModel : 'auto',
         }),
-        signal: controller.signal,
-      }), controller.signal);
+        signal,
+      }), signal);
+      if (!response.ok || !response.body) throw new Error(`AI request failed (HTTP status ${response.status})`);
 
-      if (!response.ok || !response.body) {
-        const statusText = `HTTP status ${response.status}`;
-        console.error(`[VoiceEngine] Stream endpoint error: ${statusText}`);
-        this.errorListeners.forEach((cb) => cb(`AI request failed (${statusText})`));
-        throw new Error(`Stream endpoint returned ${response.status}`);
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let sseBuffer = '';
-
-      while (true) {
-        const { done, value } = await abortable(reader.read(), controller.signal);
+      const events = serverEvents(response.body, stillThere);
+      for (;;) {
+        const { done, value: event } = await abortable(events.next(), signal);
         if (done) break;
-
-        sseBuffer += decoder.decode(value, { stream: true });
-        const blocks = sseBuffer.split('\n\n');
-        // Keep trailing incomplete block in buffer
-        sseBuffer = blocks.pop() || '';
-
-        for (const block of blocks) {
-          if (!block.trim()) continue;
-
-          const lines = block.split('\n');
-          let eventType = 'message';
-          let eventData: any = null;
-
-          for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (trimmedLine.startsWith('event: ')) {
-              eventType = trimmedLine.slice(7).trim();
-            } else if (trimmedLine.startsWith('data: ')) {
-              try {
-                eventData = JSON.parse(trimmedLine.slice(6));
-              } catch {}
-            }
-          }
-
-          if (eventType === 'metadata' && eventData) {
-            if (delegatedPcAction) continue;
-            metadata = eventData;
-            const actionsList = Array.isArray(eventData.actions) && eventData.actions.length > 0
-              ? eventData.actions
-              : eventData.action ? [eventData.action] : [];
-            const actionable = actionsList.filter((act: any) => act && act.type && act.type !== 'CHAT_REPLY');
-            const hasPcAction = actionable.some((act: { type: string }) => !dashboardVoiceActions.has(act.type));
-            if (hasPcAction && this.onPcCommand) {
-              delegatedPcAction = true;
-              try {
-                const plan = voiceActionsToPlan(actionable);
-                const accepted = this.onPcCommand(trimmed, true, plan);
-                if (typeof accepted === 'string') this.announcePcResult(accepted);
-                else if (!accepted) this.announcePcResult('PC action could not be started.');
-              } catch (error) {
-                this.announcePcResult(error instanceof Error ? error.message : 'Unsupported PC action.');
-              }
-              metadata = { ...eventData, action: { type: 'CHAT_REPLY' }, actions: [] };
-            } else if (actionable.length > 0) {
-              this.taskOrchestrator.planAndDispatch(trimmed, actionable);
-            }
-          } else if (eventType === 'token' && eventData?.token) {
-            if (delegatedPcAction) continue;
-            if (!firstTokenRecorded) {
-              firstTokenRecorded = true;
-              this.lastMetrics.firstTokenMs = Math.round(performance.now() - requestStartTime);
-            }
-
-            fullAccumulatedReply += eventData.token;
-
-            const readyChunks = this.chunker.push(eventData.token);
-            for (const chunk of readyChunks) {
-              if (!firstPhraseRecorded) {
-                firstPhraseRecorded = true;
-                this.lastMetrics.firstAudioPhraseMs = Math.round(performance.now() - requestStartTime);
-              }
-              this.enqueueChunkToAudioQueue(chunk.text);
-            }
-          } else if (eventType === 'done' && eventData) {
-            if (eventData.sourceProvider) finalSourceProvider = eventData.sourceProvider;
-            if (eventData.modelName) finalModelName = eventData.modelName;
-            if (eventData.modeUsed === 'offline' || eventData.modeUsed === 'online') responseMode = eventData.modeUsed;
-          } else if (eventType === 'error' && eventData?.error) {
-            apiError = eventData.error;
-            console.error('[VoiceEngine] Stream emitted error event:', apiError);
-          }
+        const { type, data } = event;
+        if (type === 'metadata' && !thought.delegated) {
+          thought.metadata = data;
+          thought.delegated = this.dispatchActions(prompt, thought);
+        } else if (type === 'token' && data.token && !thought.delegated) {
+          if (!thought.speech) this.lastMetrics.firstTokenMs = Math.round(performance.now() - askedAt);
+          thought.speech += data.token;
+          onFirstSign();
+          this.speakChunks(this.chunker.push(data.token));
+        } else if (type === 'calls' && Array.isArray(data.calls)) {
+          thought.calls = data.calls;
+        } else if (type === 'done') {
+          thought.sourceProvider = data.sourceProvider ?? thought.sourceProvider;
+          thought.modelName = data.modelName ?? thought.modelName;
+          if (data.modeUsed === 'offline' || data.modeUsed === 'online') thought.mode = data.modeUsed;
+        } else if (type === 'error' && data.error) {
+          problem = data.error;
         }
       }
-
-      // Process any trailing block in sseBuffer
-      if (delegatedPcAction) {
-        this.setState(this.audioQueue.isBusy() ? 'speaking' : 'idle');
-        if (!this.audioQueue.isBusy() && this.continuousMode && this.micEnabled) this.scheduleAutoListen(1200);
-        return null;
-      }
-      if (sseBuffer.trim()) {
-        const lines = sseBuffer.trim().split('\n');
-        let eventType = 'message';
-        let eventData: any = null;
-        for (const line of lines) {
-          const trimmedLine = line.trim();
-          if (trimmedLine.startsWith('event: ')) {
-            eventType = trimmedLine.slice(7).trim();
-          } else if (trimmedLine.startsWith('data: ')) {
-            try {
-              eventData = JSON.parse(trimmedLine.slice(6));
-            } catch {}
-          }
-        }
-        if (eventType === 'token' && eventData?.token) {
-          fullAccumulatedReply += eventData.token;
-          const readyChunks = this.chunker.push(eventData.token);
-          for (const chunk of readyChunks) {
-            this.enqueueChunkToAudioQueue(chunk.text);
-          }
-        }
-      }
-
-      // Flush any remaining trailing tokens in the chunker buffer
-      const trailingChunks = this.chunker.flush();
-      for (const chunk of trailingChunks) {
-        this.enqueueChunkToAudioQueue(chunk.text);
-      }
-
-      this.lastMetrics.totalDurationMs = Math.round(performance.now() - requestStartTime);
-
-      const finalReply = fullAccumulatedReply.trim();
-      if (!finalReply) throw new Error(apiError || 'The AI provider returned no answer.');
-      console.log(`[VoiceEngine] AI response received. Total length: ${finalReply.length} chars, provider: ${finalSourceProvider}`);
-      this.conversation.addAssistantTurn(finalReply);
-
-      const result: VoiceProcessResult = {
-        replyText: finalReply,
-        assignedAgent: metadata?.assignedAgent || 'SUSI',
-        modeUsed: responseMode || (finalSourceProvider === 'gemini' ? 'online' : 'offline'),
-        sourceProvider: finalSourceProvider,
-        modelName: finalModelName,
-        action: metadata?.action || { type: 'CHAT_REPLY' },
-        actions: metadata?.actions || (metadata?.action ? [metadata.action] : []),
-      };
-
-      this.responseListeners.forEach((cb) => cb(result));
-      return result;
-    } catch (err: unknown) {
-      if ((err as Error).name === 'AbortError') {
-        console.log('[VoiceEngine] Gemini request aborted.');
-        return null;
-      }
-
-      const errMsg = err instanceof Error ? err.message : 'Unknown error during Gemini processing';
-      console.error('[VoiceEngine] Exception in processCommandStreaming:', errMsg);
-      this.errorListeners.forEach((cb) => cb(`Voice processing failure: ${errMsg}`));
-
-      return null;
+      this.speakChunks(this.chunker.flush());
+      this.lastMetrics.totalDurationMs = Math.round(performance.now() - askedAt);
+      thought.speech = thought.speech.trim();
+      if (!thought.speech && !thought.calls.length && !thought.delegated && !rounds.length) throw new Error(problem || 'The AI provider returned no answer.');
+      return thought;
+    } catch (error) {
+      throw signal.aborted && signal.reason instanceof Error ? signal.reason : error;
     } finally {
       clearTimeout(deadline);
-      if (this.activeAbortController === controller) {
-        this.activeAbortController = null;
-        this.bargeIn.setActiveAbortController(null);
-        if (this.state !== 'listening') {
-          this.setState(this.audioQueue.isBusy() ? 'speaking' : 'idle');
-          if (!this.audioQueue.isBusy()) this.scheduleAutoListen(400);
-        }
-      }
     }
+  }
+
+  /** Starts what was recognized without an AI. True when it is a command for the PC, which reports its result itself. */
+  private dispatchActions(prompt: string, thought: Thought): boolean {
+    const { metadata } = thought;
+    const actions = metadata?.actions?.length ? metadata.actions : metadata?.action ? [metadata.action] : [];
+    const actionable = actions.filter((action) => action?.type && action.type !== 'CHAT_REPLY');
+    if (!actionable.length) return false;
+    if (!this.onPcCommand || actionable.every(({ type }) => dashboardVoiceActions.has(type))) {
+      void this.taskOrchestrator.planAndDispatch(prompt, actionable);
+      return false;
+    }
+    try {
+      const accepted = this.onPcCommand(prompt, true, voiceActionsToPlan(actionable));
+      if (typeof accepted === 'string') this.announcePcResult(accepted);
+      else if (!accepted) this.announcePcResult('PC action could not be started.');
+    } catch (error) {
+      this.announcePcResult(error instanceof Error ? error.message : 'Unsupported PC action.');
+    }
+    thought.metadata = { ...metadata, action: { type: 'CHAT_REPLY' }, actions: [] };
+    return true;
+  }
+
+  /** Carries out what the AI asked for, one after the other. Returns what it should hear about. */
+  private async carryOut(calls: VoiceCall[], said: string, started: Map<string, Promise<string>>, signal: AbortSignal): Promise<ThoughtRound['calls']> {
+    const results: ThoughtRound['calls'] = [];
+    for (const { name, args, broken } of calls) {
+      if (name === 'ignore') continue;
+      if (name === 'hang_up') {
+        this.parting = true;
+        continue;
+      }
+      const key = `${name} ${JSON.stringify(args)}`;
+      const earlier = CHANGES.has(name) && !broken ? started.get(key) : undefined;
+      const work = earlier ?? (broken ? Promise.resolve('This line could not be read. Write it once more, in one line and with valid JSON.')
+        : this.functions?.run(name, args, said) ?? Promise.resolve('This is not possible here.'))
+        .catch((error: unknown) => `Failed. ${error instanceof Error ? error.message : 'It did not work.'}`);
+      if (!broken) started.set(key, work);
+      const result = await abortable(work, signal);
+      // Whoever asked for silence does not want to hear about it.
+      if (name === 'stop' && args.what === 'talking') continue;
+      results.push({ name, args, result: `${earlier ? 'This was already done and is not done twice. ' : ''}${result}`.slice(0, 5_000) });
+    }
+    return results;
+  }
+
+  private speakChunks(chunks: Array<{ text: string }>): void {
+    for (const { text } of chunks) this.enqueueChunkToAudioQueue(text);
   }
 
   public async processCommand(
@@ -759,6 +837,7 @@ export class VoiceEngine {
    * Immediately halt speaking (True Barge-in / User Interruption)
    */
   public stopSpeaking(): void {
+    const thinking = this.state === 'thinking' && this.activeAbortController !== null;
     if (this.autoListenTimer) {
       clearTimeout(this.autoListenTimer);
       this.autoListenTimer = null;
@@ -771,7 +850,7 @@ export class VoiceEngine {
     this.chunker.reset();
     this.audioQueue.clear();
     this.tts.stop();
-    if (this.state === 'speaking') {
+    if (this.state === 'speaking' || thinking) {
       this.setState('idle');
     }
   }
@@ -804,6 +883,9 @@ export class VoiceEngine {
       this.unsubscribePermission();
       this.unsubscribePermission = null;
     }
+    if (this.tellTimer) clearTimeout(this.tellTimer);
+    this.lines = [];
+    this.functions?.stop();
     this.vad.stop();
     this.stt.cleanup();
     this.tts.cleanup();

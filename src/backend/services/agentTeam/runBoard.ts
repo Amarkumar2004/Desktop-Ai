@@ -2,9 +2,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   TEAM_AGENT_IDS, TEAM_PHASES, overallProgress, titleFromPrompt,
-  type BrowserTest, type TeamAgentId, type TeamAgentState, type TeamHelper, type TeamPhaseId,
+  type BrowserTest, type CrewSize, type CrewTask, type TeamAgentId, type TeamAgentState, type TeamHelper, type TeamPhaseId,
   type TeamPlace, type TeamRunSnapshot,
 } from '@/lib/agentTeam/types';
+import type { SpecialistSection } from '@/data/specialists';
 import type { Blueprint, TeamPlan } from './teamPrompts';
 
 const MAX_LOG = 150;
@@ -22,16 +23,22 @@ export interface TeamRunNotes {
   chooseDesign: boolean;
   /** The title was cut from the request, so the plan may replace it. */
   autoTitle: boolean;
+  /** The department that knows the subject, as the plan says. */
+  department?: SpecialistSection | null;
+  /** How many specialists come. Without a choice of the user the connected keys decide. */
+  crew?: CrewSize | null;
+  /** The specialists have read the finished code. That happens once, not after every later change. */
+  reviewed?: boolean;
 }
 
-export const FIRST_PHASES: Record<TeamAgentId, TeamPhaseId[]> = {
+const FIRST_PHASES: Record<TeamAgentId, TeamPhaseId[]> = {
   SUSI: ['plan', 'research', 'analysis', 'build', 'test'],
   SPY: ['research'],
   EURO: ['analysis'],
   LEX: ['build', 'test'],
 };
 
-export function newRun(input: { taskId: string; title?: string; prompt: string; agent: TeamAgentId; chooseDesign?: boolean }): { state: TeamRunSnapshot; notes: TeamRunNotes } {
+export function newRun(input: { taskId: string; title?: string; prompt: string; agent: TeamAgentId; chooseDesign?: boolean; crew?: CrewSize; specialist?: string }): { state: TeamRunSnapshot; notes: TeamRunNotes } {
   const at = new Date().toISOString();
   const agents = Object.fromEntries(TEAM_AGENT_IDS.map((id) => [id, {
     id, status: 'idle', progress: 0, activity: '', place: 'desk', updatedAt: at,
@@ -43,7 +50,8 @@ export function newRun(input: { taskId: string; title?: string; prompt: string; 
     runId: null,
     title: input.title?.trim() || titleFromPrompt(input.prompt),
     prompt: input.prompt,
-    assignedAgent: input.agent,
+    assignedAgent: input.specialist ? 'SUSI' : input.agent,
+    specialist: input.specialist ?? null,
     deliverable: null,
     status: 'queued',
     progress: 0,
@@ -73,10 +81,10 @@ export function newRun(input: { taskId: string; title?: string; prompt: string; 
   };
   const notes: TeamRunNotes = {
     goal: '', language: 'English', research: [], blueprint: null, tests: [], change: null,
-    chooseDesign: Boolean(input.chooseDesign), autoTitle: !input.title?.trim(),
+    chooseDesign: Boolean(input.chooseDesign), autoTitle: !input.title?.trim(), crew: input.crew ?? null,
   };
   const board = new RunBoard(state, notes);
-  board.setPhases(FIRST_PHASES[input.agent]);
+  board.setPhases(input.specialist ? ['plan', 'research', 'report'] : FIRST_PHASES[input.agent]);
   return { state, notes };
 }
 
@@ -145,12 +153,22 @@ export class RunBoard {
     this.changed(true);
   }
 
-  setHelpers(agent: TeamAgentId, helpers: Array<Pick<TeamHelper, 'id' | 'name' | 'job'>>): void {
-    this.state.helpers = [
-      ...this.state.helpers.filter((helper) => helper.agent !== agent),
-      ...helpers.map((helper): TeamHelper => ({ ...helper, agent, status: 'waiting', progress: 0, activity: '', sources: [] })),
-    ];
+  /** Everybody has a card from the start, so that all parts of the work can be seen. */
+  addHelpers(helpers: TeamHelper[]): void {
+    this.state.helpers = [...this.state.helpers.filter((old) => !helpers.some((helper) => helper.id === old.id)), ...helpers];
     this.changed(true);
+  }
+
+  /** The specialists for one part of the work. */
+  crew(task: CrewTask): TeamHelper[] {
+    return this.state.helpers.filter((helper) => helper.task === task);
+  }
+
+  /** The same specialists at the beginning of their work, also when they were interrupted before. */
+  freshCrew(task: CrewTask): TeamHelper[] {
+    const crew = this.crew(task);
+    for (const helper of crew) Object.assign(helper, { status: 'waiting', progress: 0, activity: '', sources: [], result: undefined });
+    return crew;
   }
 
   helper(id: string, patch: Partial<Omit<TeamHelper, 'id' | 'agent'>>): void {
@@ -158,9 +176,9 @@ export class RunBoard {
     if (helper) Object.assign(helper, patch);
   }
 
-  /** Average progress of an agent's helpers, 0-100. */
-  helperProgress(agent: TeamAgentId): number {
-    const own = this.state.helpers.filter((helper) => helper.agent === agent);
+  /** Average progress of the specialists for one part of the work, 0-100. */
+  crewProgress(task: CrewTask): number {
+    const own = this.crew(task);
     return own.length ? own.reduce((sum, helper) => sum + helper.progress, 0) / own.length : 0;
   }
 

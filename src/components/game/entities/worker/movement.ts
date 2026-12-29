@@ -30,6 +30,11 @@ export function feetOf(pose: { x: number; y: number }) {
   return { x: pose.x + HOME_NAV_OFFSET_X, y: pose.y + HOME_NAV_OFFSET_Y };
 }
 
+/** Where the sprite stands when its feet are at this point. */
+export function poseOf(feet: { x: number; y: number }) {
+  return { x: feet.x - HOME_NAV_OFFSET_X, y: feet.y - HOME_NAV_OFFSET_Y };
+}
+
 export function homeNavPoint(ctx: WorkerCtx) {
   return feetOf({ x: ctx.homeX, y: ctx.homeY });
 }

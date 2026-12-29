@@ -3,15 +3,16 @@ import {
   WANDER_MIN_DELAY,
   WANDER_MAX_DELAY,
   WANDER_STAGGER_MS,
-  POI_WANDER_CHANCE,
-  POI_STAY_MIN,
-  POI_STAY_MAX,
+  PLACE_STAY_MIN,
+  PLACE_STAY_MAX,
   STAGGER_EXTRA_MIN,
   STAGGER_EXTRA_MAX,
   SEAT_ACTIVITIES,
-  POI_BUBBLE_TEXTS,
 } from "@/lib/constants";
-import type { WorkerCtx, POI } from "./types";
+import { isIn, type FreePlace } from "../../systems/Places";
+import { playPose, takeSeat } from "./duty";
+import { feetOf, poseOf } from "./movement";
+import type { WorkerCtx } from "./types";
 
 const wanderClock = { lastStartedAt: -Infinity };
 
@@ -19,15 +20,18 @@ export function resetWanderClock() {
   wanderClock.lastStartedAt = -Infinity;
 }
 
-function poiBubbleText(poiName: string): string {
-  const lower = poiName.toLowerCase();
-  for (const [keyword, texts] of Object.entries(POI_BUBBLE_TEXTS)) {
-    if (lower.includes(keyword)) {
-      return texts[Math.floor(Math.random() * texts.length)];
-    }
-  }
-  return `At ${poiName}~`;
-}
+/** What goes through somebody's head in each room. */
+const MOODS: Record<string, string[]> = {
+  cafe: ["emote:heart", "emote:music", "emote:star", "emote:dots"],
+  library: ["emote:thinking", "emote:device"],
+  lab: ["emote:wrench", "emote:thinking"],
+  office: ["emote:thinking", "emote:dots"],
+  corridor: ["emote:device", "emote:music", "emote:dots"],
+  cabin: ["emote:dots", "emote:dots", "emote:thinking", "emote:heart"],
+};
+const MOOD_CHANCE = 0.7;
+/** Somebody who finds a cabin empty does not wait. */
+const MISSED_MS = 1_800;
 
 export function stopIdleActivity(ctx: WorkerCtx) {
   if (ctx.wanderTimer) {
@@ -40,7 +44,8 @@ export function stopIdleActivity(ctx: WorkerCtx) {
   }
   ctx.onArrival = null;
   ctx.isWandering = false;
-  ctx.interactionLocked = false;
+  ctx.workAnim = null;
+  ctx.places?.leave(ctx);
   ctx.hideEmote();
   ctx.bubble.hide();
 }
@@ -77,42 +82,71 @@ function tryStartWander(ctx: WorkerCtx) {
 }
 
 function startWander(ctx: WorkerCtx) {
-  const goToPoi = ctx.pois.length > 0 && Math.random() < POI_WANDER_CHANCE;
-  if (goToPoi) {
-    wanderToPoi(ctx);
+  if (ctx.places && !ctx.places.isVisited(ctx) && Math.random() < ctx.habits.roam) {
+    goOut(ctx, Phaser.Math.Between(1, ctx.habits.stops));
   } else {
     seatActivity(ctx);
   }
 }
 
-function wanderToPoi(ctx: WorkerCtx) {
-  const poi = Phaser.Utils.Array.GetRandom(ctx.pois) as POI;
+/** A stroll through the house: a few places one after the other, and then back to the own desk. */
+function goOut(ctx: WorkerCtx, stops: number) {
+  const place = ctx.places?.take(ctx);
+  ctx.hideEmote();
+  ctx.workAnim = null;
+  if (!place) {
+    goBack(ctx);
+    return;
+  }
   ctx.isWandering = true;
-  ctx.arrivalFacing = poi.facing ?? null;
+  ctx.arrivalFacing = place.facing;
+  ctx.onArrival = () => stay(ctx, place, stops - 1);
+  const feet = place.seated ? feetOf(place) : place;
+  ctx.navigateTo(feet.x, feet.y);
+}
 
-  ctx.onArrival = () => {
+function stay(ctx: WorkerCtx, place: FreePlace, stopsLeft: number) {
+  if (ctx._status !== "idle" || !ctx.canWander) return;
+  if (place.seated) takeSeat(ctx, place);
+  ctx.facing = place.facing;
+  ctx.workAnim = place.move ? `${ctx.spriteKey}:${place.move}-${place.facing}` : null;
+  playPose(ctx);
+
+  const missed = !isIn(place);
+  const moods = MOODS[place.host ? "cabin" : place.room];
+  if (missed) ctx.showEmote("emote:confused");
+  else if (moods && Math.random() < MOOD_CHANCE) ctx.showEmote(Phaser.Utils.Array.GetRandom(moods));
+
+  ctx.activityTimer?.destroy();
+  const time = missed ? MISSED_MS : Phaser.Math.Between(PLACE_STAY_MIN, PLACE_STAY_MAX);
+  ctx.activityTimer = ctx.scene.time.delayedCall(time, () => {
+    ctx.activityTimer = null;
     if (ctx._status !== "idle" || !ctx.canWander) return;
-    // The plate of an agent already shows that it is free. A bubble would cover those at work.
-    if (!ctx.teamTask) ctx.showBubble(poiBubbleText(poi.name), POI_STAY_MIN);
+    if (stopsLeft > 0) goOut(ctx, stopsLeft);
+    else goBack(ctx);
+  });
+}
 
-    const stayDuration = Phaser.Math.Between(POI_STAY_MIN, POI_STAY_MAX);
-    if (ctx.activityTimer) {
-      ctx.activityTimer.destroy();
-      ctx.activityTimer = null;
-    }
-    ctx.activityTimer = ctx.scene.time.delayedCall(stayDuration, () => {
-      if (ctx._status !== "idle" || !ctx.canWander) return;
-      ctx.onArrival = () => {
-        ctx.isWandering = false;
-        ctx.hideEmote();
-        scheduleWander(ctx);
-      };
-      ctx.navigateHome();
-      ctx.activityTimer = null;
-    });
+function goBack(ctx: WorkerCtx) {
+  ctx.places?.leave(ctx);
+  ctx.hideEmote();
+  ctx.workAnim = null;
+  ctx.onArrival = () => {
+    ctx.isWandering = false;
+    scheduleWander(ctx);
   };
+  ctx.navigateHome();
+}
 
-  ctx.navigateTo(poi.x, poi.y, { x: poi.x, y: poi.y });
+/** Not everybody sits at the own desk when the town opens. Some are in the coffee shop already. */
+export function beginOutside(ctx: WorkerCtx): boolean {
+  if (ctx.places?.isVisited(ctx)) return false;
+  const place = ctx.places?.take(ctx);
+  if (!place) return false;
+  ctx.isWandering = true;
+  takeSeat(ctx, place.seated ? place : poseOf(place));
+  stay(ctx, place, 0);
+  return true;
 }
 
 function seatActivity(ctx: WorkerCtx) {

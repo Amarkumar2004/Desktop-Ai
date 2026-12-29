@@ -60,7 +60,7 @@ describe('LiveFunctions', () => {
       runPcSteps: async (_said, _steps, onWaiting) => { onWaiting('Step 1/1 · click "Send" in "Mail"'); return { done: true, message: '' }; },
     });
     await functions.run('use_pc', { steps: ['click "Send" in "Mail"'] }, '');
-    expect(tell).toHaveBeenCalledWith(expect.stringContaining('press Allow'));
+    expect(tell).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('press Allow'), true);
   });
 
   it('gives a task to the named agent, and to the team when nobody is named', async () => {
@@ -70,6 +70,14 @@ describe('LiveFunctions', () => {
     expect(execute).toHaveBeenLastCalledWith('CREATE_TASK', { title: 'कैलकुलेटर बनाओ', agent: 'LEX', priority: 'High' });
     await functions.run('give_task', { agent: 'somebody', task: 'Make a website' }, '');
     expect(execute).toHaveBeenLastCalledWith('CREATE_TASK', expect.objectContaining({ agent: 'SUSI' }));
+    // One of the specialists, by name or by profession.
+    await functions.run('give_task', { agent: 'SUSI', task: 'टैक्स समझाओ', specialist: 'Usha' }, '');
+    expect(execute).toHaveBeenLastCalledWith('CREATE_TASK', expect.objectContaining({ specialist: 'tax-strategist' }));
+    await functions.run('give_task', { agent: 'SUSI', task: 'Make a logo', specialist: 'a logo expert' }, '');
+    expect(execute).toHaveBeenLastCalledWith('CREATE_TASK', expect.objectContaining({ specialist: 'brand-guardian' }));
+    const calls = execute.mock.calls.length;
+    expect(await functions.run('give_task', { agent: 'SUSI', task: 'Fly', specialist: 'astronaut' }, '')).toMatch(/^Nothing was started/);
+    expect(execute).toHaveBeenCalledTimes(calls);
     execute.mockResolvedValue({ success: true, message: 'Task "x" was saved, but not started: No AI key.', result: { id: 'saved' } });
     expect(await functions.run('give_task', { agent: 'LEX', task: 'x' }, '')).toMatch(/^Failed\. .*not started/);
   });
@@ -100,6 +108,23 @@ describe('LiveFunctions', () => {
     change();
     expect(team.changeProject).toHaveBeenCalledExactlyOnceWith('t1', 'Make it blue\nand round');
     await vi.waitFor(() => expect(tell).toHaveBeenCalledWith(expect.stringContaining('now makes the change')));
+  });
+
+  it('keeps the promise of a change when the microphone is turned off meanwhile', async () => {
+    const { functions, tell, state, change } = setUp([run()]);
+    team.changeProject.mockResolvedValue({});
+    functions.start();
+    await functions.run('change_project', { change: 'Make it blue' }, '');
+    functions.stop();
+    state.runs = [run({ status: 'completed', fileVersion: 1, verdict: 'passed' })];
+    change();
+    expect(team.changeProject).toHaveBeenCalledExactlyOnceWith('t1', 'Make it blue');
+    await Promise.resolve();
+    expect(tell).not.toHaveBeenCalled();
+    // Nothing is left to wait for, so nobody follows the team any more.
+    state.runs = [run({ taskId: 't2', status: 'failed' })];
+    change();
+    expect(team.changeProject).toHaveBeenCalledOnce();
   });
 
   it('tells once that a task ended or waits for a design', async () => {
@@ -144,6 +169,6 @@ describe('LiveFunctions', () => {
     expect(team.stopTeamTask).not.toHaveBeenCalled();
     expect(await functions.run('stop', { what: 'task' }, '')).toContain('Stopped: "Calculator"');
     expect(team.stopTeamTask).toHaveBeenCalledExactlyOnceWith('t1');
-    expect(await functions.run('rm -rf', {}, '')).toBe('This function does not exist.');
+    expect(await functions.run('rm -rf', {}, '')).toContain('This function does not exist.');
   });
 });

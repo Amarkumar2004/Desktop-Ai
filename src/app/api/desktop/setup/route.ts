@@ -86,8 +86,9 @@ export async function POST(request: NextRequest) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(isPull
         ? { model: input.model, stream: true }
-        : { model: input.model, prompt: 'Reply with OK.', stream: false, keep_alive: 0, options: { num_predict: 12, num_ctx: 2048 } }),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(isPull ? 30 * 60_000 : 60_000)]),
+        : { model: input.model, prompt: 'Reply with OK.', stream: false, think: false, keep_alive: 0, options: { num_predict: 12, num_ctx: 2048 } }),
+      // Some gigabytes take hours on a slow connection. A slow drive needs a while to load a model for the first time.
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(isPull ? 12 * 3_600_000 : 180_000)]),
     });
     if (!response.ok) return Response.json({ error: 'Ollama could not complete this request. Check local storage and the model.' }, { status: 502 });
     if (isPull) return new Response(response.body, { headers: { 'Content-Type': 'application/x-ndjson' } });

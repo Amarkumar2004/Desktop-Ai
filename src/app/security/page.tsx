@@ -6,6 +6,7 @@ export const metadata: Metadata = { title: 'Security Overview | SUSI AI' };
 const SECTIONS: InfoSection[] = [
   { title: 'Your account', points: [
     'New accounts confirm their e-mail address before the first sign-in.',
+    'After five wrong passwords in a row the next try has to wait, and longer each time.',
     'You can add a second step with an authenticator app under Account, Security. Data is then only readable after both steps.',
     'The database itself checks for every row that it belongs to the account that asks for it.',
   ] },

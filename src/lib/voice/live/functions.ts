@@ -1,14 +1,19 @@
 /**
- * What the live voice can do for the user. The speech model only names a function; everything is checked
- * here, and the PC steps go through the same queue, permissions and questions as a typed command.
+ * What SUSI's voice can do for the user. The AI only names a function; everything is checked here,
+ * and the PC steps go through the same queue, permissions and questions as a typed command.
  */
+import { specialist, specialistNamed } from '@/data/specialists';
 import {
   changeProject, chooseDesign, currentTeam, followTeam, readTeamRun, stopTeamTask,
 } from '@/lib/agentTeam/client';
+import { findSpecialists } from '@/lib/agentTeam/findSpecialists';
 import { isFinished, isTeamAgentId, TEAM_PHASES, type TeamRunSummary } from '@/lib/agentTeam/types';
 import { parseNativePcAction } from '@/lib/desktop/consolePcActions';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type { FactAnswer } from '@/backend/services/quickFacts';
+import { forget, remember } from '../notes';
+import { planned, remind } from '../reminders';
+import { lookAtScreen } from '../screen';
 import { ToolExecutor } from '../ToolExecutor';
 import { LIVE_PAGES } from './shared';
 
@@ -18,11 +23,13 @@ export interface PcResult { done: boolean; message: string }
 export interface LiveHost {
   runPcSteps?(said: string, steps: string[], onWaiting: (step: string) => void): Promise<PcResult>;
   stopPc?(): void;
+  /** The whole team or LEX has begun something that was asked for by voice. */
+  onProject?(): void;
 }
 
 const MOST_STEPS = 12;
 const words = (value: unknown, limit = 4_000) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
-const who = (run: TeamRunSummary) => run.assignedAgent === 'SUSI' ? 'the whole team' : run.assignedAgent;
+const who = (run: TeamRunSummary) => specialist(run.specialist)?.name ?? (run.assignedAgent === 'SUSI' ? 'the whole team' : run.assignedAgent);
 
 function whatNow(run: TeamRunSummary): string {
   if (run.status === 'needs_choice') return 'waits until the user picks a design';
@@ -47,20 +54,36 @@ export class LiveFunctions {
   /** A change that was asked for while the agents were still at work on the project. */
   private nextChange: { taskId: string; change: string } | null = null;
   private unfollow: (() => void) | null = null;
+  private listening = false;
 
-  /** `tell` hands a line from the app to the speech model. */
-  constructor(private readonly host: LiveHost, private readonly tell: (line: string) => void) {}
+  /**
+   * `say` hands a line from the app to the AI, which tells it to the user. A line is urgent when the
+   * user has to do something before the function can go on.
+   */
+  constructor(private readonly host: LiveHost, private readonly say: (line: string, urgent?: boolean) => void) {}
 
   /** From now on the user hears when a task ends or has a question. */
   start(): void {
+    this.listening = true;
     if (this.unfollow) return;
     this.known = new Map(currentTeam().runs.map((run) => [run.taskId, run.status]));
     this.unfollow = followTeam(() => this.compare());
   }
 
   stop(): void {
+    this.listening = false;
+    this.rest();
+  }
+
+  /** A change that was promised is still made after the microphone was turned off. */
+  private rest(): void {
+    if (this.listening || this.nextChange) return;
     this.unfollow?.();
     this.unfollow = null;
+  }
+
+  private tell(line: string): void {
+    if (this.listening) this.say(line);
   }
 
   async run(name: string, args: Record<string, unknown>, said: string): Promise<string> {
@@ -71,10 +94,14 @@ export class LiveFunctions {
       case 'change_project': return this.change(words(args.change));
       case 'choose_design': return this.choose(Number(args.number));
       case 'look_up': return this.lookUp(args);
+      case 'see_screen': return lookAtScreen(words(args.question, 1_000) || said);
+      case 'remind_me': return remind(args);
+      case 'reminders': return planned(words(args.cancel, 200));
+      case 'remember': return args.forget === true ? forget(words(args.note, 300)) : remember(words(args.note, 300));
       case 'open_page': return this.openPage(words(args.page).toLowerCase());
       case 'pc_status': return (await this.tools.execute('SYSTEM_INFO')).message;
       case 'stop': return this.halt(words(args.what));
-      default: return 'This function does not exist.';
+      default: return 'This function does not exist. Call one of the listed functions, or tell the user that this is not possible yet.';
     }
   }
 
@@ -91,7 +118,7 @@ export class LiveFunctions {
     }
     if (!this.host.runPcSteps) return 'Failed. The PC cannot be controlled from here.';
     const { done, message } = await this.host.runPcSteps(said || steps.join(', '), steps, (step) => {
-      this.tell(`One step has to be allowed on the screen first: ${step}. Ask the user to press Allow there.`);
+      this.say(`One step has to be allowed on the screen first: ${step}. Ask the user to press Allow there.`, true);
     });
     return `${done ? 'Done.' : 'Failed.'} ${message}`.slice(0, 3_000);
   }
@@ -100,11 +127,15 @@ export class LiveFunctions {
     const task = words(args.task, 8_000);
     if (!task) return 'No task was given. Ask the user what should be done.';
     const agent = words(args.agent).toUpperCase();
+    const wanted = words(args.specialist, 80);
+    const person = wanted && !isTeamAgentId(wanted.toUpperCase()) ? specialistNamed(wanted) ?? findSpecialists(wanted)[0] : null;
+    if (person === undefined) return `Nothing was started. There is no specialist for "${wanted}". Ask the user whether the whole team should do it.`;
     const { success, message, result } = await this.tools.execute('CREATE_TASK', {
-      title: task, agent: isTeamAgentId(agent) ? agent : 'SUSI', priority: 'High',
+      title: task, agent: isTeamAgentId(agent) ? agent : 'SUSI', priority: 'High', ...(person ? { specialist: person.id } : {}),
     });
     // A task that could only be saved has no run.
     const started = success && typeof result === 'object' && result !== null && 'taskId' in result;
+    if (started && !person && (!isTeamAgentId(agent) || agent === 'SUSI' || agent === 'LEX')) this.host.onProject?.();
     return started ? `${message} It takes a few minutes. The user can watch it on the Tasks page and in Agent Town, and is told when it ends.` : `Failed. ${message}`;
   }
 
@@ -193,6 +224,7 @@ export class LiveFunctions {
         .then(() => this.tell(`"${run.title}" is finished, and LEX now makes the change that was asked for.`))
         .catch((error: unknown) => this.tell(`"${run.title}" is finished, but the change could not be started: ${error instanceof Error ? error.message : 'unknown reason'}`));
     }
+    this.rest();
   }
 
   private async offerDesigns(run: TeamRunSummary): Promise<void> {

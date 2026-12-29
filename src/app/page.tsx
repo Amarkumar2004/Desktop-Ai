@@ -23,7 +23,7 @@ import { useNotifications } from '@/lib/hooks/useNotifications';
 import { getAgents, getStoredAgents } from '@/backend/services/agentService';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
-import { isPcCommand, isTerminalPcState, PcControlQueue, type PcCommand, type PcTaskEvent } from '@/lib/desktop/pcControlQueue';
+import { PC_STOP, isPcCommand, isTerminalPcState, PcControlQueue, type PcCommand, type PcTaskEvent } from '@/lib/desktop/pcControlQueue';
 import { chromeSongCommand, chromeSongRequest, executeNativePcAction, normalizePcCommand, parseNativePcAction } from '@/lib/desktop/consolePcActions';
 import type { DesktopPermissions } from '@/backend/services/desktopPermissions';
 
@@ -85,7 +85,6 @@ import {
   Cpu,
   Layers,
   LayoutDashboard,
-  MapPin,
   Menu,
   Plus,
   Radio,
@@ -398,21 +397,21 @@ function DashboardContent() {
   const submitPcCommand = (command: PcCommand, recognized = isPcCommand(command.text)) => {
     const text = normalizePcCommand(command.text);
     const speed = scrollSpeedChange(text);
-    if (speed) return pcQueue.changeScrollSpeed(speed, command.source) ? true : 'Pehle continuous scrolling start karo.';
+    if (speed) return pcQueue.changeScrollSpeed(speed, command.source) ? true : 'पहले scrolling चालू कीजिए।';
     if (command.planText) {
       pcQueue.submit(command);
       return true;
     }
-    if (/^(?:stop|cancel|stop all|cancel all|ruk jao|ruko|रुक जाओ|रुको)[.!?।]?$/iu.test(text)) {
+    if (PC_STOP.test(text)) {
       songReplyDeadline.current = 0;
       pcQueue.cancelAll();
-      return 'Theek hai, PC tasks rok diye.';
+      return 'ठीक है, रोक दिया है।';
     }
     const song = chromeSongRequest(command.text);
     if (song) {
       if (!song.query) {
         songReplyDeadline.current = Date.now() + 60_000;
-        return 'Kaunsa gaana chalaun?';
+        return 'कौन सा गाना चलाऊँ?';
       }
       songReplyDeadline.current = 0;
       pcQueue.submit({ ...command, planText: chromeSongCommand(song.query) });
@@ -424,17 +423,17 @@ function DashboardContent() {
         try {
           parseNativePcAction(opening);
         } catch {
-          return 'Browser ka naam clear nahi suna. Dobara batao kaunsa browser kholun aur kaunsa gaana chalaun.';
+          return 'Browser का नाम साफ़ नहीं सुना। फिर से बताइए, कौन सा browser खोलना है और कौन सा गाना चलाना है।';
         }
       }
     }
     if (songReplyDeadline.current > Date.now()) {
       songReplyDeadline.current = 0;
-      if (/^(?:stop|cancel|never mind|rehne do|रहने दो)[.!?।]?$/iu.test(text)) return 'Theek hai, cancel kar diya.';
+      if (/^(?:stop|cancel|never mind|rehne do|रहने दो)[.!?।]?$/iu.test(text)) return 'ठीक है, रहने देते हैं।';
       const namedSong = chromeSongRequest(`open Chrome and ${text}`);
       if (namedSong && !namedSong.query) {
         songReplyDeadline.current = Date.now() + 60_000;
-        return 'Kaunsa gaana chalaun?';
+        return 'कौन सा गाना चलाऊँ?';
       }
       const query = namedSong?.query || (!recognized && !/^(?:help|status|agents|tasks|ping)$/i.test(text)
         ? text.replace(/[.!?।]+$/u, '') : '');
@@ -447,7 +446,7 @@ function DashboardContent() {
       if (!pcQueue.stopCurrent()) {
         setConsoleLogs((logs) => [...logs, `${getConsoleTimestamp()} [PC Control] No active task to stop.`]);
       }
-      return 'Scrolling rokne ki request bhej di.';
+      return 'Scrolling रोक दी है।';
     }
     if (!recognized) return false;
     pcQueue.submit(command);
@@ -579,6 +578,8 @@ function DashboardContent() {
       return { done: state === 'Finished', message: message ?? (state === 'Stopped' ? 'It was stopped.' : '') };
     },
     stopPc: () => pcQueue.cancelAll(),
+    // From the dashboard the Code page opens, where every part of the work can be followed. Other pages are left alone.
+    onProject: () => { if (activeSidebarIndex === 0) handleSidebarClick(4); },
   });
 
   // Handle Sidebar Navigation Click
@@ -1396,25 +1397,11 @@ function DashboardContent() {
                   }}
                 />
 
-                {/* AGENT TOWN CARD (Simulation Engine with Mode Toggle) */}
-                <div className="bg-white border border-stone-100 rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.03)] p-4 flex flex-col flex-1">
-                  <div className="flex items-center justify-between pb-2 mb-3 border-b border-stone-100 flex-wrap gap-2">
-                    <div className="flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-amber-500" />
-                      <h2 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-                        Agent Town
-                      </h2>
-                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                        Pixel Sim Live
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card Body: Pixel Town Embed */}
-                  <div className="relative w-full flex-1 rounded-xl min-h-[450px] flex flex-col overflow-hidden">
-                    <AgentTownEmbed />
-                  </div>
-                </div>
+                {/* AGENT TOWN: only the map */}
+                <section aria-label="Agent Town" className="rounded-2xl border border-stone-100 bg-white p-2 shadow-[0_4px_24px_rgba(0,0,0,0.03)]">
+                  {/* The shape of the house, with a strip for the buttons above it. */}
+                  <div className="aspect-[5/3] max-h-[80vh] min-h-[300px] w-full"><AgentTownEmbed /></div>
+                </section>
               </div>
 
               {/* =================================================================== */}

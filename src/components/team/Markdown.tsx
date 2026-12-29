@@ -2,8 +2,9 @@
 
 import React, { type ReactNode } from 'react';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { openLink } from '@/lib/desktop/shell';
 
-/** The desktop shell ignores links that leave the app, so there the window is opened by hand. */
+/** The desktop shell ignores links that leave the app, so there they are opened by hand. */
 export function ExternalLink({ href, className, title, onClick, children }: { href: string; className?: string; title?: string; onClick?: () => void; children: ReactNode }) {
   return (
     <a
@@ -16,7 +17,7 @@ export function ExternalLink({ href, className, title, onClick, children }: { hr
         onClick?.();
         if (!isNativeDesktop()) return;
         event.preventDefault();
-        window.open(href, '_blank', 'noopener,noreferrer');
+        void openLink(href);
       }}
     >
       {children}

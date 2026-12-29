@@ -172,13 +172,14 @@ export async function testProject(files: ProjectFile[], tests: BrowserTest[], st
       onStep: (text) => { last = text; show(`${label} (${text})`, 3 * (++steps / (test.steps.length + 1))); },
     });
     const passed = seen.result?.ok === true;
+    const wrongTest = seen.result?.wrongTest === true;
     if (seen.screen) screens.push({ name: `${test.requirementId} after its test`, text: seen.screen });
     const script = seen.errors.find((error) => error.kind === 'script');
     checks.push({
       id: `requirement-${test.requirementId}-${index}`, title: test.name, source: 'requirement', requirementId: test.requirementId,
-      severity: 'error', status: passed ? 'passed' : 'failed',
+      severity: wrongTest ? 'warning' : 'error', status: passed ? 'passed' : wrongTest ? 'skipped' : 'failed',
       ...(passed ? {} : {
-        detail: `${seen.missingPage ? `The page ${seen.missingPage} does not exist.` : String(seen.result?.detail ?? `The page stopped answering${last ? ` at "${last}"` : ''}. An endless loop can cause this.`)}${script ? ` JavaScript error: ${place(script)}${script.text}` : ''}`.slice(0, 1_100),
+        detail: `${wrongTest ? 'The test did not fit the page. Please look at it yourself. ' : ''}${seen.missingPage ? `The page ${seen.missingPage} does not exist.` : String(seen.result?.detail ?? `The page stopped answering${last ? ` at "${last}"` : ''}. An endless loop can cause this.`)}${script ? ` JavaScript error: ${place(script)}${script.text}` : ''}`.slice(0, 1_100),
       }),
     });
     step(3);

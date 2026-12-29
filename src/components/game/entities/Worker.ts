@@ -1,14 +1,15 @@
 import * as Phaser from "phaser";
 import {
+  FIRST_FRAME,
   FRAME_HEIGHT,
-  SHEET_COLUMNS,
   makeAnims,
   makeWorkAnims,
   type Direction,
 } from "../config/animations";
 import { EMOTE_SHEET_KEY, EMOTE_ANIMS } from "../config/emotes";
-import type { Point, WorkSpot } from "../config/workplaces";
-import { AgentPlate, type PlateContent } from "./AgentPlate";
+import { depthAt, FEET, type Stand, type WorkSpot } from "../config/house";
+import type { Places } from "../systems/Places";
+import { AgentPlate, CLICK_DISTANCE, type PlateContent } from "./AgentPlate";
 import { ChatBubble } from "./ChatBubble";
 import type { Pathfinder, PathPoint } from "../utils/Pathfinder";
 import { buildSpriteFrames } from "../utils/MapHelpers";
@@ -20,7 +21,7 @@ import {
 } from "@/lib/constants";
 
 // Sub-modules
-import type { WorkerCtx, WorkerStatus, QueuedTask, POI } from "./worker/types";
+import type { Habits, WorkerCtx, WorkerStatus, QueuedTask } from "./worker/types";
 import {
   BODY_WIDTH,
   BODY_HEIGHT,
@@ -32,6 +33,7 @@ import {
   isAtHomePose as movIsAtHomePose,
 } from "./worker/movement";
 import {
+  beginOutside as idleBeginOutside,
   resetWanderClock,
   scheduleWander as idleScheduleWander,
   stopIdleActivity as idleStopIdleActivity,
@@ -44,14 +46,14 @@ import {
   enqueueTask as taskEnqueueTask,
 } from "./worker/task";
 import {
-  playPose,
   goToWork as dutyGoToWork,
   callOn as dutyCallOn,
   endDuty as dutyEndDuty,
 } from "./worker/duty";
+import { plateOf } from "./worker/plate";
 
 export { resetWanderClock };
-export type { WorkerStatus, POI };
+export type { WorkerStatus };
 
 const PAPER_KEY = "work-paper";
 
@@ -97,10 +99,10 @@ export class Worker implements WorkerCtx {
   // Idle / wander state
   canWander = true;
   isWandering = false;
-  pois: POI[] = [];
+  places: Places | null = null;
+  habits: Habits = { roam: 0.35, stops: 1 };
   wanderTimer: Phaser.Time.TimerEvent | null = null;
   activityTimer: Phaser.Time.TimerEvent | null = null;
-  interactionLocked = false;
 
   // Task state
   _status: WorkerStatus = "idle";
@@ -113,20 +115,16 @@ export class Worker implements WorkerCtx {
   onDuty = false;
   hurry = false;
   workAnim: string | null = null;
-  paused = false;
-  teamTask: { taskId: string | null; running: boolean } | null = null;
 
   // Internal
-  private plate: AgentPlate | null = null;
+  private readonly plate: AgentPlate;
+  /** What the team says about this character. */
+  private byTeam: PlateContent | null = null;
+  private shownPlate = "";
   private paper: Phaser.GameObjects.Image | null = null;
-  private nameTag: Phaser.GameObjects.Text;
-  private taskStatusText: Phaser.GameObjects.Text;
-  private statusDot: Phaser.GameObjects.Arc;
   private emoteSprite: Phaser.GameObjects.Sprite | null = null;
   private currentEmoteKey: string | null = null;
   private initTimer: Phaser.Time.TimerEvent | null = null;
-  private savedVx = 0;
-  private savedVy = 0;
 
   constructor(
     scene: Phaser.Scene,
@@ -148,8 +146,8 @@ export class Worker implements WorkerCtx {
 
     this.ensureAnims(scene, spriteKey);
 
-    this.sprite = scene.physics.add.sprite(x, y, spriteKey, 0);
-    this.sprite.setDepth(5);
+    this.sprite = scene.physics.add.sprite(x, y, spriteKey, FIRST_FRAME);
+    this.sprite.setDepth(depthAt(y + FEET));
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     body.setSize(BODY_WIDTH, BODY_HEIGHT);
     body.setOffset(BODY_OFFSET_X, BODY_OFFSET_Y);
@@ -159,35 +157,7 @@ export class Worker implements WorkerCtx {
 
     this.sprite.anims.play(`${spriteKey}:idle-${facing}`);
 
-    const nameY = y + FRAME_HEIGHT / 2 + 2;
-    this.nameTag = scene.add
-      .text(x, nameY, label, {
-        fontFamily: '"Press Start 2P", monospace',
-        fontSize: "8px",
-        color: "#e0e0e0",
-        backgroundColor: "rgba(0,0,0,0.7)",
-        padding: { x: 4, y: 2 },
-        align: "center",
-      })
-      .setOrigin(0.5, 0)
-      .setDepth(20);
-
-    this.statusDot = scene.add.circle(x - this.nameTag.width / 2 - 6, nameY + 4, 3, 0x888888);
-    this.statusDot.setDepth(20);
-
-    this.taskStatusText = scene.add
-      .text(x, nameY + 12, "", {
-        fontFamily: '"Press Start 2P", monospace',
-        fontSize: "7px",
-        color: "#facc15",
-        backgroundColor: "rgba(0,0,0,0.8)",
-        padding: { x: 4, y: 2 },
-        align: "center",
-      })
-      .setOrigin(0.5, 0)
-      .setDepth(20)
-      .setVisible(false);
-
+    this.plate = new AgentPlate(scene);
     this.bubble = new ChatBubble(scene);
     this.initEmoteSprite();
 
@@ -268,12 +238,15 @@ export class Worker implements WorkerCtx {
   private ensureAnims(scene: Phaser.Scene, spriteKey: string) {
     if (scene.anims.exists(`${spriteKey}:idle-down`)) return;
 
-    // The first frame of the first used row stands for all of them.
-    if (!scene.textures.get(spriteKey).has(String(SHEET_COLUMNS))) buildSpriteFrames(scene, spriteKey);
+    // The first frame that is used stands for all of them.
+    const texture = scene.textures.get(spriteKey);
+    if (!texture.has(String(FIRST_FRAME))) buildSpriteFrames(scene, spriteKey);
 
     const idleAnims = makeAnims(spriteKey, "idle", 1, 8);
     const walkAnims = makeAnims(spriteKey, "walk", 2, 10);
     for (const anim of [...idleAnims, ...walkAnims, ...makeWorkAnims(spriteKey)]) {
+      // Not everybody has the frames for desks that stand in another direction.
+      if (!texture.has(String(anim.start))) continue;
       const frames: Phaser.Types.Animations.AnimationFrame[] = [];
       for (let i = anim.start; i <= anim.end; i++) {
         frames.push({ key: spriteKey, frame: i });
@@ -295,13 +268,6 @@ export class Worker implements WorkerCtx {
 
   setStatus(status: WorkerStatus) {
     this._status = status;
-    const colors: Record<WorkerStatus, number> = {
-      idle: 0x888888,
-      working: 0xfacc15,
-      done: 0x22c55e,
-      failed: 0xef4444,
-    };
-    this.statusDot.setFillStyle(colors[status]);
 
     if (status === "idle") {
       this.canWander = true;
@@ -358,8 +324,8 @@ export class Worker implements WorkerCtx {
   }
 
   /** Walks over to a colleague and turns to them. */
-  callOn(point: Point, colleague: Point, onThere: () => void) {
-    dutyCallOn(this, point, colleague, onThere);
+  callOn(stand: Stand, onThere: () => void) {
+    dutyCallOn(this, stand, onThere);
   }
 
   /** The work is over. The character walks home and is free again. */
@@ -377,14 +343,38 @@ export class Worker implements WorkerCtx {
     this.paper ??= makePaper(this.scene);
   }
 
-  /** Replaces the plain name tag by a plate with live progress. */
+  /** The name below the character, with live progress. */
   showPlate(content: PlateContent) {
-    if (!this.plate) {
-      this.plate = new AgentPlate(this.scene);
-      this.nameTag.setVisible(false);
-      this.statusDot.setVisible(false);
+    this.byTeam = content;
+  }
+
+  private updatePlate() {
+    const content = plateOf(this, this.byTeam);
+    const shown = JSON.stringify(content);
+    if (shown !== this.shownPlate) {
+      this.shownPlate = shown;
+      this.plate.set(content);
     }
-    this.plate.set(content);
+    this.plate.moveTo(this.sprite.x, this.sprite.y + FRAME_HEIGHT / 2 + 2);
+  }
+
+  /** A click on the character or its plate. Dragging the map across the character does not count. */
+  onClick(clicked: () => void) {
+    this.plate.onClick(clicked);
+    let pressed = false;
+    this.sprite.setInteractive({ useHandCursor: true });
+    this.sprite.on("pointerdown", () => {
+      pressed = true;
+    });
+    this.sprite.on("pointerup", (pointer: Phaser.Input.Pointer) => {
+      if (pressed && pointer.getDistance() < CLICK_DISTANCE) clicked();
+      pressed = false;
+    });
+    this.sprite.on("pointerover", () => this.plate.setPointed(true));
+    this.sprite.on("pointerout", () => {
+      pressed = false;
+      this.plate.setPointed(false);
+    });
   }
 
   // ── Delegated: Idle behavior ──────────────────────────
@@ -395,6 +385,13 @@ export class Worker implements WorkerCtx {
 
   scheduleWander() {
     idleScheduleWander(this);
+  }
+
+  /** Starts the day somewhere in the house instead of at the own desk. */
+  beginOutside() {
+    if (!idleBeginOutside(this)) return;
+    this.initTimer?.destroy();
+    this.initTimer = null;
   }
 
   // ── Bubble ────────────────────────────────────────────
@@ -408,16 +405,14 @@ export class Worker implements WorkerCtx {
 
   // ── Public helpers ────────────────────────────────────
 
-  setPOIs(pois: POI[]) {
-    this.pois = pois;
+  /** Where the character can go in a free moment, and how much it likes to do so. */
+  setPlaces(places: Places, habits: Habits = this.habits) {
+    this.places = places;
+    this.habits = habits;
   }
 
   setPathfinder(pf: Pathfinder) {
     this.pathfinder = pf;
-  }
-
-  canInteract() {
-    return !this.interactionLocked;
   }
 
   isAwayFromDesk() {
@@ -430,67 +425,14 @@ export class Worker implements WorkerCtx {
     }
   }
 
-  // ── Pause / Resume (boss proximity) ──────────────────
-
-  pause() {
-    if (this.paused) return;
-    this.paused = true;
-    this.plate?.setNear(true);
-    const body = this.sprite.body as Phaser.Physics.Arcade.Body;
-    this.savedVx = body.velocity.x;
-    this.savedVy = body.velocity.y;
-    body.setVelocity(0, 0);
-
-    const idleKey = `${this.spriteKey}:idle-${this.facing}`;
-    if (this.sprite.anims.currentAnim?.key !== idleKey) {
-      this.sprite.anims.play(idleKey);
-    }
-  }
-
-  resume() {
-    if (!this.paused) return;
-    this.paused = false;
-    this.plate?.setNear(false);
-    if (this.moveTarget) {
-      const body = this.sprite.body as Phaser.Physics.Arcade.Body;
-      body.setVelocity(this.savedVx, this.savedVy);
-    } else if (this.workAnim) {
-      playPose(this);
-    }
-  }
-
   // ── Update (call from scene.update) ───────────────────
 
   update() {
-    if (!this.paused) updateMovement(this);
+    updateMovement(this);
+    this.sprite.setDepth(depthAt(this.sprite.y + FEET));
 
-    const nameY = this.sprite.y + FRAME_HEIGHT / 2 + 2;
-    this.nameTag.setPosition(this.sprite.x, nameY);
-    this.statusDot.setPosition(this.sprite.x - this.nameTag.width / 2 - 6, nameY + 4);
-    this.plate?.moveTo(this.sprite.x, nameY);
+    this.updatePlate();
     this.paper?.setPosition(this.sprite.x, this.sprite.y - FRAME_HEIGHT * EMOTE_Y_OFFSET + 14);
-
-    const hasTask = this.assignedRunId || this.taskQueue.length > 0;
-    if (this.taskStatusText) {
-      this.taskStatusText.setPosition(this.sprite.x, nameY + 12);
-      if (hasTask) {
-        const parts: string[] = [];
-        if (this.currentTaskMessage) {
-          const snip =
-            this.currentTaskMessage.length > 20
-              ? `${this.currentTaskMessage.slice(0, 20)}...`
-              : this.currentTaskMessage;
-          parts.push(`📋 ${snip}`);
-        }
-        if (this.taskQueue.length > 0) {
-          parts.push(`Queue: ${this.taskQueue.length}`);
-        }
-        this.taskStatusText.setText(parts.join(" | "));
-        this.taskStatusText.setVisible(true);
-      } else {
-        this.taskStatusText.setVisible(false);
-      }
-    }
 
     if (this.emoteSprite) {
       this.emoteSprite.setPosition(this.sprite.x, this.sprite.y - FRAME_HEIGHT * EMOTE_Y_OFFSET);
@@ -508,7 +450,6 @@ export class Worker implements WorkerCtx {
       try { this.initTimer.destroy(); } catch {}
       this.initTimer = null;
     }
-    this.interactionLocked = false;
     try {
       this.stopIdleActivity();
     } catch {}
@@ -523,13 +464,9 @@ export class Worker implements WorkerCtx {
       } catch {}
       this.emoteSprite = null;
     }
-    this.plate?.destroy();
-    this.plate = null;
+    this.plate.destroy();
     try { this.carry(false); } catch {}
     try { this.sprite?.destroy(); } catch {}
-    try { this.nameTag?.destroy(); } catch {}
-    try { this.taskStatusText?.destroy(); } catch {}
-    try { this.statusDot?.destroy(); } catch {}
     try { this.bubble?.destroy(); } catch {}
     this.pathfinder = null;
     this.onArrival = null;

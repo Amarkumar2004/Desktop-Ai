@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, ShieldCheck, CheckCircle2, AlertCircle, Server, Wifi, RefreshCw } from 'lucide-react';
+import { SPECIALISTS } from '@/data/specialists';
 import { getStoredProviderConnections } from '@/lib/ai/providerVault';
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
@@ -118,7 +119,7 @@ export default function DiagnosticsModal({ isOpen, onClose }: DiagnosticsModalPr
                   Swarm Health: {healthStatus === 'optimal' ? '100% Operational' : healthStatus === 'degraded' ? 'Degraded' : 'Offline'}
                 </div>
                 <div className="text-[10px] text-stone-500">
-                  4 agents ready • {workingTasks > 0 ? `${workingTasks} ${workingTasks === 1 ? 'task' : 'tasks'} running` : 'nothing running now'}
+                  4 agents and {SPECIALISTS.length} specialists ready • {workingTasks > 0 ? `${workingTasks} ${workingTasks === 1 ? 'task' : 'tasks'} running` : 'nothing running now'}
                 </div>
               </div>
             </div>

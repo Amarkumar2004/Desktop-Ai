@@ -6,6 +6,7 @@ import {
   TEAM_AGENTS, TEAM_PHASES, type TeamAgentId, type TeamHelper, type TeamRunSummary, type TeamWorkStatus,
 } from '@/lib/agentTeam/types';
 import { AGENT_LOOK, Duration, ProgressBar, TeamAvatar } from './look';
+import SpecialistFace from './SpecialistFace';
 
 function StepIcon({ status }: { status: TeamWorkStatus | 'idle' }) {
   if (status === 'done') return <Check className="h-3.5 w-3.5" aria-hidden />;
@@ -43,18 +44,20 @@ export function PhaseSteps({ run }: { run: Pick<TeamRunSummary, 'phases'> }) {
   );
 }
 
+/** A specialist at work. Who has finished or still waits stands in the workflow chart. */
 function HelperRow({ helper }: { helper: TeamHelper }) {
   return (
-    <li className="space-y-1">
-      <div className="flex items-baseline gap-1.5 text-[11px]">
-        <span className="font-bold text-stone-800">{helper.name}</span>
-        <span className="truncate text-stone-500" title={helper.job}>{helper.job}</span>
-        {helper.status === 'done' ? <Check className="ml-auto h-3 w-3 shrink-0 self-center text-emerald-600" aria-label="done" />
-          : helper.status === 'failed' ? <X className="ml-auto h-3 w-3 shrink-0 self-center text-rose-600" aria-label="failed" />
-            : <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-stone-500">{Math.round(helper.progress)}%</span>}
+    <li className="flex items-start gap-2">
+      {helper.specialist && <SpecialistFace id={helper.specialist} size={24} className="mt-0.5" />}
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-baseline gap-1.5 text-[11px]">
+          <span className="font-bold text-stone-800">{helper.name}</span>
+          <span className="truncate text-stone-500" title={helper.job}>{helper.role ?? helper.job}</span>
+          <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-stone-500">{Math.round(helper.progress)}%</span>
+        </div>
+        <ProgressBar value={helper.progress} label={`${helper.name}, ${helper.job}`} tone={AGENT_LOOK[helper.agent].bar} className="h-1" />
+        <p className="truncate text-[10.5px] text-stone-500" title={helper.activity}>{helper.activity}</p>
       </div>
-      {helper.status !== 'done' && <ProgressBar value={helper.progress} label={`${helper.name}, ${helper.job}`} tone={AGENT_LOOK[helper.agent].bar} className="h-1" />}
-      <p className="truncate text-[10.5px] text-stone-500" title={helper.activity}>{helper.activity}</p>
     </li>
   );
 }
@@ -62,7 +65,7 @@ function HelperRow({ helper }: { helper: TeamHelper }) {
 const ORDER: TeamAgentId[] = ['SPY', 'EURO', 'LEX', 'SUSI'];
 const AGENT_WORD = { idle: 'Not needed', waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Interrupted', skipped: 'Not needed' } as const;
 
-/** The four agents at work: what each one does right now, how far it is, and its helpers. */
+/** The four agents at work: what each one does right now, how far it is, and which specialists help. */
 export default function TeamBoard({ run }: { run: Pick<TeamRunSummary, 'agents' | 'phases' | 'helpers' | 'handoff' | 'assignedAgent'> }) {
   // An agent that works alone does not need the others on screen.
   const shown = run.assignedAgent === 'SUSI' ? ORDER : ORDER.filter((id) => run.agents[id].status !== 'idle');
@@ -72,6 +75,8 @@ export default function TeamBoard({ run }: { run: Pick<TeamRunSummary, 'agents' 
         {shown.map((id) => {
           const agent = run.agents[id];
           const helpers = run.helpers.filter((helper) => helper.agent === id);
+          const busy = helpers.filter((helper) => helper.status === 'working');
+          const ready = helpers.filter((helper) => helper.status === 'done').length;
           const look = AGENT_LOOK[id];
           const working = agent.status === 'working';
           // The task was stopped before this agent had finished.
@@ -92,7 +97,12 @@ export default function TeamBoard({ run }: { run: Pick<TeamRunSummary, 'agents' 
               </div>
               {needed && <ProgressBar value={agent.progress} label={`${id} progress`} tone={agent.status === 'done' ? 'bg-emerald-500' : look.bar} />}
               <p className="min-h-[2.4em] text-[11.5px] leading-snug text-stone-600 [overflow-wrap:anywhere]">{(!stopped && agent.activity) || TEAM_AGENTS[id].does}{working && <span className="text-stone-400"> (<Duration from={agent.updatedAt} to={null} />)</span>}</p>
-              {helpers.length > 0 && <ul className="space-y-2 border-t border-stone-200/80 pt-2">{helpers.map((helper) => <HelperRow key={helper.id} helper={helper} />)}</ul>}
+              {helpers.length > 0 && (
+                <div className="space-y-2 border-t border-stone-200/80 pt-2">
+                  <p className="text-[11px] text-stone-600">{helpers.length === 1 ? '1 specialist' : `${helpers.length} specialists`}{ready > 0 && `, ${ready} done`}</p>
+                  {busy.length > 0 && <ul className="space-y-2">{busy.map((helper) => <HelperRow key={helper.id} helper={helper} />)}</ul>}
+                </div>
+              )}
             </section>
           );
         })}

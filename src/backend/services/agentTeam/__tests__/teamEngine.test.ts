@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { specialist } from '@/data/specialists';
 import type { z } from 'zod';
 import type { ApiCallerIdentity } from '@/lib/security/agentApiAuth';
 import type { ProjectFile, TeamCheck, TeamRunSnapshot } from '@/lib/agentTeam/types';
@@ -15,10 +16,13 @@ const HTML = '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta
 const JS = 'document.getElementById("add").addEventListener("click", () => { document.getElementById("list").textContent = document.getElementById("task").value; });';
 const CSS = 'body { color: #111111; }';
 
-type Replies = Partial<Record<'plan' | 'scout' | 'analyst' | 'judge' | 'blueprint' | 'file' | 'fix' | 'tests' | 'answer' | 'review' | 'screens', (ask: TeamAsk) => unknown>>;
+type Replies = Partial<Record<'plan' | 'crew' | 'advice' | 'inspect' | 'scout' | 'analyst' | 'judge' | 'blueprint' | 'file' | 'fix' | 'tests' | 'answer' | 'review' | 'screens', (ask: TeamAsk) => unknown>>;
 
 function kindOf(ask: TeamAsk): keyof Replies {
   if (/manager of a team/.test(ask.system)) return 'plan';
+  if (/call the specialists/.test(ask.system)) return 'crew';
+  if (/advise LEX/.test(ask.system)) return 'advice';
+  if (/check a finished project for SUSI/.test(ask.system)) return 'inspect';
   if (/research helper of SPY/.test(ask.system)) return 'scout';
   if (/analysis helper of EURO/.test(ask.system)) return 'analyst';
   if (/careful analyst/.test(ask.system)) return 'judge';
@@ -40,6 +44,9 @@ const planReply = (deliverable = 'web_tool') => ({
 
 const defaults: Required<Replies> = {
   plan: () => planReply(),
+  crew: () => ({ research: [], design: [], advice: [], build: [], review: [], answer: [] }),
+  advice: () => ({ points: ['Give the task field the label "Task".'] }),
+  inspect: () => ({ problems: [] }),
   scout: () => ({ findings: [{ text: 'Adding a task takes one step.', source: 1 }, { text: 'People like empty states.', source: 99 }], avoid: ['Too many menus'] }),
   analyst: (ask) => ({ name: /Bold/.test(ask.prompt) ? 'Big Paper' : /Simple/.test(ask.prompt) ? 'One Line' : 'Full Desk', idea: 'An idea', layout: ['Form: add a task'], features: ['Add'], strengths: ['Clear'], risks: ['None'], palette: { background: '#ffffff', surface: '#eeeeee', text: '#111111', accent: '#aa3300', muted: '#666666' }, fonts: { heading: 'Lora', body: 'Inter' } }),
   judge: () => ({ scores: [{ option: 'A', fit: 7, clarity: 7, simplicity: 9, originality: 4, reason: 'Plain' }, { option: 'B', fit: 9, clarity: 8, simplicity: 6, originality: 9, reason: 'Strong idea' }, { option: 'C', fit: 8, clarity: 6, simplicity: 4, originality: 5, reason: 'Heavy' }], borrow: ['Keyboard shortcut'] }),
@@ -52,7 +59,7 @@ const defaults: Required<Replies> = {
   review: () => ({ reviews: [{ requirement: 'R1', met: true, reason: 'main.py adds it' }, { requirement: 'R2', met: true, reason: 'main.py prints it' }] }),
 };
 
-function fakeAi(replies: Replies, seen: string[]) {
+function fakeAi(replies: Replies, seen: string[], manyAnswers = false) {
   return (_access: unknown, onCall: () => void): TeamAi => {
     const reply = async (ask: TeamAsk) => {
       if (ask.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -62,6 +69,7 @@ function fakeAi(replies: Replies, seen: string[]) {
       return (replies[kind] ?? defaults[kind])(ask);
     };
     return {
+      manyAnswers: async () => manyAnswers,
       text: async (ask) => { const text = String(await reply(ask)); ask.onText?.(text); return { text, truncated: false }; },
       json: async <T,>(ask: TeamAsk, schema: z.ZodType<T>) => schema.parse(await reply(ask)),
     };
@@ -148,11 +156,15 @@ describe('team engine', () => {
     expect(state).toMatchObject({ status: 'completed', progress: 100, verdict: 'passed', title: 'Task List', deliverable: 'web_tool' });
     expect(progress).toEqual([...progress].sort((a, b) => a - b));
     expect(state.phases.every((phase) => phase.status === 'done' && phase.progress === 100)).toBe(true);
-    // Three helpers research and three compare, each with its own job.
-    expect(state.helpers.map((helper) => [helper.agent, helper.job, helper.status])).toEqual([
-      ['SPY', 'Similar websites', 'done'], ['SPY', 'Design and layout', 'done'], ['SPY', 'Features people expect', 'done'],
-      ['EURO', 'Simple and fast', 'done'], ['EURO', 'Bold and memorable', 'done'], ['EURO', 'Complete and helpful', 'done'],
+    // Three specialists research, three compare and three write a file each. A task list calls somebody who knows habits.
+    expect(state.helpers.map((helper) => [helper.agent, helper.role, helper.job, helper.status])).toEqual([
+      ['SPY', 'Trend Researcher', 'Similar websites', 'done'], ['SPY', 'UX Researcher', 'Design and layout', 'done'], ['SPY', 'Behavioral Nudge Engine', 'Features people expect', 'done'],
+      ['EURO', 'UX Architect', 'Simple and fast', 'done'], ['EURO', 'Whimsy Injector', 'Bold and memorable', 'done'], ['EURO', 'Product Manager', 'Complete and helpful', 'done'],
+      ['LEX', 'Frontend Developer', 'Writes the pages', 'done'], ['LEX', 'Senior Developer', 'Writes what the pages do', 'done'], ['LEX', 'UI Designer', 'Writes the look', 'done'],
     ]);
+    expect(state.files.map((file) => file.helperId)).toEqual(['builder-1', 'builder-2', 'builder-3']);
+    // With one free key, nobody costs an answer of its own.
+    expect(seen).toEqual(['plan', 'scout', 'scout', 'scout', 'analyst', 'analyst', 'analyst', 'judge', 'blueprint', 'file', 'file', 'file', 'tests', 'screens']);
     // Only pages that were really opened count as sources.
     expect(state.helpers[0].sources[0]).toEqual({ title: 'Page of site0a.com', url: 'https://site0a.com/' });
     expect(state.findings.find((item) => item.text === 'People like empty states.')?.source).toBeNull();
@@ -166,6 +178,126 @@ describe('team engine', () => {
     await wait(() => saved.get('task-1')?.state.status === 'completed');
     expect(saved.get('task-1')?.files).toHaveLength(3);
     expect(handoffs.at(-1)).toBe('LEX>SUSI');
+  });
+
+  it('calls more specialists when the keys allow many answers, and uses what each one knows', async () => {
+    const asked = new Map<string, TeamAsk[]>();
+    const listen = (kind: 'scout' | 'advice' | 'file' | 'inspect' | 'blueprint', reply?: (ask: TeamAsk) => unknown) => ({ [kind]: (ask: TeamAsk) => { asked.set(kind, [...(asked.get(kind) ?? []), ask]); return (reply ?? defaults[kind])(ask); } });
+    const choices: number[] = [];
+    const line = 'document.getElementById("list").textContent = document.getElementById("task").value;';
+    const replies: Replies = {
+      crew: (ask) => {
+        // The choice is made from people who fit the request, not from all 284.
+        choices.push(ask.prompt.split('SPECIALISTS\n')[1].split('\n\n')[0].split('\n').length);
+        return {
+          research: [{ who: 'trend-researcher' }, { who: 'UX Researcher' }, { who: 'nobody-known' }, { who: 'psychologist', job: 'Why lists are abandoned', question: 'What makes people stop?', query: 'why people abandon lists' }],
+          advice: [{ who: 'privacy-engineer', job: 'Where the tasks are kept' }, { who: 'privacy-engineer' }],
+          build: [{ who: 'frontend-developer' }, { who: 'hospitality-guest-services' }, { who: 'ui-designer' }],
+          review: [{ who: 'code-reviewer', job: 'Mistakes in the code' }],
+        };
+      },
+      ...listen('scout'), ...listen('advice'), ...listen('blueprint'), ...listen('file'),
+      ...listen('inspect', (ask) => ({
+        problems: /Dhruv, Code Reviewer/.test(ask.system) ? [
+          { file: 'script.js', code: `  ${line}`, problem: 'An empty task is added when the field is empty.', fix: 'Check the value first.' },
+          { file: 'script.js', code: 'eval(userInput);', problem: 'Runs what the user types.', fix: 'Remove it.' },
+        ] : [],
+      })),
+      fix: () => `=== FILE: script.js ===\n${JS.replace(line, `const task = document.getElementById("task").value.trim(); if (task) ${line.replace('document.getElementById("task").value', 'task')}`)}\n=== END FILE ===`,
+    };
+    const seen: string[] = [];
+    const memory = memoryStore();
+    const engine = new TeamEngine({ createAi: fakeAi(replies, seen, true), tools, store: memory.store, claimMs: 60, leaseMs: 60, saveMs: 5 });
+    const state = await start(engine);
+    const tester = testerWindow(engine, 'task-1', (_round, tests) => passed(tests));
+    stops.push(tester.stop);
+    await wait(() => state.status === 'completed' || state.status === 'failed');
+    expect(state.error).toBeNull();
+
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toBeGreaterThan(20);
+    expect(choices[0]).toBeLessThanOrEqual(48);
+    const people = (task: string) => state.helpers.filter((helper) => helper.task === task);
+    expect(['research', 'design', 'advice', 'build', 'review'].map((task) => people(task).length)).toEqual([5, 3, 4, 3, 3]);
+    expect(new Set(state.helpers.map((helper) => helper.specialist)).size).toBe(18);
+    expect(state.helpers.every((helper) => helper.status === 'done')).toBe(true);
+    // The wishes of the AI count where they can be used. Whoever cannot write code writes no file.
+    expect(people('research').map((helper) => helper.specialist)).toEqual(['trend-researcher', 'ux-researcher', 'feedback-synthesizer', 'psychologist', 'behavioral-nudge-engine']);
+    expect(people('research')[3].job).toBe('Why lists are abandoned');
+    expect(people('advice')[0]).toMatchObject({ specialist: 'privacy-engineer', job: 'Where the tasks are kept', result: ['Give the task field the label "Task".'] });
+    expect(people('build').map((helper) => helper.specialist)).toEqual(['frontend-developer', 'senior-developer', 'ui-designer']);
+
+    // Everybody works by the rules of the own profession, and LEX gets the advice.
+    expect(asked.get('scout')?.every((ask) => ask.system.includes('HOW YOU WORK: '))).toBe(true);
+    expect(asked.get('scout')?.some((ask) => ask.prompt.includes('What makes people stop?'))).toBe(true);
+    expect(asked.get('blueprint')?.[0].prompt).toContain('- Privacy Engineer: Give the task field the label "Task".');
+    expect(asked.get('file')?.map((ask) => /^You are (.+?), and write/.exec(ask.system)?.[1])).toEqual(['Kavya, Frontend Developer', 'Aditya, Senior Developer', 'Priya, UI Designer']);
+
+    // A mistake with a line that is really there is corrected. One that was made up is left out.
+    const first = state.testRounds[0].checks.filter((check) => check.id.startsWith('inspection-'));
+    expect(first.map((check) => [check.status, check.title])).toEqual([
+      ['failed', 'An empty task is added when the field is empty.'],
+      ['passed', expect.stringContaining('found nothing to correct')], ['passed', expect.stringContaining('found nothing to correct')],
+    ]);
+    expect(tester.rounds).toEqual([1, 2]);
+    expect(state.testRounds[1].checks.filter((check) => check.id.startsWith('inspection-')).every((check) => check.status === 'passed')).toBe(true);
+    expect(state.verdict).toBe('passed');
+    expect(seen.filter((kind) => kind === 'inspect')).toHaveLength(3);
+    expect(state.aiCalls).toBe(seen.length);
+  });
+
+  it('keeps what a reviewer says as a hint when LEX sees no mistake there', async () => {
+    const seen: string[] = [];
+    const engine = new TeamEngine({
+      createAi: fakeAi({
+        inspect: (ask) => ({ problems: /Code Reviewer/.test(ask.system) ? [{ file: 'styles.css', code: CSS, problem: 'The text is too dark.', fix: '' }] : [] }),
+        fix: () => 'Nothing has to change.',
+      }, seen, true), tools, store: memoryStore().store, claimMs: 60, leaseMs: 60, saveMs: 5,
+    });
+    const state = await start(engine);
+    const tester = testerWindow(engine, 'task-1', (_round, tests) => passed(tests));
+    stops.push(tester.stop);
+    await wait(() => state.status === 'completed');
+    expect(state.testRounds.at(-1)?.checks.find((check) => check.title === 'The text is too dark.')).toMatchObject({ status: 'failed', severity: 'warning' });
+    expect(state.verdict).toBe('passed');
+    // A later change is tested by SUSI alone, because the reviewers have read the project already.
+    seen.length = 0;
+    await engine.retest({ taskId: 'task-1', access: {}, caller: guest });
+    await wait(() => state.status === 'completed');
+    expect(seen).not.toContain('inspect');
+  });
+
+  it('gives a task to one specialist, who writes the answer or the files', async () => {
+    const systems: string[] = [];
+    const { engine, seen } = setup({
+      plan: (ask) => { systems.push(ask.prompt); return planReply(/website/.test(ask.prompt.split('Return this JSON')[0]) ? 'website' : 'answer'); },
+      answer: (ask) => { systems.push(ask.system); return 'Use these words.'; },
+      file: (ask) => { systems.push(ask.system); return defaults.file(ask); },
+    });
+    await expect(start(engine, { specialist: 'nobody' })).rejects.toThrow('does not exist');
+
+    const answer = await start(engine, { taskId: 'task-asha', specialist: 'seo-specialist', prompt: 'Which words should my bakery use?' });
+    expect(answer.phases.map((phase) => phase.id)).toEqual(['plan', 'research', 'report']);
+    await wait(() => answer.status === 'completed');
+    expect(systems[0]).toContain('The user asks Asha, SEO Specialist directly');
+    expect(systems[1]).toMatch(/^You are Asha, SEO Specialist\. You write the final answer/);
+    expect(answer).toMatchObject({ answer: 'Use these words.', specialist: 'seo-specialist', assignedAgent: 'SUSI' });
+    expect(answer.helpers.map((helper) => [helper.task, helper.status])).toEqual([['research', 'done'], ['research', 'done'], ['research', 'done'], ['answer', 'done']]);
+    expect(answer.helpers.at(-1)?.name).toBe('Asha');
+    expect(seen).not.toContain('analyst');
+
+    systems.length = 0;
+    const site = await start(engine, { taskId: 'task-kavya', specialist: 'frontend-developer', prompt: 'Make a website for my bakery' });
+    await wait(() => site.status === 'completed');
+    expect(site.phases.map((phase) => phase.id)).toEqual(['plan', 'build', 'test']);
+    expect(site.helpers.map((helper) => [helper.name, helper.job])).toEqual([['Kavya', 'Writes all files']]);
+    expect(systems.slice(1).every((system) => system.startsWith('You are Kavya, Frontend Developer, and write this file for LEX'))).toBe(true);
+
+    // Somebody who writes no code decides what must be in it.
+    const advised = await start(engine, { taskId: 'task-advice', specialist: 'seo-specialist', prompt: 'Make a website for my bakery' });
+    await wait(() => advised.status === 'completed');
+    expect(advised.helpers.map((helper) => [helper.task, helper.name])).toEqual([['advice', 'Asha'], ['build', 'Kavya'], ['build', 'Aditya'], ['build', 'Priya']]);
+    expect(seen).toContain('advice');
   });
 
   it('lets LEX fix what the test finds and tests again', async () => {
@@ -322,6 +454,26 @@ describe('team engine', () => {
     expect((await engine.files('task-1', guest)).files.find((file) => file.path === 'script.js')?.content).not.toContain('// corrected');
   });
 
+  it('sends research to SPY, a comparison to EURO and a short text straight to the department', async () => {
+    const plan = { title: 'Tea', goal: 'Know it', deliverable: 'answer', language: 'English', department: 'Marketing', requirements: [{ text: 'The reasons' }], research: [] };
+    const cases = [
+      ['Do some research on tea shops', undefined, ['plan', 'research', 'report'], ['SUSI>SPY', 'SPY>SUSI']],
+      ['Compare two tea shops', ['research'], ['plan', 'analysis', 'report'], ['SUSI>EURO', 'EURO>SUSI']],
+      ['Write a message for my guests', [], ['plan', 'report'], []],
+    ] as const;
+    for (const [index, [prompt, steps, phases, handovers]] of cases.entries()) {
+      const { engine, handoffs } = setup({ plan: () => ({ ...plan, steps }) });
+      const state = await start(engine, { taskId: `task-${index}`, prompt });
+      await wait(() => state.status === 'completed' && handoffs.length === handovers.length);
+      expect(state.phases.map((phase) => phase.id), prompt).toEqual(phases);
+      expect(handoffs, prompt).toEqual(handovers);
+      expect(state.answer).toBe('The answer is **yes**.');
+      const writer = state.helpers.find((helper) => helper.task === 'answer');
+      expect(specialist(writer?.specialist)?.section, prompt).toBe('marketing');
+      expect(state.helpers.filter((helper) => helper.status !== 'done'), prompt).toEqual([]);
+    }
+  });
+
   it('gives a task to one agent only', async () => {
     const { engine } = setup();
     const spy = await start(engine, { taskId: 'task-spy', agent: 'SPY', prompt: 'Which database fits?' });
@@ -357,7 +509,8 @@ describe('team engine', () => {
     await wait(() => euro.status === 'completed');
 
     const read = euro.helpers.flatMap((helper) => helper.sources.map((source) => new URL(source.url).hostname));
-    expect(euro.helpers.map((helper) => helper.agent)).toEqual(['EURO', 'EURO', 'EURO']);
+    // Three compare and one writes the answer, all at the desk of EURO.
+    expect(euro.helpers.map((helper) => [helper.agent, helper.task])).toEqual([['EURO', 'design'], ['EURO', 'design'], ['EURO', 'design'], ['EURO', 'answer']]);
     expect(read).toHaveLength(6);
     expect(new Set(read).size).toBe(6);
     expect(euro.researchNote).toBe('6 websites opened and read.');

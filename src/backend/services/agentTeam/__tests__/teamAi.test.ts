@@ -135,6 +135,29 @@ describe('choosing a model', () => {
     expect(reasons[0]).toMatch(/busy\. Trying again in \d s/);
   });
 
+  it('says to every task which program must be started, and goes on when it runs', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('SUSI_MANAGED_DESKTOP', '1');
+    let running = false;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      if (!running) throw new TypeError('fetch failed');
+      return Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] });
+    }));
+    const reasons: string[] = [];
+    const app = { userProviders: { freellmapi: { apiKey: 'k', baseUrl: 'http://localhost:31415/v1', selectedModel: 'auto:fast' } }, onlineOnly: true };
+    const task = () => createTeamAi(app).text({ ...ask, onWait: (reason) => reasons.push(reason) });
+    const first = task();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // This one finds the models resting and never tried them itself.
+    const second = task();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reasons).toHaveLength(2);
+    for (const reason of reasons) expect(reason).toMatch(/^FreeLLMAPI is not running\. Start it and the work goes on\. Trying again in \d+ s$/);
+    running = true;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect((await Promise.all([first, second])).map(({ text }) => text)).toEqual(['ok', 'ok']);
+  });
+
   it('stops at once when the key is refused by every model', async () => {
     answers(...quickModels.map(() => () => failure(403, 'key disabled')));
     await expect(createTeamAi(access).text(ask)).rejects.toThrow('key disabled');
@@ -177,6 +200,9 @@ describe('the order of the keys', () => {
     expect([recommended.carefulModels[0], recommended.quickModels[0]]).toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
     const [chosen] = await providersForRequest({ userProviders: { google_gemini: { apiKey: KEY, selectedModel: 'gemini-4-hydrogen' } } });
     expect([chosen.carefulModels[0], chosen.quickModels[0]]).toEqual(['gemini-4-hydrogen', 'gemini-4-hydrogen']);
+    vi.stubEnv('SUSI_MANAGED_DESKTOP', '1');
+    const [app] = await providersForRequest({ userProviders: { freellmapi: { apiKey: 'k', baseUrl: 'http://localhost:31415/v1', selectedModel: 'auto:fast' } }, onlineOnly: true });
+    expect(app).toMatchObject({ baseUrl: 'http://localhost:31415/v1', carefulModels: ['auto:smart', 'auto', 'auto:fast'], quickModels: ['auto:fast', 'auto'] });
   });
 
   it('leaves out services it does not know and addresses it must not use', async () => {

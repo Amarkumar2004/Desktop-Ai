@@ -66,7 +66,9 @@ export async function getUserSettings(userId: string): Promise<UserSettings> {
     }
   }
 
-  return getStoredUserSettings();
+  const stored = getStoredUserSettings();
+  // Somebody else may have used this browser before.
+  return stored.user_id === userId ? stored : { ...DEFAULT_SETTINGS, user_id: userId };
 }
 
 /**

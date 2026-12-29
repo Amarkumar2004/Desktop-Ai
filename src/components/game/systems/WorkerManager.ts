@@ -1,14 +1,17 @@
 import * as Phaser from "phaser";
-import { Worker, type POI } from "../entities/Worker";
+import { Worker } from "../entities/Worker";
 import type { Direction } from "../config/animations";
 import type { Pathfinder } from "../utils/Pathfinder";
 import type { SeatDef } from "../utils/MapHelpers";
+import { agentOfSeat } from "@/lib/agentTeam/townSeats";
+import { TEAM_AGENTS } from "@/lib/agentTeam/types";
 import { gameEvents } from "@/lib/events";
 import type { SeatState } from "@/types/game";
+import type { Places } from "./Places";
 
 export class WorkerManager {
   private scene: Phaser.Scene;
-  private pois: POI[];
+  private places: Places;
   private pathfinder: Pathfinder;
 
   workers: Worker[] = [];
@@ -16,10 +19,10 @@ export class WorkerManager {
   seatDefs: SeatDef[] = [];
   private runtimeWorkers = new WeakSet<Worker>();
 
-  constructor(scene: Phaser.Scene, seatDefs: SeatDef[], pois: POI[], pathfinder: Pathfinder) {
+  constructor(scene: Phaser.Scene, seatDefs: SeatDef[], places: Places, pathfinder: Pathfinder) {
     this.scene = scene;
     this.seatDefs = seatDefs;
-    this.pois = pois;
+    this.places = places;
     this.pathfinder = pathfinder;
   }
 
@@ -35,30 +38,17 @@ export class WorkerManager {
       seat.label,
       initialFacing,
     );
-    worker.setPOIs(this.pois);
+    worker.setPlaces(this.places);
     worker.setPathfinder(this.pathfinder);
     worker.sprite.setCollideWorldBounds(true);
-    this.makeClickable(worker);
+    // Whoever is clicked, the manager takes the task.
+    const agent = agentOfSeat(seat);
+    const clicked = agent === "SUSI" ? undefined : agent ? `${agent} (${TEAM_AGENTS[agent].role})` : seat.label;
+    worker.onClick(() => gameEvents.emit("open-manager", clicked));
     return worker;
   }
 
-  /** A click on a character shows its task. Dragging the map across it does not. */
-  private makeClickable(worker: Worker) {
-    let pressed = false;
-    worker.sprite.setInteractive({ useHandCursor: true });
-    worker.sprite.on("pointerdown", () => {
-      pressed = true;
-    });
-    worker.sprite.on("pointerup", (pointer: Phaser.Input.Pointer) => {
-      if (pressed && pointer.getDistance() < 8) gameEvents.emit("seat-clicked", worker.seatId);
-      pressed = false;
-    });
-    worker.sprite.on("pointerout", () => {
-      pressed = false;
-    });
-  }
-
-  syncWorkers(seats: SeatState[], clearNearest: (worker: Worker) => void) {
+  syncWorkers(seats: SeatState[]) {
     const nextBySeatId = new Map(
       seats.filter((seat) => seat.assigned && seat.spriteKey).map((seat) => [seat.seatId, seat]),
     );
@@ -72,7 +62,6 @@ export class WorkerManager {
       if (!seat) {
         if (existing) {
           this.cleanupWorkerRunIds(existing);
-          clearNearest(existing);
           existing.destroy();
           existingBySeatId.delete(seatDef.seatId);
         }
@@ -85,7 +74,6 @@ export class WorkerManager {
       if (needsRecreate) {
         if (existing) {
           this.cleanupWorkerRunIds(existing);
-          clearNearest(existing);
           existing.destroy();
           existingBySeatId.delete(seatDef.seatId);
         }
@@ -104,7 +92,6 @@ export class WorkerManager {
 
     for (const stale of existingBySeatId.values()) {
       this.cleanupWorkerRunIds(stale);
-      clearNearest(stale);
       stale.destroy();
     }
 

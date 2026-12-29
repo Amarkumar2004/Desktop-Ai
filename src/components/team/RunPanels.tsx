@@ -7,6 +7,7 @@ import type { DesignOption, ProjectFile, TeamCheck, TeamRunSnapshot, TeamTestRou
 import { useToast } from '@/lib/toast/ToastContext';
 import { AGENT_LOOK, ProgressBar, TeamAvatar } from './look';
 import { ExternalLink } from './Markdown';
+import SpecialistFace from './SpecialistFace';
 
 const heading = 'text-[11px] font-bold uppercase tracking-wider text-stone-500';
 const siteName = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
@@ -25,6 +26,7 @@ export function FilesPanel({ run, files }: { run: TeamRunSnapshot; files: Projec
   if (!run.files.length) return <Empty>LEX lists the files here before the first one is written.</Empty>;
   const path = picked && run.files.some((file) => file.path === picked) ? picked : (run.files.find((file) => file.status === 'working') ?? run.files[0]).path;
   const info = run.files.find((file) => file.path === path);
+  const writer = run.helpers.find((helper) => helper.id === info?.helperId);
   const content = files.find((file) => file.path === path)?.content;
 
   const copy = async () => {
@@ -58,13 +60,13 @@ export function FilesPanel({ run, files }: { run: TeamRunSnapshot; files: Projec
       <div className="min-w-0 overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
         <div className="flex items-center gap-2 border-b border-stone-700 px-3 py-1.5 text-[11px] text-stone-300">
           <span className="truncate font-mono">{path}</span>
-          {info?.purpose && <span className="hidden truncate text-stone-500 md:inline">{info.purpose}</span>}
+          {info?.purpose && <span className="hidden truncate text-stone-400 md:inline">{info.purpose}{writer && ` (written by ${writer.name}, ${writer.role})`}</span>}
           <button type="button" onClick={() => void copy()} disabled={!content} className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 font-semibold hover:bg-stone-800 disabled:opacity-40">
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
         <pre tabIndex={0} aria-label={`Contents of ${path}`} className="max-h-[560px] min-h-40 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-stone-100">
-          {content ?? (info?.status === 'working' ? `LEX is writing this file now (${size(info.bytes)} so far).` : info?.status === 'done' ? 'Loading...' : 'This file is not written yet.')}
+          {content ?? (info?.status === 'working' ? `${writer?.name ?? 'LEX'} is writing this file now (${size(info.bytes)} so far).` : info?.status === 'done' ? 'Loading...' : 'This file is not written yet.')}
         </pre>
       </div>
     </div>
@@ -90,18 +92,18 @@ export function ResearchPanel({ run }: { run: TeamRunSnapshot }) {
           </ol>
         </section>
       )}
-      {!helpers.length ? <Empty>{run.phases.some((phase) => phase.id === 'research' && phase.status !== 'done') ? 'SPY sends its helpers to different websites as soon as the plan is ready.' : 'This task needed no research.'}</Empty> : (
+      {!helpers.length ? <Empty>{run.phases.some((phase) => phase.id === 'research' && phase.status !== 'done') ? 'SPY sends specialists to different websites as soon as the plan is ready.' : 'This task needed no research.'}</Empty> : (
         <section className="space-y-2">
           <div className="flex flex-wrap items-baseline gap-x-3">
-            <h4 className={heading}>What the helpers found</h4>
+            <h4 className={heading}>What the specialists found</h4>
             {run.researchNote && <p className="text-[11px] text-stone-500">{run.researchNote}</p>}
           </div>
           <div className="grid gap-3 xl:grid-cols-3">
             {helpers.map((helper) => (
               <article key={helper.id} className="space-y-2.5 rounded-xl border border-stone-200 bg-white p-3">
                 <header>
-                  <h5 className="flex items-center gap-1.5 text-xs font-bold text-stone-900"><Search className="h-3.5 w-3.5 text-amber-600" />{helper.name}: {helper.job}</h5>
-                  <p className="mt-0.5 text-[11px] text-stone-500">{helper.activity}</p>
+                  <h5 className="flex items-center gap-1.5 text-xs font-bold text-stone-900">{helper.specialist ? <SpecialistFace id={helper.specialist} size={24} /> : <Search className="h-3.5 w-3.5 text-amber-600" />}{helper.name}: {helper.job}</h5>
+                  <p className="mt-0.5 text-[11px] text-stone-500">{helper.role ? `${helper.role}. ` : ''}{helper.activity}</p>
                 </header>
                 {helper.sources.length > 0 && (
                   <ul className="flex flex-wrap gap-1.5" aria-label="Websites that were opened">
@@ -236,7 +238,7 @@ function CheckRow({ check }: { check: TeamCheck }) {
 export function TestsPanel({ run, busy, onTest }: { run: TeamRunSnapshot; busy: boolean; onTest: () => void }) {
   const last = run.testRounds.at(-1);
   const testing = run.phases.some((phase) => phase.id === 'test' && phase.status === 'working');
-  if (!last) return <Empty>{testing ? `SUSI is testing: ${run.agents.SUSI.activity || 'getting ready'}` : 'SUSI uses the finished project like a visitor and lists every result here.'}</Empty>;
+  if (!last) return <Empty>{testing ? `SUSI is testing: ${run.agents.SUSI.activity || 'getting ready'}` : 'SUSI uses the finished project like a visitor, specialists read the code, and every result is listed here.'}</Empty>;
   const web = run.deliverable === 'website' || run.deliverable === 'web_tool';
   return (
     <div className="space-y-4">

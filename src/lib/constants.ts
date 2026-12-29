@@ -4,10 +4,6 @@ import type { ConnectionStatus } from "@/types/game";
 export const GAME_WIDTH = 1280;
 export const GAME_HEIGHT = 720;
 
-// ── Interaction distances (pixels) ───────────────────────
-export const INTERACT_DISTANCE = 48;
-export const BOSS_INTERACT_DISTANCE = 34;
-
 // ── Pathfinder ───────────────────────────────────────────
 export const PF_CELL_SIZE = 16;
 export const PF_PADDING = 8;
@@ -22,21 +18,20 @@ export const WANDER_INITIAL_MAX = 4000;
 
 // ── Worker movement ──────────────────────────────────────
 export const ARRIVE_THRESHOLD = 8;
-export const WORKER_SPEED_FACTOR = 0.55;
+export const WORKER_SPEED_FACTOR = 0.65;
 export const STUCK_FRAME_LIMIT = 120;
 export const TASK_RESULT_HOLD_MS = 4500;
 export const TASK_BUBBLE_MS = 4000;
 export const TASK_THINK_DELAY_MS = 4200;
 
-export const POI_WANDER_CHANCE = 0.35;
-export const POI_STAY_MIN = 3000;
-export const POI_STAY_MAX = 6000;
+/** How long somebody stays at a place in the house. */
+export const PLACE_STAY_MIN = 5000;
+export const PLACE_STAY_MAX = 14000;
 export const STAGGER_EXTRA_MIN = 250;
 export const STAGGER_EXTRA_MAX = 1200;
 
 export const EMOTE_Y_OFFSET = 0.55;
 export const BUBBLE_Y_OFFSET = 0.45;
-export const PROMPT_Y_OFFSET = 0.5;
 
 export const BODY_SIZE_RATIO_W = 0.5;
 export const BODY_SIZE_RATIO_H = 0.2;
@@ -150,42 +145,11 @@ export const SEAT_ACTIVITIES: SeatActivityDef[] = [
   },
 ];
 
-// ── POI bubble texts ─────────────────────────────────────
-export const POI_BUBBLE_TEXTS: Record<string, string[]> = {
-  water: ["Idle — no active task"],
-  printer: ["Idle — no active task"],
-  book: ["Idle — no active task"],
-  whiteboard: ["Idle — no active task"],
-  sofa: ["Idle — no active task"],
-  coffee: ["Idle — no active task"],
-};
-
 // ── Scene constants ──────────────────────────────────────
-export const BOSS_PROMPT_OFFSET_X = 40;
-export const BOSS_PROMPT_OFFSET_Y = 16;
 export const CAMERA_LERP = 0.1;
 export const ZOOM_SENSITIVITY = 0.001;
-export const ZOOM_DEFAULT = 0.92;
-export const ZOOM_MIN = 0.92;
 export const ZOOM_MAX = 2.4;
 export const CAMERA_DRAG_THRESHOLD = 3;
-
-// ── Press E prompt style (shared between boss seat & worker) ──
-export const PRESS_E_STYLE: {
-  fontFamily: string;
-  fontSize: string;
-  color: string;
-  backgroundColor: string;
-  padding: { x: number; y: number };
-  align: string;
-} = {
-  fontFamily: '"SF Mono", "Cascadia Code", Consolas, "Liberation Mono", Menlo, monospace',
-  fontSize: "14px",
-  color: "#c9a227",
-  backgroundColor: "rgba(37, 34, 25, 0.95)",
-  padding: { x: 8, y: 4 },
-  align: "center",
-};
 
 // ── Chat message filter ──────────────────────────────────
 export function isVisibleChatMessage(msg: { role: string; content: string }) {

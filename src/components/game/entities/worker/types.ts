@@ -2,11 +2,17 @@ import type * as Phaser from "phaser";
 import type { Direction } from "../../config/animations";
 import type { ChatBubble } from "../ChatBubble";
 import type { Pathfinder, PathPoint } from "../../utils/Pathfinder";
-import type { POIDef } from "../../utils/MapHelpers";
+import type { Places } from "../../systems/Places";
 
 export type WorkerStatus = "idle" | "working" | "done" | "failed";
 
-export type POI = POIDef;
+/** What somebody does in a free moment. */
+export interface Habits {
+  /** How likely somebody gets up instead of staying at the desk, 0 to 1. */
+  roam: number;
+  /** At how many places somebody stops at most before going back. */
+  stops: number;
+}
 
 export type QueuedTask = {
   runId: string;
@@ -44,22 +50,19 @@ export interface WorkerCtx {
   // Idle / wander state
   canWander: boolean;
   isWandering: boolean;
-  pois: POI[];
+  /** The places in the house. Without them the character stays at its desk. */
+  places: Places | null;
+  habits: Habits;
   wanderTimer: Phaser.Time.TimerEvent | null;
   activityTimer: Phaser.Time.TimerEvent | null;
-  interactionLocked: boolean;
 
   // Work for the agent team
   /** The team directs this character. Wandering and the seat status keep out of its way. */
   onDuty: boolean;
   /** Walks faster than when strolling. */
   hurry: boolean;
-  /** What the character does at its workplace. */
+  /** What the character does where it is: at its workplace or, for example, on a chair in the coffee shop. */
   workAnim: string | null;
-  /** Stands still because the boss is near. */
-  paused: boolean;
-  /** Set for the four agents: the task they are on, for the menu of the character. */
-  teamTask: { taskId: string | null; running: boolean } | null;
 
   // Task state
   _status: WorkerStatus;

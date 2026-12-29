@@ -1,12 +1,12 @@
 /** Work for the agent team: going to a workplace, working there and calling on a colleague. */
 import type * as Phaser from "phaser";
-import type { Point, WorkSpot } from "../../config/workplaces";
-import { feetOf, isAtHomePose } from "./movement";
+import type { Point, Stand, WorkSpot } from "../../config/house";
+import { isAtHomePose } from "./movement";
 import type { WorkerCtx } from "./types";
 
 /** Shows what the character does where it stands. */
 export function playPose(ctx: WorkerCtx) {
-  if (ctx.paused || ctx.moveTarget) return;
+  if (ctx.moveTarget) return;
   ctx.sprite.anims.play(ctx.workAnim ?? `${ctx.spriteKey}:idle-${ctx.facing}`, true);
 }
 
@@ -18,7 +18,8 @@ function beginDuty(ctx: WorkerCtx) {
   ctx.setStatus("working");
 }
 
-function takeSeat(ctx: WorkerCtx, { x, y }: Point) {
+/** Puts the character exactly there, for example on a chair. */
+export function takeSeat(ctx: WorkerCtx, { x, y }: Point) {
   ctx.sprite.setPosition(x, y);
   (ctx.sprite.body as Phaser.Physics.Arcade.Body).reset(x, y);
 }
@@ -32,7 +33,6 @@ export function goToWork(
 ) {
   beginDuty(ctx);
   const start = () => {
-    if (spot?.seated) takeSeat(ctx, spot);
     ctx.facing = spot?.facing ?? ctx.initialFacing;
     if (working) ctx.workAnim = `${ctx.spriteKey}:${spot?.move ?? "type"}-${ctx.facing}`;
     playPose(ctx);
@@ -48,16 +48,15 @@ export function goToWork(
     return;
   }
   ctx.arrivalFacing = spot.facing;
-  const feet = spot.seated ? feetOf(spot) : spot;
-  ctx.navigateTo(feet.x, feet.y);
+  ctx.navigateTo(spot.x, spot.y);
 }
 
 /** Walks over to a colleague and turns to them. */
-export function callOn(ctx: WorkerCtx, point: Point, colleague: Point, onThere: () => void) {
+export function callOn(ctx: WorkerCtx, stand: Stand, onThere: () => void) {
   beginDuty(ctx);
-  ctx.arrivalFacing = null;
+  ctx.arrivalFacing = stand.facing;
   ctx.onArrival = onThere;
-  ctx.navigateTo(point.x, point.y, colleague);
+  ctx.navigateTo(stand.x, stand.y);
 }
 
 /** The work is over. The character walks home and is free again. */

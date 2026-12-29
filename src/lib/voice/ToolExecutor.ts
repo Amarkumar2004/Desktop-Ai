@@ -11,6 +11,8 @@ import { createAgentRun, recordAgentMessage } from '@/backend/services/agentRunt
 import { permissionManager } from '@/lib/security/permissionManager';
 import { SecurityValidator } from '@/lib/security/securityValidator';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
+import { openLink } from '@/lib/desktop/shell';
+import { specialist } from '@/data/specialists';
 import { startTeamTask } from '@/lib/agentTeam/client';
 import { isTeamAgentId, titleFromPrompt } from '@/lib/agentTeam/types';
 
@@ -215,13 +217,15 @@ export class ToolExecutor implements IToolExecutor {
               title: objective === title ? undefined : title,
               prompt: objective === title ? title : `${title}\n\n${objective}`,
               agent: isTeamAgentId(assignedAgent) ? assignedAgent : 'SUSI',
+              specialist: specialist(payload.specialist as string | undefined)?.id,
               priority,
               category,
             });
+            const person = specialist(run.specialist);
             tellDashboard({ title: run.title });
             return {
               success: true,
-              message: `${run.assignedAgent === 'SUSI' ? 'The team' : run.assignedAgent} started the task "${run.title}".`,
+              message: `${person ? `${person.name}, ${person.role},` : run.assignedAgent === 'SUSI' ? 'The team' : run.assignedAgent} started the task "${run.title}".`,
               result: run,
             };
           } catch (err: unknown) {
@@ -371,7 +375,7 @@ export class ToolExecutor implements IToolExecutor {
               }
             } catch {}
           }
-          window.open(url, '_blank', 'noopener,noreferrer');
+          await openLink(url);
         }
         return {
           success: true,

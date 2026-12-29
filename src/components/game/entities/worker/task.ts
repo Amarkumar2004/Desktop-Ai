@@ -28,12 +28,8 @@ export function assignTask(
 
   const shouldReturnHomeFirst = ctx.moveTarget !== null || !isAtHomePose(ctx) || ctx.isWandering;
   if (shouldReturnHomeFirst) {
-    ctx.interactionLocked = true;
     ctx.showBubble("Returning to desk...", TASK_BUBBLE_MS);
-    ctx.onArrival = () => {
-      ctx.interactionLocked = false;
-      beginProcessing();
-    };
+    ctx.onArrival = beginProcessing;
     ctx.navigateHome();
     return;
   }

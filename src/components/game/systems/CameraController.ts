@@ -1,102 +1,109 @@
 import * as Phaser from "phaser";
-import {
-  CAMERA_LERP,
-  ZOOM_SENSITIVITY,
-  ZOOM_DEFAULT,
-  ZOOM_MIN,
-  ZOOM_MAX,
-  CAMERA_DRAG_THRESHOLD,
-} from "@/lib/constants";
+import { CAMERA_LERP, ZOOM_SENSITIVITY, ZOOM_MAX, CAMERA_DRAG_THRESHOLD } from "@/lib/constants";
+import type { Area, Point } from "../config/house";
+
+/** One click on plus or minus. */
+const ZOOM_STEP = 1.4;
+const GLIDE_MS = 650;
+/** How near the view comes to a cabin. */
+const CLOSEST = 1.4;
+/** The house does not open smaller than this if the window has room in one direction. */
+const READABLE_ZOOM = 0.45;
+/** A house that is only a little smaller than that is shown as a whole. */
+const NEARLY = 0.75;
+/** The buttons lie in this strip above the house, so that they never cover a room. */
+const TOP = 46;
+const BOTTOM = 6;
 
 export class CameraController {
-  private scene: Phaser.Scene;
-  private playerSprite: Phaser.Physics.Arcade.Sprite;
-
   cameraDragging = false;
   cameraFollowing = true;
   /** The user has chosen what to look at. From then on the view stays with the user. */
   private userMoved = false;
   /** Where the last work began. */
-  private workPoint: { x: number; y: number } | null = null;
-  mapWidth = 0;
-  mapHeight = 0;
+  private workPoint: Point | null = null;
 
   constructor(
-    scene: Phaser.Scene,
-    playerSprite: Phaser.Physics.Arcade.Sprite,
-    mapWidth: number,
-    mapHeight: number,
-  ) {
-    this.scene = scene;
-    this.playerSprite = playerSprite;
-    this.mapWidth = mapWidth;
-    this.mapHeight = mapHeight;
+    private readonly scene: Phaser.Scene,
+    private readonly playerSprite: Phaser.Physics.Arcade.Sprite,
+    /** The part of the map that can be seen. */
+    private readonly area: Area,
+  ) {}
+
+  /** The whole house fits into the view. */
+  getFitZoom(cam: Phaser.Cameras.Scene2D.Camera): number {
+    const [wide, high] = this.zooms(cam);
+    return Math.min(wide, high);
   }
 
-  getFitZoom(cam: Phaser.Cameras.Scene2D.Camera): number {
-    if (this.mapWidth <= 0 || this.mapHeight <= 0 || cam.width <= 0 || cam.height <= 0) {
-      return 0.65;
-    }
-    const isFullscreen = cam.width >= 1000 && cam.height >= 650;
-    const zX = cam.width / this.mapWidth;
-    const zY = cam.height / this.mapHeight;
-    const baseFit = Math.min(zX, zY);
+  private zooms(cam: Phaser.Cameras.Scene2D.Camera): [wide: number, high: number] {
+    if (cam.width <= 0 || cam.height <= 0) return [READABLE_ZOOM, READABLE_ZOOM];
+    return [cam.width / this.area.width, Math.max(1, cam.height - TOP - BOTTOM) / this.area.height];
+  }
 
-    // On fullscreen mode, zoom in (1.35x - 1.5x) so the office map opens large, crisp and zoomed in
-    if (isFullscreen) {
-      return Math.max(1.35, baseFit * 1.3);
-    }
-    return baseFit;
+  /** On an upright screen the whole house would be tiny. There it fills the height and is moved sideways. */
+  private getFirstZoom(cam: Phaser.Cameras.Scene2D.Camera): number {
+    const [wide, high] = this.zooms(cam);
+    const whole = Math.min(wide, high);
+    const readable = Math.min(READABLE_ZOOM, Math.max(wide, high));
+    return whole > readable * NEARLY ? whole : readable;
+  }
+
+  /** The point in the middle of the view when an area lies in the middle below the buttons. */
+  private middleOf({ x, y, width, height }: Area, zoom: number): Point {
+    return { x: x + width / 2, y: y + height / 2 - (TOP - BOTTOM) / zoom / 2 };
   }
 
   init() {
     const cam = this.scene.cameras.main;
     cam.setBackgroundColor("#1a1814");
     cam.setRoundPixels(true);
-    
-    // Auto-fit entire map on initial load
-    const fitZoom = this.getFitZoom(cam);
-    cam.setZoom(fitZoom);
-    this.updateCameraBounds();
-    cam.centerOn(this.mapWidth / 2, this.mapHeight / 2);
     this.cameraFollowing = false;
 
-    this.scene.scale.on("resize", () => {
+    const begin = () => {
+      cam.setZoom(this.getFirstZoom(cam));
       this.updateCameraBounds();
-      const newFit = this.getFitZoom(cam);
-      cam.setZoom(newFit);
-      if (!this.cameraFollowing) {
-        cam.centerOn(this.mapWidth / 2, this.mapHeight / 2);
-        this.userMoved = false;
-        if (this.workPoint) this.showPoint(this.workPoint);
-      }
-    });
+      if (this.cameraFollowing) return;
+      const { x, y } = this.middleOf(this.area, cam.zoom);
+      cam.centerOn(x, y);
+      this.userMoved = false;
+      if (this.workPoint) this.showPoint(this.workPoint);
+    };
+    begin();
+    this.scene.scale.on("resize", begin);
+    this.scene.events.once("destroy", () => this.scene.scale?.off("resize", begin));
     this.initWheel(cam);
     this.initCameraDrag(cam);
   }
 
+  private limit(cam: Phaser.Cameras.Scene2D.Camera, zoom: number) {
+    return Phaser.Math.Clamp(zoom, this.getFitZoom(cam), ZOOM_MAX);
+  }
+
   private initWheel(cam: Phaser.Cameras.Scene2D.Camera) {
     const canvas = this.scene?.game?.canvas;
-    if (!canvas) return;
+    // Signs and plates lie over the picture. The wheel does the same above them.
+    const view = canvas?.parentElement;
+    if (!view) return;
 
     const onWheel = (e: WheelEvent) => {
       if (!cam || !cam.scaleManager?.displayScale || !this.scene?.game) {
-        canvas.removeEventListener("wheel", onWheel);
+        view.removeEventListener("wheel", onWheel);
         return;
       }
       e.preventDefault();
       const delta = e.ctrlKey ? e.deltaY * 3 : e.deltaY;
       const oldZoom = cam.zoom;
-      const minZoom = Math.min(this.getFitZoom(cam), 0.55);
-      const newZoom = Phaser.Math.Clamp(oldZoom - delta * ZOOM_SENSITIVITY, minZoom, 2.8);
+      const newZoom = this.limit(cam, oldZoom - delta * ZOOM_SENSITIVITY);
       if (Math.abs(newZoom - oldZoom) < 0.001) return;
       this.userMoved = true;
 
       const scale = cam.scaleManager.displayScale;
       if (!scale.x || !scale.y) return;
 
-      const sx = e.offsetX / scale.x;
-      const sy = e.offsetY / scale.y;
+      const box = canvas.getBoundingClientRect();
+      const sx = (e.clientX - box.left) / scale.x;
+      const sy = (e.clientY - box.top) / scale.y;
       const worldBefore = cam.getWorldPoint(sx, sy);
       cam.setZoom(newZoom);
       this.updateCameraBounds();
@@ -105,12 +112,12 @@ export class CameraController {
       cam.scrollX += worldBefore.x - worldAfter.x;
       cam.scrollY += worldBefore.y - worldAfter.y;
     };
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    this.scene.events?.once("shutdown", () => canvas.removeEventListener("wheel", onWheel));
-    this.scene.events?.once("destroy", () => canvas.removeEventListener("wheel", onWheel));
+    view.addEventListener("wheel", onWheel, { passive: false });
+    this.scene.events?.once("shutdown", () => view.removeEventListener("wheel", onWheel));
+    this.scene.events?.once("destroy", () => view.removeEventListener("wheel", onWheel));
   }
 
-  initCameraDrag(cam: Phaser.Cameras.Scene2D.Camera) {
+  private initCameraDrag(cam: Phaser.Cameras.Scene2D.Camera) {
     let lastX = 0;
     let lastY = 0;
 
@@ -150,7 +157,7 @@ export class CameraController {
    * Moves the view just far enough to show a place where work begins.
    * Does nothing once the user has moved the view.
    */
-  showPoint(point: { x: number; y: number }) {
+  showPoint(point: Point) {
     this.workPoint = point;
     if (this.userMoved || this.cameraFollowing) return;
     const cam = this.scene.cameras.main;
@@ -166,27 +173,53 @@ export class CameraController {
     if (dx || dy) cam.pan(centreX + dx, centreY + dy, 900, "Sine.easeInOut", true);
   }
 
-  resumeCameraFollow() {
-    this.userMoved = true;
-    if (!this.cameraFollowing) {
-      this.scene.cameras.main.startFollow(this.playerSprite, true, CAMERA_LERP, CAMERA_LERP);
-      this.cameraFollowing = true;
-    }
+  /** Moves and zooms so that a part of the house fills the view. */
+  showArea(area: Area) {
+    const cam = this.scene.cameras.main;
+    const fits = Math.min(cam.width / area.width, (cam.height - TOP - BOTTOM) / area.height);
+    this.glideTo(area, Math.min(this.limit(cam, fits), CLOSEST));
   }
 
-  /** Recalculate camera bounds so the map is centered when viewport > map at current zoom. */
+  /** The house as it was when the town opened. */
+  showHouse() {
+    this.glideTo(this.area, this.getFirstZoom(this.scene.cameras.main));
+  }
+
+  private glideTo(area: Area, zoom: number) {
+    const cam = this.scene.cameras.main;
+    this.userMoved = true;
+    if (this.cameraFollowing) {
+      cam.stopFollow();
+      this.cameraFollowing = false;
+    }
+    const { x, y } = this.middleOf(area, zoom);
+    cam.pan(x, y, GLIDE_MS, "Sine.easeInOut", true);
+    cam.zoomTo(zoom, GLIDE_MS, "Sine.easeInOut", true, () => this.updateCameraBounds());
+  }
+
+  /** One step closer or further away. */
+  zoomBy(direction: 1 | -1) {
+    const cam = this.scene.cameras.main;
+    this.userMoved = true;
+    const zoom = this.limit(cam, cam.zoom * ZOOM_STEP ** direction);
+    cam.zoomTo(zoom, GLIDE_MS / 2, "Sine.easeInOut", true, () => this.updateCameraBounds());
+  }
+
+  resumeCameraFollow() {
+    this.userMoved = true;
+    if (this.cameraFollowing) return;
+    this.scene.cameras.main.startFollow(this.playerSprite, true, CAMERA_LERP, CAMERA_LERP);
+    this.cameraFollowing = true;
+  }
+
+  /** Keeps the house in view, and in the middle when there is more room than it needs. */
   updateCameraBounds() {
     const cam = this.scene.cameras.main;
-    const viewW = cam.width / cam.zoom;
-    const viewH = cam.height / cam.zoom;
-    const mw = this.mapWidth;
-    const mh = this.mapHeight;
-
-    const bx = viewW > mw ? -(viewW - mw) / 2 : 0;
-    const by = viewH > mh ? -(viewH - mh) / 2 : 0;
-    const bw = viewW > mw ? viewW : mw;
-    const bh = viewH > mh ? viewH : mh;
-
-    cam.setBounds(bx, by, bw, bh);
+    const { x, width } = this.area;
+    const y = this.area.y - TOP / cam.zoom;
+    const height = this.area.height + (TOP + BOTTOM) / cam.zoom;
+    const viewWidth = Math.max(width, cam.width / cam.zoom);
+    const viewHeight = Math.max(height, cam.height / cam.zoom);
+    cam.setBounds(x - (viewWidth - width) / 2, y - (viewHeight - height) / 2, viewWidth, viewHeight);
   }
 }

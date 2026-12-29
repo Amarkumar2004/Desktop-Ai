@@ -8,6 +8,7 @@ import { getUserSettings } from '@/backend/services/userSettingsService';
 import { onOpenTeamTask, openTeamTask, setTeamOwner, useTeam } from '@/lib/agentTeam/client';
 import { isFinished, type TeamRunStatus } from '@/lib/agentTeam/types';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { setRunningTasks, showNews } from '@/lib/desktop/shell';
 import { useToast } from '@/lib/toast/ToastContext';
 import TeamRunView from './TeamRunView';
 import TesterWindow from './TesterWindow';
@@ -40,7 +41,7 @@ function TaskWindow({ taskId, onClose }: { taskId: string; onClose: () => void }
   );
 }
 
-/** Tells the person when a task ends or needs them, wherever they are in the app. It also goes into the bell. */
+/** Tells the person when a task ends or needs them, wherever they are, also in another program. It also goes into the bell. */
 function TeamNews({ owner }: { owner: string }) {
   const { runs } = useTeam();
   const { success, warning, error, info } = useToast();
@@ -53,6 +54,7 @@ function TeamNews({ owner }: { owner: string }) {
       const tell = (kind: NotificationKind, show: typeof success, title: string, message: string) => {
         if (mutedNotifications(owner).includes(kind)) return;
         show(title, message);
+        void showNews(title, message);
         addNotification(owner, { title, message, type: kind === 'finished' ? 'task' : 'alert', taskId: run.taskId });
       };
       if (run.status === 'needs_choice') tell('decision', info, 'Pick a design', `The team is waiting for you: ${run.title}`);
@@ -63,6 +65,13 @@ function TeamNews({ owner }: { owner: string }) {
       }
     }
   }, [owner, runs, success, warning, error, info]);
+
+  const running = runs.filter((run) => run.status === 'queued' || run.status === 'running').length;
+  useEffect(() => {
+    void setRunningTasks(running);
+  }, [running]);
+  // Nobody would hear of the end of a task after signing out.
+  useEffect(() => () => void setRunningTasks(0), []);
   return null;
 }
 

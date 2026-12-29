@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectFile } from '@/lib/agentTeam/types';
 import { checkProjectFiles } from '../projectChecks';
 import { cleanProjectPath, looksCutOff, parseFileBlocks, parseSingleFile, readCorrection } from '../projectFiles';
-import { joinParts, tidyBlueprint, unknownTargets } from '../teamPhases';
+import { joinParts, pointlessSteps, tidyBlueprint, unknownTargets, withoutPointlessSteps } from '../teamPhases';
 
 const page = (body: string, head = '') => `<!DOCTYPE html>\n<html lang="en"><head><meta name="viewport" content="width=device-width"><title>Shop</title><link rel="stylesheet" href="styles.css"><script src="script.js" defer></script>${head}</head><body>${body}</body></html>\n`;
 const project = (html: string, js = 'document.getElementById("go").focus();', css = 'body { color: black; }'): ProjectFile[] => [
@@ -130,5 +130,23 @@ describe('checks that need only the files', () => {
     expect(test('#list .card:has-text("a.b")')).toEqual([]);
     expect(test('[data-x="#none"] #list')).toEqual([]);
     expect(test('#other .big')).toEqual(['#other']);
+  });
+
+  it('finds steps that type into something that is no field', () => {
+    const files = new Map([
+      ['index.html', '<h1 id="main-title" class="title big">Tea</h1><input class="search big" id="find"><div id="note" contenteditable="true"></div><p data-id="made"></p>'],
+      ['script.js', 'box.innerHTML = `<select id="size"></select><li class="row">${name}</li>`; made.id = "made";'],
+    ]);
+    const steps = (target: string) => pointlessSteps({ id: 'T', requirementId: 'R1', name: '', page: 'index.html', steps: [{ do: 'type', target, value: 'x' }, { expect: 'text', target, value: 'x' }] }, files).length;
+    for (const heading of ['#main-title', '.title', 'main .row', 'h1.title']) expect(steps(heading), heading).toBe(1);
+    for (const field of ['#find', '.search', '.big', '#note', '#size', '#made', '#nowhere', 'input', '.title input', '[name="a"]']) expect(steps(field), field).toBe(0);
+  });
+
+  it('keeps the rest of a test without such steps', () => {
+    const files = new Map([['index.html', '<h1 id="title">Tea</h1><button id="add">Add</button><ul id="menu"></ul>']]);
+    const test = (steps: Parameters<typeof withoutPointlessSteps>[0]['steps']) => withoutPointlessSteps({ id: 'T', requirementId: 'R1', name: '', page: 'index.html', steps }, files).steps;
+    const good = [{ do: 'click' as const, target: '#add' }, { expect: 'text' as const, target: '#menu', value: 'Masala chai' }];
+    expect(test(good)).toEqual(good);
+    expect(test([{ do: 'type', target: '#title', value: 'Asha Test' }, ...good, { expect: 'text', target: '#menu', value: 'asha test' }, { expect: 'visible', target: 'li:contains("Asha Test")' }])).toEqual(good);
   });
 });

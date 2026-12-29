@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   Mic,
   MicOff,
@@ -12,6 +12,8 @@ import {
   WifiOff,
   RotateCcw,
 } from 'lucide-react';
+import { VoiceMemory } from '@/components/voice/VoiceMemory';
+import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { LIVE_VOICES, isLiveVoice, type LiveVoiceName } from '@/lib/voice/live/shared';
 import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 import type { Agent } from '@/types/dashboard';
@@ -86,6 +88,8 @@ interface OracleVoiceCardProps {
   onChangeMode: () => void;
 }
 
+const never = () => () => {};
+
 const VOICE_GROUPS = [
   { label: 'Female voices', female: true },
   { label: 'Male voices', female: false },
@@ -97,6 +101,7 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
   const { state: sessionState, live, mode: voiceMode, heard, caption, handsFree, microphones, microphoneId, followLevel } = voice;
   const micMeter = useRef<HTMLMeterElement | null>(null);
   const [pendingPerm, setPendingPerm] = useState<PermissionRequest | null>(null);
+  const inApp = useSyncExternalStore(never, isNativeDesktop, () => false);
 
   // Dynamic wire positioning
   const dotRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -139,7 +144,7 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
   const stateLabel: Record<VoiceState, string> = {
     idle: 'Ready to Talk',
     listening: live ? 'Listening. Just talk.' : 'Listening...',
-    thinking: live ? 'Working on it...' : 'Thinking...',
+    thinking: 'Working on it...',
     speaking: 'Speaking (Tap to interrupt)',
     error: 'Voice error',
   };
@@ -307,7 +312,7 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
                 ))}
               </select>
 
-              {live && (
+              {voiceMode !== 'offline' && (
                 <select
                   aria-label="Voice of SUSI"
                   title="Voice of SUSI"
@@ -449,7 +454,6 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
                 <button
                   type="button"
                   onClick={voice.press}
-                  disabled={sessionState === 'thinking' && !live}
                   aria-label={sessionState === 'speaking' ? 'Stop speaking' : sessionState === 'listening' || sessionState === 'thinking' ? 'Stop listening' : 'Start voice'}
                   className="relative rounded-full flex items-center justify-center transition-all duration-300 shadow-xl cursor-pointer hover:scale-105 active:scale-95"
                   style={{
@@ -473,7 +477,7 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
                             : '0 8px 25px rgba(59, 130, 246, 0.35)',
                   }}
                 >
-                  {sessionState === 'listening' || (live && sessionState === 'thinking') ? (
+                  {sessionState === 'listening' || sessionState === 'thinking' ? (
                     <MicOff className="w-7 h-7 text-white drop-shadow" />
                   ) : sessionState === 'speaking' ? (
                     <Square className="w-5 h-5 text-white drop-shadow fill-white" />
@@ -522,9 +526,18 @@ export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChange
                     {caption}
                   </p>
                 )}
+                {sessionState === 'idle' && (
+                  <p className="mt-1 max-w-[340px] text-center text-[11px] leading-relaxed text-stone-600">
+                    {voice.language === 'hi-IN'
+                      ? 'बोलिए: “क्रोम खोलो”, “मेरी दुकान की website बनाओ”, “शाम 5 बजे दवाई याद दिलाना”, “screen पर क्या लिखा है?”'
+                      : 'Say “open Chrome”, “build a website for my shop”, “remind me at 5 pm” or “what is on my screen?”'}
+                    {inApp && <span className="block text-stone-500">Ctrl+Alt+S turns the microphone on and off in every app.</span>}
+                  </p>
+                )}
               </div>
             </div>
           </div>
+          <VoiceMemory />
         </div>
       </div>
     </div>

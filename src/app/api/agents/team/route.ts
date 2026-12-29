@@ -24,6 +24,8 @@ const command = z.discriminatedUnion('action', [
     priority: z.enum(['Critical', 'High', 'Medium', 'Low']).optional(),
     category: z.string().max(60).optional(),
     chooseDesign: z.boolean().optional(),
+    crew: z.enum(['small', 'large']).optional(),
+    specialist: z.string().max(80).optional(),
     access,
   }),
   z.object({ action: z.literal('resume'), taskId, access }),

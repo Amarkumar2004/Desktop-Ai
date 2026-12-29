@@ -91,7 +91,7 @@ function useOllamaFixture() {
       const { model, messages } = JSON.parse(String(options?.body));
       expect(model).toBe(cloudModel);
       if (messages.at(-1).content.startsWith('SUSI,')) {
-        expect(messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('everyday Hinglish') });
+        expect(messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('Hindi in Devanagari') });
       }
     } else {
       expect(hostname).toBe('127.0.0.1');

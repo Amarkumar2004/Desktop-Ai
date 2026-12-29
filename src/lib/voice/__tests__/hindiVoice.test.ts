@@ -83,7 +83,7 @@ describe('wake word', () => {
     try {
       await engine.startListening();
       await internals.handleSpeechComplete();
-      expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ text: 'Ji, boliye.' }));
+      expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ text: 'जी, बोलिए।' }));
       expect(errors).not.toHaveBeenCalled();
     } finally {
       engine.cleanup();

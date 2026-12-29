@@ -1,6 +1,7 @@
 'use client';
 
 import { passwordLoginErrorMessage, signupErrorMessage } from './emailErrors';
+import { countWrongPassword, forgetWrongPasswords, pauseMessage, signInPause } from './wrongPasswords';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useLayoutEffect, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -177,6 +178,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (!email.trim()) return { success: false, error: 'Email address is required.' };
       if (!password?.trim()) return { success: false, error: 'Password is required.' };
+      const pause = signInPause();
+      if (pause) return { success: false, error: pauseMessage(pause) };
 
       const supabase = createSupabaseClient();
       if (!supabase) return { success: false, error: 'Unable to initialize Supabase client.' };
@@ -186,7 +189,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         password,
       });
 
-      if (error) return { success: false, error: passwordLoginErrorMessage(error) };
+      if (error) {
+        if (error.code === 'invalid_credentials') countWrongPassword();
+        return { success: false, error: passwordLoginErrorMessage(error) };
+      }
+      forgetWrongPasswords();
       if (!data.session || !data.user) {
         return { success: false, error: 'Supabase did not return an authenticated session.' };
       }

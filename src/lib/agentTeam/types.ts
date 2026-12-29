@@ -7,7 +7,7 @@ export const TEAM_AGENT_IDS = ['SUSI', 'SPY', 'EURO', 'LEX'] as const;
 export type TeamAgentId = (typeof TEAM_AGENT_IDS)[number];
 
 export const TEAM_AGENTS: Record<TeamAgentId, { role: string; does: string }> = {
-  SPY: { role: 'Research', does: 'Sends helpers to study different websites.' },
+  SPY: { role: 'Research', does: 'Sends specialists to study different websites.' },
   EURO: { role: 'Analysis', does: 'Compares different ways it could be made.' },
   LEX: { role: 'Development', does: 'Writes every file of the project.' },
   SUSI: { role: 'Manager and tester', does: 'Plans the work, then uses the result like a visitor.' },
@@ -23,6 +23,24 @@ export const TEAM_PHASES: Record<TeamPhaseId, { agent: TeamAgentId; label: strin
   test: { agent: 'SUSI', label: 'Test', weight: 20 },
   report: { agent: 'SUSI', label: 'Answer', weight: 20 },
 };
+
+/** What a called specialist does for a task. */
+export type CrewTask = 'research' | 'design' | 'advice' | 'build' | 'review' | 'answer';
+
+export const CREW_TASKS: Record<CrewTask, { agent: TeamAgentId; phase: TeamPhaseId }> = {
+  research: { agent: 'SPY', phase: 'research' },
+  design: { agent: 'EURO', phase: 'analysis' },
+  advice: { agent: 'LEX', phase: 'build' },
+  build: { agent: 'LEX', phase: 'build' },
+  review: { agent: 'SUSI', phase: 'test' },
+  answer: { agent: 'SUSI', phase: 'report' },
+};
+
+/**
+ * small: the specialists work inside the answers that every task needs.
+ * large: more of them come, and each gives answers of its own.
+ */
+export type CrewSize = 'small' | 'large';
 
 export type TeamWorkStatus = 'waiting' | 'working' | 'done' | 'failed' | 'skipped';
 export type TeamRunStatus = 'queued' | 'running' | 'needs_choice' | 'completed' | 'failed' | 'cancelled';
@@ -62,6 +80,12 @@ export interface TeamHelper {
   activity: string;
   /** Pages this helper really opened. */
   sources: TeamSource[];
+  /** Who this is, see src/data/specialists.ts. Tasks from before the specialists came have none. */
+  specialist?: string;
+  role?: string;
+  task?: CrewTask;
+  /** What this person delivered, in short points. */
+  result?: string[];
 }
 
 export interface TeamRequirement {
@@ -111,6 +135,8 @@ export interface ProjectFileInfo {
   purpose: string;
   status: TeamWorkStatus;
   bytes: number;
+  /** The specialist who writes it. */
+  helperId?: string;
 }
 
 export interface BrowserStep {
@@ -186,6 +212,8 @@ export interface TeamRunSnapshot {
   prompt: string;
   /** Who was given the task. SUSI runs the whole team; the others work alone. */
   assignedAgent: TeamAgentId;
+  /** The specialist who was asked directly. SUSI plans the task and gets this person the help it needs. */
+  specialist?: string | null;
   deliverable: TeamDeliverable | null;
   status: TeamRunStatus;
   progress: number;
@@ -220,7 +248,7 @@ export interface TeamRunSnapshot {
 /** What the task list, the Agents page and Agent Town need. */
 export type TeamRunSummary = Pick<
   TeamRunSnapshot,
-  | 'taskId' | 'runId' | 'title' | 'assignedAgent' | 'deliverable' | 'status' | 'progress' | 'phases'
+  | 'taskId' | 'runId' | 'title' | 'assignedAgent' | 'specialist' | 'deliverable' | 'status' | 'progress' | 'phases'
   | 'agents' | 'helpers' | 'verdict' | 'handoff' | 'browserJob' | 'fileVersion' | 'aiCalls' | 'error'
   | 'createdAt' | 'startedAt' | 'updatedAt' | 'finishedAt'
 >;
@@ -237,7 +265,7 @@ export interface AgentRuntimeState {
   taskId?: string | null;
   title?: string;
   place?: TeamPlace;
-  helpers?: Array<Pick<TeamHelper, 'id' | 'name' | 'job' | 'status' | 'activity'>>;
+  helpers?: Array<Pick<TeamHelper, 'id' | 'name' | 'job' | 'status' | 'activity' | 'specialist' | 'role'>>;
 }
 
 /** A short name for a request, cut at a word. */
@@ -279,12 +307,14 @@ export function summarizeRun(run: TeamRunSnapshot): TeamRunSummary {
     runId: run.runId,
     title: run.title,
     assignedAgent: run.assignedAgent,
+    specialist: run.specialist,
     deliverable: run.deliverable,
     status: run.status,
     progress: run.progress,
     phases: run.phases,
     agents: run.agents,
-    helpers: run.helpers,
+    // The long texts are only needed when the task is open.
+    helpers: run.helpers.map((helper) => ({ ...helper, sources: [], result: undefined })),
     verdict: run.verdict,
     handoff: run.handoff,
     browserJob: run.browserJob,

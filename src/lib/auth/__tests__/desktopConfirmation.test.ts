@@ -65,7 +65,7 @@ describe('desktop email confirmation', () => {
     signUp.mockResolvedValue({ data: { session: null }, error: { code: 'over_email_send_rate_limit', status: 429 } });
     const rateLimited = await desktop(details);
     expect(rateLimited.status).toBe(429);
-    expect((await rateLimited.json()).error).toMatch(/Confirmation emails are temporarily limited/);
+    expect((await rateLimited.json()).error).toMatch(/Too many confirmation emails/);
   });
 
   it('drops a session returned for a different email address', async () => {

@@ -13,7 +13,7 @@ import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type { TaskItem } from '@/types/dashboard';
 import {
   isFinished, summarizeRun, taskDescription,
-  type BrowserTest, type ProjectFile, type TeamAgentId, type TeamCheck, type TeamRunSnapshot, type TeamRunSummary, type TestScreen,
+  type BrowserTest, type CrewSize, type ProjectFile, type TeamAgentId, type TeamCheck, type TeamRunSnapshot, type TeamRunSummary, type TestScreen,
 } from './types';
 
 export interface TeamState {
@@ -272,6 +272,10 @@ export interface NewTeamTask {
   category?: string;
   /** Stop after the comparison and let the user pick the design. */
   chooseDesign?: boolean;
+  /** How many specialists come. Without it the team decides. */
+  crew?: CrewSize;
+  /** The specialist who gets the task alone, instead of one of the four agents. */
+  specialist?: string;
   /** A task that is already in the list but was not started. */
   taskId?: string;
 }

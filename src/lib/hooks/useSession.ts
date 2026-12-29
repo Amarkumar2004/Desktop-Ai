@@ -120,7 +120,6 @@ export function useSession(refs: SessionRefs) {
   useEffect(() => {
     return gameEvents.on("new-session-for-seat", (seatId) => {
       newSessionForSeat(seatId);
-      gameEvents.emit("open-terminal", seatId);
     });
   }, [newSessionForSeat]);
 

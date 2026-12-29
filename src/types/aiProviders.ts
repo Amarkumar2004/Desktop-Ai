@@ -38,6 +38,8 @@ export interface AiProviderConfig {
   baseUrl: string;
   /** The user may give another address, for example when the program runs on another port. */
   ownAddress?: boolean;
+  /** Where else the program may be on this computer. SUSI looks there when nothing answers at `baseUrl`. */
+  otherAddresses?: string[];
   /** What keys of this service look like. Left out when they have no mark of their own. */
   keyForm?: RegExp;
   keyExample: string;

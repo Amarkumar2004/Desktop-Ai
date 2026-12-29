@@ -22,6 +22,8 @@ export interface KeyModels {
   tested?: string;
   /** Why the key is fine but could not be tried out right now. */
   note?: string;
+  /** Where SUSI found the program on this computer, when no address was given. */
+  address?: string;
 }
 
 /** A readable reason why a key, a model or an address does not work. */

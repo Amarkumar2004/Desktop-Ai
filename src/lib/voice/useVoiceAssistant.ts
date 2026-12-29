@@ -5,12 +5,17 @@
  * goes on while the user looks at another tab.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { addNotification } from '@/backend/services/notificationService';
 import { ActionPipeline } from '@/lib/actions/ActionPipeline';
+import { providerOwner } from '@/lib/ai/providerVault';
+import { showNews } from '@/lib/desktop/shell';
 import { useToast } from '@/lib/toast/ToastContext';
 import { VOICE_LANGUAGES, type VoiceLang, type VoiceMode, type VoiceState } from '@/types/realtimeVoice';
 import { HybridVoiceEngine, type VoiceKind } from './HybridVoiceEngine';
 import type { LiveHost } from './live/functions';
 import { DEFAULT_LIVE_VOICE, isLiveVoice, type LiveVoiceName } from './live/shared';
+import { takeDue } from './reminders';
+import { setTalking } from './talking';
 
 const LANGUAGE_KEY = 'susi-voice-language';
 const VOICE_KEY = 'susi-live-voice';
@@ -24,6 +29,7 @@ export interface VoiceHost {
   onPcCommand(text: string, recognized?: boolean, planText?: string): boolean | string;
   runPcSteps: NonNullable<LiveHost['runPcSteps']>;
   stopPc(): void;
+  onProject(): void;
 }
 
 export interface VoiceAssistant {
@@ -82,6 +88,7 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
       {
         runPcSteps: (said, steps, onWaiting) => latest.current.host.runPcSteps(said, steps, onWaiting),
         stopPc: () => latest.current.host.stopPc(),
+        onProject: () => latest.current.host.onProject(),
       },
     );
     engineRef.current = engine;
@@ -152,6 +159,24 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
     };
   }, []);
 
+  // Reminders also come while the microphone is off.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      for (const { text, steps, late } of takeDue()) {
+        const title = late ? 'Reminder from before' : 'Reminder';
+        latest.current.info(title, text);
+        void showNews(title, text);
+        addNotification(providerOwner() ?? 'guest', { title, message: text, type: 'alert' });
+        engineRef.current?.remind(text, late);
+        if (!steps || late) continue;
+        void latest.current.host.runPcSteps(text, steps, () => {}).then(({ done, message }) => {
+          if (!done) engineRef.current?.announcePcResult(`PC action failed: ${message}`);
+        });
+      }
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, []);
+
   useEffect(() => engineRef.current?.setMode(mode), [mode]);
   useEffect(() => engineRef.current?.setLanguage(language), [language]);
   useEffect(() => engineRef.current?.setVoice(voice), [voice]);
@@ -161,9 +186,20 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
   const press = useCallback(() => {
     const engine = engineRef.current;
     if (state === 'speaking') engine?.stopSpeaking();
-    else if (state === 'listening' || (live && state === 'thinking')) engine?.stopListening();
+    else if (state === 'listening' || state === 'thinking') engine?.stopListening();
     else void engine?.startListening();
-  }, [state, live]);
+  }, [state]);
+
+  // Ctrl+Alt+S in any app. The desktop app hears it and tells this page.
+  useEffect(() => {
+    window.addEventListener('susi-voice-key', press);
+    return () => window.removeEventListener('susi-voice-key', press);
+  }, [press]);
+
+  useEffect(() => {
+    setTalking(isTalking({ state }));
+    return () => setTalking(false);
+  }, [state]);
 
   const forget = useCallback(() => {
     const engine = engineRef.current;

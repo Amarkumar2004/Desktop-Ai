@@ -1,4 +1,4 @@
-import { normalizePcCommand, normalizeScrollCommand, parseNativePcAction, volumeCommandStart } from './consolePcActions';
+import { normalizePcCommand, normalizeScrollCommand, parseNativePcAction, scrollSpeedChange, volumeCommandStart } from './consolePcActions';
 
 export const pcPermissionLabels = {
   apps: 'Apps and web pages',
@@ -87,6 +87,26 @@ function cleanSpokenStep(text: string): string {
 
 export function isPcCommand(text: string): boolean {
   return splitSteps(text).some((step) => !!matchStep(step));
+}
+
+/** Ends what is going on. It has to work at once, also without an AI. */
+export const PC_STOP = /^(?:stop|cancel|stop all|cancel all|ruk jao|ruko|रुक जाओ|रुको)[.!?।]?$/iu;
+
+/** True when nothing else was said than commands that can be carried out as they are, so no AI has to think about them. */
+export function isWholePcCommand(said: string): boolean {
+  const text = normalizePcCommand(said);
+  if (PC_STOP.test(text) || scrollSpeedChange(text)) return true;
+  return splitSteps(said).every((part) => {
+    const step = matchStep(cleanSpokenStep(part));
+    if (!step) return false;
+    try {
+      const action = parseNativePcAction(step.label);
+      // A misheard or half name is better left to an AI.
+      return action.kind !== 'launch' || /^[a-z0-9][a-z0-9.+-]*(?: [a-z0-9.+-]+){0,2}$/i.test(action.app);
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function isTerminalPcState(state: PcTaskState): boolean {

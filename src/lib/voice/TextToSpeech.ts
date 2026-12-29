@@ -1,5 +1,5 @@
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
-import { ownVoiceKey } from '@/lib/ai/providerVault';
+import { ownFreeLlm, ownVoiceKey } from '@/lib/ai/providerVault';
 import { DEFAULT_LIVE_VOICE, type LiveVoiceName } from './live/shared';
 /**
  * Speech for the simple voice. The server asks Google or ElevenLabs, and without them the browser
@@ -111,6 +111,7 @@ export class TextToSpeech implements ITextToSpeech {
           text: cleaned,
           voice: options?.voice || this.voice,
           apiKey: ownVoiceKey('google_gemini'),
+          ...ownFreeLlm(),
         }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
       });

@@ -2,16 +2,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "windows")]
+mod backend;
+#[cfg(target_os = "windows")]
 mod pc_control;
+#[cfg(target_os = "windows")]
+mod start;
+#[cfg(target_os = "windows")]
+mod tasks;
+#[cfg(target_os = "windows")]
+mod voice_key;
 #[cfg(target_os = "windows")]
 mod youtube;
 
 use serde::{Deserialize, Serialize};
-use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 #[cfg(target_os = "windows")]
@@ -21,7 +27,6 @@ use std::os::windows::process::CommandExt;
 extern "system" {
     fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
     fn LockWorkStation() -> i32;
-    fn MessageBoxW(hwnd: usize, text: *const u16, title: *const u16, kind: u32) -> i32;
 }
 
 #[cfg(target_os = "windows")]
@@ -853,18 +858,6 @@ fn run_workspace_check(workspace_root: String, action: String, user_confirmed: b
     })
 }
 
-// =============================================================================
-// NEXT.JS STANDALONE BACKEND SUPERVISOR
-// Ensures that when SUSI AI is launched as a standalone desktop binary,
-// the Next.js backend server is automatically located, started on port 3000,
-// and gracefully terminated when the desktop window is closed.
-// =============================================================================
-
-fn is_port_listening(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
-}
-
 #[cfg(target_os = "windows")]
 fn local_ollama_app() -> Option<PathBuf> {
     let app = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -889,8 +882,6 @@ fn open_setup_ollama_download() -> Result<(), String> {
     open_default_browser("https://ollama.com/download/windows")
 }
 
-const DESKTOP_PORT: u16 = 32149;
-
 #[tauri::command]
 fn focus_auth_window(window: tauri::Window) {
     let _ = window.unminimize();
@@ -910,9 +901,19 @@ fn open_auth_in_browser(page: &str, flow: Option<String>) -> Result<(), String> 
         },
         _ => return Err("Unknown account page.".into()),
     };
-    let port = if cfg!(feature = "custom-protocol") { DESKTOP_PORT } else { 3000 };
+    let port = if cfg!(feature = "custom-protocol") { backend::PORT } else { 3000 };
     let host = if cfg!(feature = "custom-protocol") { "127.0.0.1" } else { "localhost" };
     open_default_browser(&format!("http://{host}:{port}/{path}"))
+}
+
+/// Opens a website in the browser that is set in Windows.
+#[tauri::command]
+fn open_link(url: &str) -> Result<(), String> {
+    let website = url.starts_with("https://") || url.starts_with("http://");
+    if !website || url.len() > 2_048 || url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("Only websites can be opened.".into());
+    }
+    open_default_browser(url)
 }
 
 fn open_default_browser(url: &str) -> Result<(), String> {
@@ -945,165 +946,26 @@ fn desktop_data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "Windows local app data directory is unavailable.".into())
 }
 
-#[derive(Default)]
-struct ServerSupervisor {
-    child: Mutex<Option<Child>>,
-    whisper: Mutex<Option<Child>>,
-}
+const WINDOW_TITLE: &str = "SUSI AI Assistant";
 
-impl ServerSupervisor {
-    #[cfg(target_os = "windows")]
-    fn start_whisper(&self, data_dir: &std::path::Path) -> Option<Child> {
-        const PORT: u16 = 8080;
-        let root = data_dir.join("whisper");
-        let cpu = root.join("Release").join("whisper-server.exe");
-        let cuda = root.join("cuda").join("Release").join("whisper-server.exe");
-        if is_port_listening(PORT) {
-            return None;
-        }
-        let log = std::fs::File::create(data_dir.join("whisper-startup.log")).ok()?;
-        let threads = std::thread::available_parallelism()
-            .map_or(4, |count| count.get().min(6))
-            .to_string();
-        let port = PORT.to_string();
-        for (executable, name, accelerated) in [
-            (&cuda, "ggml-large-v3-turbo-q5_0.bin", true),
-            (&cuda, "ggml-small-q5_1.bin", true),
-            (&cpu, "ggml-small-q5_1.bin", false),
-            (&cpu, "ggml-base.bin", false),
-        ] {
-            let model = root.join(name);
-            if !model.is_file() || !executable.is_file() {
-                continue;
-            }
-            let mut command = Command::new(executable);
-            command.arg("--model").arg(model)
-                .args(["--host", "127.0.0.1", "--port", &port, "--threads", &threads]);
-            if !accelerated {
-                command.arg("--no-gpu");
-            }
-            let Ok(mut child) = command
-                .current_dir(&root)
-                .stdout(log.try_clone().ok()?)
-                .stderr(log.try_clone().ok()?)
-                .creation_flags(0x08000000)
-                .spawn() else { continue };
-
-            let deadline = Instant::now() + Duration::from_secs(if accelerated { 15 } else { 8 });
-            while Instant::now() < deadline {
-                if !matches!(child.try_wait(), Ok(None)) {
-                    break;
-                }
-                if is_port_listening(PORT) {
-                    return Some(child);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        None
-    }
-
-    fn start(&self, resource_dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-        if is_port_listening(DESKTOP_PORT) {
-            return Err(format!("Port {DESKTOP_PORT} is already in use. Close the other SUSI window and try again.").into());
-        }
-
-        let runtime = resource_dir.join("desktop-runtime");
-
-        // Tauri can resolve resources to a Windows verbatim path. Node's entrypoint
-        // resolution expects an ordinary drive path for the packaged local folder.
-        #[cfg(target_os = "windows")]
-        let runtime = runtime.to_str()
-            .and_then(|value| value.strip_prefix(r"\\?\"))
-            .filter(|value| value.as_bytes().get(1) == Some(&b':'))
-            .map(PathBuf::from)
-            .unwrap_or(runtime);
-        let data_dir = desktop_data_dir()?;
-        std::fs::create_dir_all(&data_dir)?;
-        let public_config: std::collections::BTreeMap<String, String> =
-            serde_json::from_slice(&std::fs::read(runtime.join("public-config.json"))?)?;
-        let public_config = public_config.into_iter().filter(|(name, _)| matches!(
-            name.as_str(), "NEXT_PUBLIC_SUPABASE_URL" | "NEXT_PUBLIC_SUPABASE_ANON_KEY" | "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
-        ));
-        let bootstrap = load_or_create_desktop_bootstrap(&data_dir)?;
-        let log = std::fs::File::create(data_dir.join("desktop-startup.log"))?;
-        let mut command = Command::new(runtime.join("node.exe"));
-        command.arg("server.js")
-            .current_dir(&runtime)
-            .envs(public_config)
-            .env("SUSI_BOOTSTRAP_SECRET", bootstrap)
-            .env("PORT", DESKTOP_PORT.to_string())
-            .env("HOSTNAME", "127.0.0.1")
-            .env("NODE_ENV", "production")
-            .env("SUSI_MANAGED_DESKTOP", "1")
-            .env("SUSI_DESKTOP_DATA_DIR", &data_dir)
-            .stdout(log.try_clone()?)
-            .stderr(log);
-        #[cfg(target_os = "windows")]
-        command.creation_flags(0x08000000);
-
-        let mut child = command.spawn()?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            if let Some(status) = child.try_wait()? {
-                return Err(format!("SUSI backend stopped ({status}). See desktop-startup.log in %LOCALAPPDATA%\\.susi.").into());
-            }
-            if is_port_listening(DESKTOP_PORT) {
-                *self.child.lock().expect("backend lock poisoned") = Some(child);
-                #[cfg(target_os = "windows")]
-                {
-                    *self.whisper.lock().expect("Whisper lock poisoned") = self.start_whisper(&data_dir);
-                }
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-
-        let _ = child.kill();
-        let _ = child.wait();
-        Err("SUSI backend did not start. See desktop-startup.log in %LOCALAPPDATA%\\.susi.".into())
-    }
-
-    fn stop(&self) {
-        if let Some(mut child) = self.child.lock().expect("backend lock poisoned").take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(mut child) = self.whisper.lock().expect("Whisper lock poisoned").take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn load_or_create_desktop_bootstrap(data_dir: &std::path::Path) -> Result<String, Box<dyn std::error::Error>> {
-    use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
-    let path = data_dir.join("desktop_bootstrap.token");
-    if let Ok(value) = std::fs::read_to_string(&path) {
-        let value = value.trim();
-        if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Ok(value.to_owned());
-        }
-    }
-    let mut random = [0u8; 32];
-    unsafe { BCryptGenRandom(BCRYPT_ALG_HANDLE::default(), &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok()? };
-    let value: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    std::fs::write(path, &value)?;
-    Ok(value)
+fn show_error(title: &str, text: &str) {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+    unsafe { MessageBoxW(HWND::default(), &HSTRING::from(text), &HSTRING::from(title), MB_ICONERROR) };
 }
 
 fn main() {
+    if cfg!(feature = "custom-protocol") && backend::show_open_window(WINDOW_TITLE) {
+        return;
+    }
     let sys = System::new_with_specifics(
         RefreshKind::new()
             .with_cpu(CpuRefreshKind::everything())
             .with_memory(MemoryRefreshKind::everything()),
     );
 
-    let supervisor = std::sync::Arc::new(ServerSupervisor::default());
-    let supervisor_setup = supervisor.clone();
+    let supervisor = std::sync::Arc::new(backend::Supervisor::default());
     let supervisor_exit = supervisor.clone();
 
     tauri::Builder::default()
@@ -1111,21 +973,11 @@ fn main() {
             sys: Mutex::new(sys),
         })
         .manage(pc_control::ConsoleCancellation::default())
+        .manage(tasks::RunningTasks::default())
+        .on_window_event(tasks::ask_before_closing)
+        .register_uri_scheme_protocol(start::SCHEME, start::page)
         .setup(move |app| {
-            if cfg!(feature = "custom-protocol") {
-                let resource_dir = app.path_resolver().resource_dir().ok_or("SUSI runtime folder could not be located.")?;
-                if let Err(error) = supervisor_setup.start(resource_dir) {
-                    let title: Vec<u16> = "SUSI AI could not start".encode_utf16().chain([0]).collect();
-                    let message: Vec<u16> = error.to_string().encode_utf16().chain([0]).collect();
-                    #[cfg(target_os = "windows")]
-                    unsafe { MessageBoxW(0, message.as_ptr(), title.as_ptr(), 0x10); }
-                    return Err(error);
-                }
-            }
-            tauri::WindowBuilder::new(app, "main", tauri::WindowUrl::App("index.html".into()))
-                .title("SUSI AI Assistant")
-                .inner_size(1280.0, 840.0)
-                .build()?;
+            voice_key::follow(start::open(app, supervisor.clone())?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1134,12 +986,16 @@ fn main() {
             scan_installed_apps,
             get_desktop_bootstrap_token,
             open_auth_in_browser,
+            open_link,
             focus_auth_window,
             start_setup_ollama,
             open_setup_ollama_download,
             execute_pc_action,
             pc_control::run_console_pc_action,
             pc_control::cancel_console_pc_action,
+            pc_control::look_at_screen,
+            tasks::set_running_tasks,
+            tasks::show_news,
             save_credential_secure,
             get_credential_secure,
             delete_credential_secure,

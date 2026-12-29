@@ -1494,12 +1494,15 @@ fn workspace_item(
     Ok(item)
 }
 
-fn screenshot(data_dir: &std::path::Path) -> Result<String, String> {
+/// The primary display as a bitmap file. With `widest` it is made smaller, if it is wider than that.
+fn capture_screen(widest: Option<i32>) -> Result<Vec<u8>, String> {
     unsafe {
-        let (width, height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {
+        let (full_width, full_height) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        if !(1..=8192).contains(&full_width) || !(1..=8192).contains(&full_height) {
             return Err("The primary display size is unsupported.".into());
         }
+        let width = widest.map_or(full_width, |widest| full_width.min(widest));
+        let height = (full_height * width / full_width).max(1);
         let screen = GetDC(HWND(0));
         if screen.0 == 0 {
             return Err("Could not read the primary display.".into());
@@ -1514,17 +1517,28 @@ fn screenshot(data_dir: &std::path::Path) -> Result<String, String> {
             if previous.0 == 0 || previous.0 == -1 {
                 return Err("Could not select the screenshot bitmap.".into());
             }
-            let copied = BitBlt(memory, 0, 0, width, height, screen, 0, 0, SRCCOPY);
+            let copied = if width == full_width {
+                string_result(BitBlt(memory, 0, 0, width, height, screen, 0, 0, SRCCOPY))
+            } else {
+                // Averages the pixels, so small letters stay readable.
+                SetStretchBltMode(memory, HALFTONE);
+                let _ = SetBrushOrgEx(memory, 0, 0, None);
+                StretchBlt(memory, 0, 0, width, height, screen, 0, 0, full_width, full_height, SRCCOPY)
+                    .as_bool()
+                    .then_some(())
+                    .ok_or_else(|| "Could not copy the primary display.".to_string())
+            };
             SelectObject(memory, previous);
-            string_result(copied)?;
-            let bytes = (width * height * 4) as usize;
+            copied?;
+            // Every row of a bitmap with 24 bits is filled up to four bytes.
+            let bytes = ((width * 3 + 3) / 4 * 4 * height) as usize;
             let mut pixels = vec![0u8; bytes];
             let mut info = BITMAPINFO::default();
             info.bmiHeader.biSize = 40;
             info.bmiHeader.biWidth = width;
             info.bmiHeader.biHeight = height;
             info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biBitCount = 24;
             if GetDIBits(
                 memory,
                 bitmap,
@@ -1537,38 +1551,84 @@ fn screenshot(data_dir: &std::path::Path) -> Result<String, String> {
             {
                 return Err("Could not read the captured bitmap.".into());
             }
-            let folder = data_dir.join("screenshots");
-            std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-            let time = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|error| error.to_string())?
-                .as_nanos();
-            let path = folder.join(format!("susi-{time}.bmp"));
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path)
-                .map_err(|error| error.to_string())?;
-            let mut header = [0u8; 54];
-            header[0..2].copy_from_slice(b"BM");
-            header[2..6].copy_from_slice(&((bytes + 54) as u32).to_le_bytes());
-            header[10..14].copy_from_slice(&54u32.to_le_bytes());
-            header[14..18].copy_from_slice(&40u32.to_le_bytes());
-            header[18..22].copy_from_slice(&width.to_le_bytes());
-            header[22..26].copy_from_slice(&height.to_le_bytes());
-            header[26..28].copy_from_slice(&1u16.to_le_bytes());
-            header[28..30].copy_from_slice(&32u16.to_le_bytes());
-            file.write_all(&header)
-                .and_then(|_| file.write_all(&pixels))
-                .map_err(|error| error.to_string())?;
-            Ok(format!("Screenshot saved to {}", path.display()))
+            let mut file = vec![0u8; 54];
+            file[0..2].copy_from_slice(b"BM");
+            file[2..6].copy_from_slice(&((bytes + 54) as u32).to_le_bytes());
+            file[10..14].copy_from_slice(&54u32.to_le_bytes());
+            file[14..18].copy_from_slice(&40u32.to_le_bytes());
+            file[18..22].copy_from_slice(&width.to_le_bytes());
+            file[22..26].copy_from_slice(&height.to_le_bytes());
+            file[26..28].copy_from_slice(&1u16.to_le_bytes());
+            file[28..30].copy_from_slice(&24u16.to_le_bytes());
+            file.extend_from_slice(&pixels);
+            Ok(file)
         })();
         let _ = DeleteObject(bitmap);
         let _ = DeleteDC(memory);
         ReleaseDC(HWND(0), screen);
         result
     }
+}
+
+fn screenshot(data_dir: &std::path::Path) -> Result<String, String> {
+    let picture = capture_screen(None)?;
+    let folder = data_dir.join("screenshots");
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let path = folder.join(format!("susi-{time}.bmp"));
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&picture))
+        .map_err(|error| error.to_string())?;
+    Ok(format!("Screenshot saved to {}", path.display()))
+}
+
+/// Wide enough to read small letters, small enough to be sent quickly.
+const SEEN_WIDTH: i32 = 1600;
+
+/// For "what is on my screen?": a picture for the page, which asks an AI about it. Nothing is stored.
+/// SUSI's own window is left out, because the user means what is behind it.
+#[tauri::command]
+pub(super) async fn look_at_screen(window: tauri::Window) -> Result<String, String> {
+    let own = HWND(window.hwnd().map_or(0, |handle| handle.0));
+    tauri::async_runtime::spawn_blocking(move || {
+        read_permitted(&super::desktop_data_dir()?, &["screen"])
+            .map_err(|_| "Allow \"Screen capture and window controls\" in Desktop Setup first.")?;
+        let left_out = unsafe { SetWindowDisplayAffinity(own, WDA_EXCLUDEFROMCAPTURE) }.is_ok();
+        if left_out {
+            // Windows draws the desktop once more without it.
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        let picture = capture_screen(Some(SEEN_WIDTH));
+        let _ = unsafe { SetWindowDisplayAffinity(own, WDA_NONE) };
+        picture.map(|picture| base64(&picture))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let group = (u32::from(part[0]) << 16)
+            | (u32::from(*part.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*part.get(2).unwrap_or(&0));
+        for place in 0..4 {
+            text.push(if place > part.len() {
+                '='
+            } else {
+                char::from(LETTERS[(group >> (18 - 6 * place)) as usize & 63])
+            });
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -1697,6 +1757,23 @@ mod tests {
             .unwrap()
             .iter()
             .all(|(_, name)| name != "Program Manager"));
+    }
+
+    #[test]
+    fn writes_base64() {
+        for (bytes, text) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(bytes.as_bytes()), text);
+        }
+    }
+
+    #[test]
+    fn captures_a_smaller_picture_of_the_screen() {
+        let picture = capture_screen(Some(320)).unwrap();
+        let number = |at: usize| i32::from_le_bytes(picture[at..at + 4].try_into().unwrap());
+        assert_eq!(&picture[..2], b"BM");
+        assert_eq!(number(2) as usize, picture.len());
+        assert_eq!(number(18), 320);
+        assert!(number(22) > 0);
     }
 
     #[test]

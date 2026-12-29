@@ -93,7 +93,7 @@ export function AgentWork({ agent }: { agent: TeamAgentId }) {
   const run = agentTask(runs, agent);
   const past = runs.filter((item) => isFinished(item.status) && item.agents[agent].status !== 'idle').slice(0, 3);
   const own = run?.agents[agent];
-  const helpers = own?.status === 'working' ? run?.helpers.filter((helper) => helper.agent === agent) ?? [] : [];
+  const helpers = own?.status === 'working' ? run?.helpers.filter((helper) => helper.agent === agent && helper.status === 'working') ?? [] : [];
   return (
     <div className="space-y-3 text-xs">
       {run && own ? (
@@ -109,7 +109,7 @@ export function AgentWork({ agent }: { agent: TeamAgentId }) {
           </div>
           {helpers.length > 0 && (
             <ul className="space-y-1 border-t border-stone-200/80 pt-2 text-[11px] text-stone-600">
-              {helpers.map((helper) => <li key={helper.id} className="truncate"><b className="text-stone-800">{helper.name}</b> {helper.activity}</li>)}
+              {helpers.map((helper) => <li key={helper.id} className="truncate" title={`${helper.name}, ${helper.role ?? helper.job}: ${helper.activity}`}><b className="text-stone-800">{helper.name}</b>{helper.role && `, ${helper.role}`}: {helper.activity}</li>)}
             </ul>
           )}
         </div>

@@ -35,7 +35,7 @@ export type LiveAnswer = { ticket: LiveTicket } | { problem: LiveProblem; messag
 
 export const LIVE_FUNCTION_NAMES = [
   'use_pc', 'give_task', 'task_status', 'change_project', 'choose_design',
-  'look_up', 'open_page', 'pc_status', 'stop', 'hang_up', 'ignore',
+  'look_up', 'see_screen', 'remind_me', 'reminders', 'remember', 'open_page', 'pc_status', 'stop', 'hang_up', 'ignore',
 ] as const;
 export type LiveFunctionName = (typeof LIVE_FUNCTION_NAMES)[number];
 

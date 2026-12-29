@@ -259,3 +259,8 @@ canvas {
 .animate-water {
   animation: water-shimmer 3s ease-in-out infinite;
 }
+
+/* The key and password fields have a button of their own that shows the text. Edge would add a second one. */
+input[type="password"]::-ms-reveal {
+  display: none;
+}

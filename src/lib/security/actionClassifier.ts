@@ -28,7 +28,7 @@ export class ActionClassifier {
         component: 'Windows System Core',
         reason: pathCheck.reason || 'Operation targets critical OS files.',
         consequences: 'WARNING: Attempting to modify or delete core Windows operating system files may corrupt the OS.',
-        voicePromptHi: 'Yeh action system files ko affect karega. Kya aap sach mein iski ijazat dete hain?',
+        voicePromptHi: 'इससे system की files बदल सकती हैं। क्या आप सच में इसकी इजाज़त देते हैं?',
         voicePromptEn: 'This action affects critical system files. Are you sure you want to authorize this?',
         isBlocked: true,
         blockedReason: pathCheck.reason,
@@ -45,7 +45,7 @@ export class ActionClassifier {
           component: 'Windows Terminal / PowerShell',
           reason: cmdCheck.reason || 'Destructive command signature detected.',
           consequences: 'BLOCKED: This command contains unsafe system alteration signatures.',
-          voicePromptHi: 'Yeh command bohot khatarnak hai aur system ko damage kar sakta hai. Isse rok diya gaya hai.',
+          voicePromptHi: 'यह command system को नुकसान पहुँचा सकता है, इसलिए इसे रोक दिया गया है।',
           voicePromptEn: 'This command is classified as destructive and has been blocked.',
           isBlocked: true,
           blockedReason: cmdCheck.reason,
@@ -79,7 +79,7 @@ export class ActionClassifier {
           component: 'Application & System Controls',
           reason: 'Standard navigation, system control, or information retrieval.',
           consequences: 'Standard read-only or hardware state action. No files will be modified.',
-          voicePromptHi: 'Kya main aage badhoon?',
+          voicePromptHi: 'क्या मैं आगे बढ़ूँ?',
           voicePromptEn: 'Proceed with standard action?',
         };
 
@@ -94,7 +94,7 @@ export class ActionClassifier {
             component: 'Windows Process Manager',
             reason: `Attempting to terminate critical system process: "${appName}".`,
             consequences: 'Terminating this process may destabilize Windows and cause a blue screen crash.',
-            voicePromptHi: 'Yeh core system process hai. Isse band karne par computer crash ho sakta hai.',
+            voicePromptHi: 'यह Windows का ज़रूरी हिस्सा है। इसे बंद करने से computer रुक सकता है।',
             voicePromptEn: 'This is a critical system process. Terminating it is blocked to avoid OS crash.',
             isBlocked: true,
             blockedReason: 'Terminating critical Windows system processes is blocked.',
@@ -107,7 +107,7 @@ export class ActionClassifier {
           component: 'Windows Desktop Manager',
           reason: `Closing desktop application "${appName}".`,
           consequences: 'The requested application will be closed.',
-          voicePromptHi: `Kya main "${appName}" band kar doon?`,
+          voicePromptHi: `क्या मैं "${appName}" बंद कर दूँ?`,
           voicePromptEn: `Should I close "${appName}"?`,
         };
       }
@@ -122,7 +122,7 @@ export class ActionClassifier {
             component: 'Windows Security Manager',
             reason: 'Locking computer workstation.',
             consequences: 'Screen will be locked. Password/PIN required to unlock.',
-            voicePromptHi: 'Computer lock kiya ja raha hai.',
+            voicePromptHi: 'Computer lock हो रहा है।',
             voicePromptEn: 'Workstation will be locked.',
           };
         }
@@ -134,7 +134,7 @@ export class ActionClassifier {
             component: 'Windows Power Manager',
             reason: 'Putting computer into sleep mode.',
             consequences: 'System will suspend state to RAM and enter low power mode.',
-            voicePromptHi: 'Kya main computer ko sleep mode mein daal doon?',
+            voicePromptHi: 'क्या मैं computer को sleep में डाल दूँ?',
             voicePromptEn: 'Should I put the computer to sleep?',
           };
         }
@@ -145,7 +145,7 @@ export class ActionClassifier {
           component: 'Windows Power Manager',
           reason: `System power alteration: ${pwrAction.toUpperCase()}.`,
           consequences: 'All unsaved work will be lost. Computer will restart or power off.',
-          voicePromptHi: `Computer ${pwrAction} hone wala hai. Kya aap confirm karte hain?`,
+          voicePromptHi: `Computer ${pwrAction} होने वाला है। क्या मैं ऐसा करूँ?`,
           voicePromptEn: `Are you sure you want to ${pwrAction} the computer?`,
         };
       }
@@ -160,7 +160,7 @@ export class ActionClassifier {
             component: 'Workspace File System',
             reason: `Existing file "${target}" will be overwritten.`,
             consequences: 'The previous contents of this file will be replaced with new content.',
-            voicePromptHi: `Kya main "${target}" file ko overwrite kar doon?`,
+            voicePromptHi: `क्या मैं "${target}" file के ऊपर नई file लिख दूँ?`,
             voicePromptEn: `Should I overwrite the existing file "${target}"?`,
           };
         }
@@ -171,7 +171,7 @@ export class ActionClassifier {
           component: 'Workspace File System',
           reason: 'Creating a new template or generated file in workspace.',
           consequences: 'A new file will be added to the project without modifying existing files.',
-          voicePromptHi: `Kya main nayi file "${target}" create kar doon?`,
+          voicePromptHi: `क्या मैं "${target}" नाम की नई file बना दूँ?`,
           voicePromptEn: `Should I create the new file "${target}"?`,
         };
 
@@ -188,7 +188,7 @@ export class ActionClassifier {
           component: 'Windows File System',
           reason: `Requested deletion of file "${target}"${sizeInfo}.`,
           consequences: 'The item will be moved to the Windows Recycle Bin. You can restore it if needed.',
-          voicePromptHi: `Kya main "${target}" ko Recycle Bin mein bhej doon?`,
+          voicePromptHi: `क्या मैं "${target}" को Recycle Bin में भेज दूँ?`,
           voicePromptEn: `May I move "${target}" to the Recycle Bin?`,
         };
       }
@@ -202,7 +202,7 @@ export class ActionClassifier {
           component: 'Workspace File System',
           reason: `Modifying contents of existing file "${target}".`,
           consequences: 'Existing code or data in this file will be updated.',
-          voicePromptHi: `Kya main "${target}" file mein changes apply kar doon?`,
+          voicePromptHi: `क्या मैं "${target}" file में बदलाव कर दूँ?`,
           voicePromptEn: `May I apply modifications to "${target}"?`,
         };
 
@@ -215,7 +215,7 @@ export class ActionClassifier {
           component: 'Workspace File System',
           reason: `Moving/renaming "${target}" to "${payload.destination || 'new location'}".`,
           consequences: 'The file path will change which might affect references or imports.',
-          voicePromptHi: `Kya main file ko move kar doon?`,
+          voicePromptHi: `क्या मैं file को दूसरी जगह ले जाऊँ?`,
           voicePromptEn: `May I move this file to the new location?`,
         };
 
@@ -228,7 +228,7 @@ export class ActionClassifier {
           component: 'Package Manager (npm/yarn)',
           reason: `${actionUpper === 'INSTALL_PACKAGE' ? 'Installing' : 'Uninstalling'} package "${target}".`,
           consequences: 'Will modify package.json and update project dependencies in node_modules.',
-          voicePromptHi: `Kya main "${target}" package install kar doon?`,
+          voicePromptHi: `क्या मैं "${target}" install कर दूँ?`,
           voicePromptEn: `Should I proceed with installing package "${target}"?`,
         };
 
@@ -241,7 +241,7 @@ export class ActionClassifier {
           component: 'Windows Terminal / PowerShell',
           reason: `Running terminal command: ${payload.command || target}`,
           consequences: 'The command will be executed in your local development environment.',
-          voicePromptHi: `Kya main yeh command execute kar sakta hoon?`,
+          voicePromptHi: `क्या मैं यह command चला दूँ?`,
           voicePromptEn: `May I run this terminal command?`,
         };
 
@@ -253,7 +253,7 @@ export class ActionClassifier {
           component: 'Environment Configuration',
           reason: `Modifying environment variable "${target}".`,
           consequences: 'Environment values will be altered which may change application behavior.',
-          voicePromptHi: `Kya main environment settings update kar doon?`,
+          voicePromptHi: `क्या मैं environment settings बदल दूँ?`,
           voicePromptEn: `May I update the environment variable "${target}"?`,
         };
 
@@ -269,7 +269,7 @@ export class ActionClassifier {
           component: 'Windows Registry',
           reason: `Registry key alteration requested: ${target}`,
           consequences: 'CRITICAL: Modifying the Windows Registry can cause system instability.',
-          voicePromptHi: 'Windows Registry modify karne ki koshish ki gayi hai. Kya aap confirm karte hain?',
+          voicePromptHi: 'इससे Windows Registry बदलेगी। क्या आप इसकी इजाज़त देते हैं?',
           voicePromptEn: 'A Windows Registry modification is requested. Do you strongly authorize this?',
         };
 
@@ -281,7 +281,7 @@ export class ActionClassifier {
           component: 'Storage Disk Subsystem',
           reason: 'Drive formatting operation.',
           consequences: 'CATASTROPHIC: All data on the target drive will be permanently erased.',
-          voicePromptHi: 'Drive format karne ka request aaya hai. Yeh bilkul mana hai!',
+          voicePromptHi: 'Drive format करना मना है। यह नहीं होगा।',
           voicePromptEn: 'Drive formatting requested. This is critically destructive!',
           isBlocked: true,
           blockedReason: 'Formatting drives is prohibited by safety policy.',
@@ -295,7 +295,7 @@ export class ActionClassifier {
           component: 'Windows Defender / Firewall',
           reason: 'Security sub-system disable requested.',
           consequences: 'CRITICAL: Disabling Windows security exposes your computer to malware.',
-          voicePromptHi: 'Security disable karne ka request aaya hai. Isse rok diya gaya hai.',
+          voicePromptHi: 'Security बंद करना मना है। इसे रोक दिया गया है।',
           voicePromptEn: 'Disabling security software is strictly blocked.',
           isBlocked: true,
           blockedReason: 'Disabling security software is strictly prohibited.',
@@ -310,7 +310,7 @@ export class ActionClassifier {
           component: 'General System',
           reason: `Unrecognized action "${actionType}" requested.`,
           consequences: 'Unrecognized action. Permission is required before execution.',
-          voicePromptHi: `Kya main "${actionType}" action execute kar sakta hoon?`,
+          voicePromptHi: `क्या मैं यह काम कर दूँ: ${actionType}?`,
           voicePromptEn: `May I execute action "${actionType}"?`,
         };
     }

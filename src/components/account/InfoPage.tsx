@@ -21,7 +21,7 @@ export default function InfoPage({ path, title, lead, sections }: { path: string
           </section>
         ))}
         <footer className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-stone-200 pt-4 text-xs text-stone-500">
-          <span>Last changed on 28 December 2026</span>
+          <span>Last changed on 29 December 2026</span>
           {PAGES.filter(([href]) => href !== path).map(([href, label]) => (
             <Link key={href} href={href} className="font-semibold text-stone-700 underline underline-offset-2 hover:text-amber-700">{label}</Link>
           ))}

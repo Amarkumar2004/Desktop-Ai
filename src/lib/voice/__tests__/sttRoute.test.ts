@@ -148,6 +148,17 @@ describe('hearing with a key', () => {
     expect(upstream.mock.calls.map(([url]) => url)).toEqual([google, groq, groq]);
   });
 
+  it('hears with nothing but the user\'s FreeLLMAPI', async () => {
+    vi.stubEnv('SUSI_MANAGED_DESKTOP', '1');
+    const own = 'http://127.0.0.1:31415/v1/audio/transcriptions';
+    const upstream = services({ [own]: () => Response.json({ text: 'मौसम कैसा है' }) });
+    const body = await hear({ freellmapi: 'own-free-key', freellmapiAddress: 'http://127.0.0.1:31415/v1' });
+    expect(body).toEqual({ text: 'मौसम कैसा है', source: 'freellmapi' });
+    const [, init] = upstream.mock.calls[0];
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer own-free-key');
+    expect((init?.body as FormData).get('model')).toBe('auto');
+  });
+
   it('believes a service that heard nobody', async () => {
     const upstream = services({ [google]: words() });
     expect(await hear({ google_gemini: 'own-google-key', groq: 'own-groq-key' })).toMatchObject({ text: '', fallback: true });
@@ -162,7 +173,7 @@ describe('hearing with a key', () => {
 
   it('says what helps when nothing can hear', async () => {
     services({});
-    expect((await hear({})).desktopGuidance).toContain('Both are free');
+    expect((await hear({})).desktopGuidance).toContain('All of them are free');
     services({ [google]: () => new Response('busy', { status: 503 }) });
     expect((await hear({ google_gemini: 'own-google-key' })).desktopGuidance).toContain('did not answer');
   });

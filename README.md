@@ -1,6 +1,6 @@
 # SUSI AI Assistant
 
-A Windows assistant that listens and talks in natural Hindi, with a team of four AI agents that research, compare, build and test whole projects while you watch them work in a small 2D office.
+A Windows assistant that listens and talks in natural Hindi, with a team of four AI agents and 284 specialists who research, compare, build and test whole projects while you watch them work in a small 2D house.
 
 ### [Download SUSI-AI-Assistant-Setup.exe](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe)
 
@@ -12,20 +12,30 @@ Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, 
 
 | | |
 | --- | --- |
-| **Voice** | One click and SUSI keeps listening. Talk in Hindi, Hinglish or English and interrupt it any time. Eight voices to choose from. |
-| **Four agents** | SPY researches real websites, EURO compares the options, LEX writes the code, SUSI plans and tests. Every task shows its live progress. |
-| **Agent Town** | The agents and their helpers sit in a 2D office. Whoever has work walks to the right place and shows what they are doing. |
+| **Voice** | One click, or Ctrl+Alt+S in any app, and SUSI keeps listening. Talk in Hindi, Hinglish or English and interrupt it any time. It carries out what you mean, reminds you, remembers what you tell it and says what is on your screen. Eight voices to choose from. |
+| **Four agents** | You give every task to SUSI, the manager. A question goes to SPY, who researches real websites, a comparison to EURO, a design to the designers, and a whole project to everybody: LEX writes the code and SUSI tests it. Every part shows its live progress. |
+| **284 specialists** | Developers, designers, testers, marketers, tax and legal experts and many more. SUSI calls the right ones for every project. You can also give a task to one of them directly, by hand or by voice. |
+| **Agent Town** | A house in 2D with an office for the four agents, a cabin for the leader of each of the 18 departments, a coffee shop, a library and a test lab. Whoever has work sits down to it, brings the result to a colleague and shows the live progress. Click anybody to give the manager a task. |
 | **Code page** | "Whole project" builds a complete website or tool from one request. "Quick code" writes, fixes, explains or improves single files. |
 | **Your PC** | Opens apps, websites and songs, and controls windows and volume. Switched off until you allow it. |
 | **News map** | Current news on a world map. A dotted line joins countries that appear in the same story. |
 
 ## How a project gets built
 
-1. **SUSI** turns your request into a list of things that must be true at the end.
-2. **SPY** sends three helpers to different websites. They note what works there and where it comes from.
-3. **EURO** lets three helpers design different versions and scores them. You can also pick the design yourself.
-4. **LEX** writes all files.
-5. **SUSI** opens the result in a hidden window, clicks through it like a visitor and sends problems back to LEX, for up to three rounds.
+1. **SUSI** turns your request into a list of things that must be true at the end, and calls the specialists who fit.
+2. **SPY** sends them to different websites at the same time. They note what works there and where it comes from.
+3. **EURO** lets three specialists plan different versions and scores them. You can also pick the design yourself.
+4. **LEX** gets advice from the specialists of the subject. Then all files are written, one after the other.
+5. **SUSI** opens the result in a hidden window and clicks through it like a visitor, while specialists read the code. Problems go back to LEX, for up to three rounds.
+
+Every step is divided into small parts with one person for each. The Workflow tab of a project shows them live.
+
+| Team | Specialists | AI answers for a project | When |
+| --- | --- | --- | --- |
+| Large | 18 | about 25 | FreeLLMAPI or two free AI services are connected |
+| Small | 9 | about 15 | otherwise |
+
+You can also choose the size yourself on the Code page. Specialists for outside programs and accounts, such as Unity or Instagram, give advice, texts and code. They do not log in anywhere.
 
 You get a live preview, all files, the research with links, the test results and a ZIP. Projects are plain HTML, CSS and JavaScript that open in any browser. Servers, logins and payments are not part of them.
 
@@ -37,7 +47,13 @@ You get a live preview, all files, the research with links, the test results and
    Get-FileHash .\SUSI-AI-Assistant-Setup.exe -Algorithm SHA256
    ```
 3. Create an account and confirm it with the link in the e-mail.
-4. Paste an AI key. SUSI recognises whose key it is and shows the models it can use.
+4. A setup in four steps follows:
+   1. **AI**: paste a key. SUSI recognises whose key it is, checks it and shows the models it can use. Instead of that, or in addition, SUSI installs a free model that runs on your PC and fits its graphics card.
+   2. **Voice**: choose the language and test the microphone and the speaker.
+   3. **PC control**: choose what SUSI may do on your PC.
+   4. **Finish**: everything at a glance. All of it can be changed later in the settings.
+
+SUSI tells you when there is a newer version. Close SUSI before you open the new setup file. Your account, keys and tasks stay.
 
 ## AI keys
 
@@ -45,7 +61,8 @@ You get a live preview, all files, the research with links, the test results and
 | --- | --- |
 | Google Gemini, Groq, OpenRouter (`:free` models), NVIDIA and Cohere (trial use), [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) on your own PC | OpenAI, Anthropic, DeepSeek, xAI, Mistral, Cerebras, Together AI, Fireworks AI, Hugging Face, Ollama Cloud, Vertex AI, any other service with an OpenAI-compatible address |
 
-- The live voice needs a Google Gemini key; a free one is enough. With other services SUSI uses a simpler voice.
+- The live voice needs a Google Gemini key; a free one is enough. With any other key the simple voice answers, one sentence at a time. It can do the same things.
+- To understand speech, the simple voice needs a key of FreeLLMAPI, Groq, Google Gemini or OpenAI. With FreeLLMAPI alone SUSI hears, thinks and sees your screen, and with a Google key in that app it also has a natural voice.
 - Free keys have daily limits. When a model is busy or used up, SUSI goes on with the next one.
 - A ChatGPT Plus subscription does not include an API key.
 
@@ -53,6 +70,7 @@ You get a live preview, all files, the research with links, the test results and
 
 - Keys are stored encrypted in your account (Supabase Vault). Other accounts cannot read them.
 - What you say or type goes to the AI service whose key you use. While the live voice is on, the microphone sound goes to Google. It switches itself off after 15 minutes without use.
+- Notes and reminders stay on your PC. When you ask what is on your screen, one picture of it goes to the AI service; it is not kept.
 - Websites and tools that the agents build run in a sealed preview without access to your PC or your account.
 
 ## Build it yourself
@@ -72,9 +90,16 @@ npm run desktop:build  # the Windows installer
 
 The desktop build only takes the two public Supabase values from `.env.local`. Private keys never go into the installer.
 
+A new version is out when its setup file, the `.sha256` and `version.json` are on the branch `download`. The installed apps read `version.json` and offer the new version:
+
+```json
+{ "version": "0.1.24", "notes": ["What is new, in one short line"] }
+```
+
 ## Credits
 
 - Agent Town grew out of [agent-town](https://github.com/geezerrrr/agent-town) by geezerrrr (MIT according to its README), including the office, its pictures and its music.
+- The professions of the specialists come from [agency-agents](https://github.com/msitarzewski/agency-agents) by Michael Sitarzewski (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 - Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 - Country positions from [Natural Earth](https://www.naturalearthdata.com/) (public domain).
 - Pixel font: [Ark Pixel](https://github.com/TakWolf/ark-pixel-font).

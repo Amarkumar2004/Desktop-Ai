@@ -1,7 +1,9 @@
 /**
- * Speech for the simple voice. Google's voices come first, because they speak Hindi like a native,
- * then ElevenLabs. When neither has an answer, the browser reads the text with a Windows voice.
+ * Speech for the simple voice. Google's voices come first, because they speak Hindi like a native: with
+ * the user's own key, or through FreeLLMAPI. Then ElevenLabs. When none of them has an answer, the
+ * browser reads the text with a Windows voice.
  */
+import { providerAddress } from './providerAddress';
 import { Refusals } from './refusals';
 
 export interface SpeechWish {
@@ -9,15 +11,19 @@ export interface SpeechWish {
   /** One of Google's voices, for example "Sulafat". */
   voice: string;
   geminiKey?: string;
+  /** The key of the user's FreeLLMAPI and where that runs. */
+  freeLlm?: { key: string; address?: string };
   elevenLabsKey?: string;
   /** In the order in which they are tried. */
   elevenLabsVoices: string[];
 }
 
-export type Speech = { audio: ArrayBuffer; type: 'audio/wav' | 'audio/mpeg'; maker: string } | { reason: string };
+export type Speech = { audio: ArrayBuffer; type: string; maker: string } | { reason: string };
 
 /** The small model answers sooner. Each one has a free limit of its own. */
 const GEMINI_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+/** FreeLLMAPI may also have older ones. Its other voices are left out, because most of them know only English. */
+const FREE_LLM_MODELS = [...GEMINI_MODELS, 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
 const TIME_LIMIT_MS = 7_000;
 const refusals = new Refusals();
 
@@ -64,6 +70,24 @@ async function gemini(model: string, key: string, { text, voice }: SpeechWish, s
   return { audio: wavFile(samples, Number(/rate=(\d+)/.exec(pieces[0].mimeType ?? '')?.[1] ?? 24_000)), type: 'audio/wav', maker: model };
 }
 
+async function freeLlm(model: string, address: string, key: string, { text, voice }: SpeechWish, signal: AbortSignal): Promise<Speech | null> {
+  const response = await fetch(`${address}/audio/speech`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, input: text, voice }),
+    signal, redirect: 'error', cache: 'no-store',
+  });
+  if (!response.ok) {
+    // 400: this version of the app does not have the model. 502 and 503: no key in it can speak.
+    refusals.remember(`freellmapi ${model}`, key);
+    console.warn(`[Speech] FreeLLMAPI answered with HTTP ${response.status} for ${model}.`);
+    return null;
+  }
+  const type = response.headers.get('content-type') ?? '';
+  const audio = await response.arrayBuffer();
+  return audio.byteLength && type.startsWith('audio/') ? { audio, type, maker: `FreeLLMAPI ${model}` } : null;
+}
+
 async function elevenLabs(voice: string, key: string, { text }: SpeechWish, signal: AbortSignal): Promise<Speech | null> {
   const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}`, {
     method: 'POST',
@@ -83,12 +107,15 @@ async function elevenLabs(voice: string, key: string, { text }: SpeechWish, sign
 
 export async function makeSpeech(wish: SpeechWish, caller?: AbortSignal): Promise<Speech> {
   const { geminiKey, elevenLabsKey } = wish;
+  const free = wish.freeLlm;
+  const address = free ? providerAddress('freellmapi', free.address) : null;
   const signal = AbortSignal.any([AbortSignal.timeout(TIME_LIMIT_MS), ...(caller ? [caller] : [])]);
   const tries = [
     ...(geminiKey ? GEMINI_MODELS.map((model) => ({ rests: refusals.rests(model, geminiKey), run: () => gemini(model, geminiKey, wish, signal) })) : []),
+    ...(free && address ? FREE_LLM_MODELS.map((model) => ({ rests: refusals.rests(`freellmapi ${model}`, free.key), run: () => freeLlm(model, address, free.key, wish, signal) })) : []),
     ...(elevenLabsKey ? wish.elevenLabsVoices.map((voice) => ({ rests: refusals.rests(voice, elevenLabsKey), run: () => elevenLabs(voice, elevenLabsKey, wish, signal) })) : []),
   ];
-  if (!tries.length) return { reason: 'There is no Gemini or ElevenLabs key.' };
+  if (!tries.length) return { reason: 'There is no key for a speech service.' };
   for (const { rests, run } of tries) {
     if (rests) continue;
     if (signal.aborted) break;

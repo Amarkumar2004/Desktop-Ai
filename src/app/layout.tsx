@@ -4,6 +4,7 @@ import { ToastProvider } from '@/lib/toast/ToastContext';
 import DesktopSetupGate from '@/lib/desktop/DesktopSetupGate';
 import { AuthProvider } from '@/lib/auth/AuthContext';
 import TeamDesk from '@/components/team/TeamDesk';
+import UpdateNotice from '@/components/desktop/UpdateNotice';
 
 export const metadata: Metadata = {
   title: 'SUSI AI - Autonomous Workforce',
@@ -22,6 +23,7 @@ export default function RootLayout({
           <AuthProvider>
             <DesktopSetupGate>{children}</DesktopSetupGate>
             <TeamDesk />
+            <UpdateNotice />
           </AuthProvider>
         </ToastProvider>
       </body>

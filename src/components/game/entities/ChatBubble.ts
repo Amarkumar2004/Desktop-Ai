@@ -1,4 +1,5 @@
-import * as Phaser from "phaser";
+import type * as Phaser from "phaser";
+import { overlayOf } from "../utils/overlay";
 
 const BUBBLE_MAX_WIDTH = 300;
 const FADE_DURATION = 400;
@@ -55,12 +56,7 @@ export class ChatBubble {
     `;
     this.el.appendChild(tail);
 
-    // Mount into the game's parent container
-    const parent = scene.game.canvas.parentElement;
-    if (parent) {
-      parent.style.position = "relative";
-      parent.appendChild(this.el);
-    }
+    overlayOf(scene).append(this.el);
   }
 
   show(message: string, anchorX: number, anchorY: number, ttl = DEFAULT_TTL) {

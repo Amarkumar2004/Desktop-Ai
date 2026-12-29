@@ -110,13 +110,61 @@ describe('checking a key', () => {
     expect(await checkKeyAndModels({ provider: 'openai', apiKey }, signals)).toMatchObject({ ok: false, reason: 'credit' });
   });
 
-  it('asks FreeLLMAPI only for models that work now', async () => {
-    vi.stubEnv('SUSI_MANAGED_DESKTOP', '1');
-    const mock = answers([200, { data: [{ id: 'auto' }, { id: 'auto:fast' }, { id: 'auto:smart' }, { id: 'fusion', execution_status: 'needsKey' }] }], [200, ok]);
-    expect(await checkKeyAndModels({ provider: 'freellmapi', apiKey }, signals)).toMatchObject({ ok: true, recommended: 'auto:fast' });
-    expect(urls(mock)[0]).toBe('http://localhost:3001/v1/models?available=true');
-    answers([200, { data: [] }]);
-    expect(await checkKeyAndModels({ provider: 'freellmapi', apiKey }, signals)).toMatchObject({ ok: false, error: expect.stringContaining('add a key on its Keys page') });
+  describe('of FreeLLMAPI', () => {
+    const app = (...models: string[]) => ({ data: [
+      ...['auto', 'fusion'].map((id) => ({ id, owned_by: 'freellmapi' })),
+      ...models.map((id) => ({ id, owned_by: 'groq' })),
+    ] });
+    const key = { provider: 'freellmapi', apiKey } as const;
+    /** Programs by port. Nobody answers at the other ports. */
+    const programs = (byPort: Record<string, (url: string) => Response>) => {
+      const mock = vi.fn(async (url: string) => {
+        const program = byPort[new URL(url).port];
+        if (!program) throw new TypeError('fetch failed');
+        return program(url);
+      });
+      vi.stubGlobal('fetch', mock);
+      return { asked: () => mock.mock.calls.map(([url]) => url) };
+    };
+    const running = (url: string) => Response.json(url.includes('/models') ? app('openai/gpt-oss-120b') : ok);
+
+    beforeEach(() => vi.stubEnv('SUSI_MANAGED_DESKTOP', '1'));
+
+    it('finds the Windows app and lets it pick a fast or a strong model', async () => {
+      const { asked } = programs({ 31415: running });
+      const result = await checkKeyAndModels(key, signals);
+      expect(result).toMatchObject({ ok: true, recommended: 'auto:fast', tested: 'auto:fast', address: 'http://localhost:31415/v1' });
+      expect(result.ok && ids(result.models)).toEqual(expect.arrayContaining(['auto', 'auto:smart', 'openai/gpt-oss-120b']));
+      expect(asked()).toEqual(['http://localhost:31415/v1/models?available=true', 'http://localhost:31415/v1/chat/completions']);
+    });
+
+    it('finds an installation with Docker', async () => {
+      const { asked } = programs({ 3001: running });
+      expect(await checkKeyAndModels(key, signals)).toMatchObject({ ok: true, address: 'http://localhost:3001/v1' });
+      expect(asked().at(-1)).toBe('http://localhost:3001/v1/chat/completions');
+    });
+
+    it('looks nowhere else when the user gave an address', async () => {
+      const { asked } = programs({ 3001: running });
+      expect(await checkKeyAndModels({ ...key, baseUrl: 'http://localhost:4000/v1' }, signals)).toMatchObject({ ok: false, reason: 'unreachable' });
+      expect(asked()).toEqual(['http://localhost:4000/v1/models?available=true']);
+    });
+
+    it('says that the app is not running, also when another program uses its port', async () => {
+      const notRunning = { ok: false, reason: 'unreachable', error: 'FreeLLMAPI is not running on this computer. Start it and try again.' };
+      programs({});
+      expect(await checkKeyAndModels(key, signals)).toMatchObject(notRunning);
+      programs({ 3001: () => new Response('<!doctype html><title>My website</title>', { headers: { 'content-type': 'text/html' } }) });
+      expect(await checkKeyAndModels(key, signals)).toMatchObject(notRunning);
+    });
+
+    it('believes the app when it refuses the key or has no free key itself', async () => {
+      const { asked } = programs({ 31415: () => Response.json({ error: { message: 'Invalid API key' } }, { status: 401 }), 3001: running });
+      expect(await checkKeyAndModels(key, signals)).toMatchObject({ ok: false, reason: 'key' });
+      expect(asked()).toHaveLength(1);
+      programs({ 31415: () => Response.json(app()) });
+      expect(await checkKeyAndModels(key, signals)).toMatchObject({ ok: false, error: expect.stringContaining('add a key on its Keys page') });
+    });
   });
 
   it('sends the key of an unknown service nowhere before the service refused a wrong key', async () => {

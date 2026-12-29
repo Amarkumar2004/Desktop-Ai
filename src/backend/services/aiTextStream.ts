@@ -19,6 +19,8 @@ export interface AiTextRequest {
   prompt: string;
   /** What was said before, oldest first. */
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** A picture that belongs to the prompt, as base64. */
+  image?: { type: string; data: string };
   /** Ask for JSON where the provider has a switch for it. */
   json?: boolean;
   temperature?: number;
@@ -73,17 +75,40 @@ function takingTurns(said: Turn[]): Turn[] {
   return turns;
 }
 
+/** A program that is running for free may take its time, as long as it goes on writing. */
+const LOCAL_TOTAL_MS = 900_000;
+const CONTEXT_SIZES = [8_192, 16_384, 32_768];
+
+/**
+ * How much text Ollama has to keep in mind. By default that is so little that it silently forgets the
+ * beginning of a long request. A larger size costs memory, so it grows only when it is needed.
+ */
+export function contextFor(request: Pick<AiTextRequest, 'system' | 'prompt' | 'history' | 'maxTokens'>): number {
+  const text = [request.system ?? '', request.prompt, ...(request.history ?? []).map(({ content }) => content)].join('');
+  // Hindi and other scripts take about one token for each letter, English one for three or four.
+  const foreign = (text.match(/[^\x00-\x7f]/g) ?? []).length;
+  const needed = foreign * 1.2 + (text.length - foreign) / 3.3 + (request.maxTokens ?? 4_096);
+  return CONTEXT_SIZES.find((size) => size >= needed) ?? CONTEXT_SIZES.at(-1)!;
+}
+
 function buildRequest(provider: AiTextProvider, request: AiTextRequest, plain: boolean): { url: string; headers: Record<string, string>; body: unknown } {
   const temperature = plain ? undefined : request.temperature;
   const dialect = aiProvider(provider.id)?.dialect;
   const turns = takingTurns([...(request.history ?? []), { role: 'user', content: request.prompt }]);
+  const { image } = request;
+  /** The turns, the last one in the form that the service wants for a text with a picture. */
+  const withPicture = (form: (text: string, picture: NonNullable<AiTextRequest['image']>) => unknown[]) =>
+    turns.map((turn, index) => image && index === turns.length - 1 ? { ...turn, content: form(turn.content, image) } : turn);
   if (dialect === 'gemini') {
     const models = provider.id === 'vertex_ai' ? provider.baseUrl : `${provider.baseUrl}/models`;
     return {
       url: `${models}/${encodeURIComponent(request.model.replace(/^models\//, ''))}:streamGenerateContent?alt=sse`,
       headers: { 'x-goog-api-key': provider.apiKey },
       body: {
-        contents: turns.map(({ role, content }) => ({ role: role === 'assistant' ? 'model' : 'user', parts: [{ text: content }] })),
+        contents: turns.map(({ role, content }, index) => ({
+          role: role === 'assistant' ? 'model' : 'user',
+          parts: [...(image && index === turns.length - 1 ? [{ inlineData: { mimeType: image.type, data: image.data } }] : []), { text: content }],
+        })),
         ...(request.system ? { systemInstruction: { parts: [{ text: request.system }] } } : {}),
         generationConfig: {
           ...(temperature === undefined ? {} : { temperature }),
@@ -105,7 +130,32 @@ function buildRequest(provider: AiTextProvider, request: AiTextRequest, plain: b
         stream: true,
         ...(temperature === undefined ? {} : { temperature }),
         ...(request.system ? { system: request.system } : {}),
-        messages: turns,
+        messages: withPicture((text, { type, data }) => [
+          { type: 'image', source: { type: 'base64', media_type: type, data } },
+          { type: 'text', text },
+        ]),
+      },
+    };
+  }
+  if (provider.id === 'ollama') {
+    // Its own address, because the one that is like OpenAI's cannot set the size and lets some models think for minutes.
+    return {
+      url: `${provider.baseUrl.replace(/\/v1\/?$/, '')}/api/chat`,
+      headers: {},
+      body: {
+        model: request.model,
+        stream: true,
+        think: false,
+        ...(request.json && !plain ? { format: 'json' } : {}),
+        options: {
+          num_ctx: contextFor(request),
+          ...(temperature === undefined ? {} : { temperature }),
+          ...(request.maxTokens ? { num_predict: request.maxTokens } : {}),
+        },
+        messages: [
+          ...(request.system ? [{ role: 'system', content: request.system }] : []),
+          ...turns.map((turn, index) => image && index === turns.length - 1 ? { ...turn, images: [image.data] } : turn),
+        ],
       },
     };
   }
@@ -120,7 +170,10 @@ function buildRequest(provider: AiTextProvider, request: AiTextRequest, plain: b
       ...(request.json && !plain && JSON_SWITCH.has(provider.id) ? { response_format: { type: 'json_object' } } : {}),
       messages: [
         ...(request.system ? [{ role: 'system', content: request.system }] : []),
-        ...turns,
+        ...withPicture((text, { type, data }) => [
+          { type: 'text', text },
+          { type: 'image_url', image_url: { url: `data:${type};base64,${data}` } },
+        ]),
       ],
     },
   };
@@ -128,7 +181,7 @@ function buildRequest(provider: AiTextProvider, request: AiTextRequest, plain: b
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- provider payloads are checked field by field */
 function readChunk(providerId: string, payload: any): Chunk {
-  if (payload?.error) return { error: String(payload.error.message || payload.error.type || 'The provider reported an error.') };
+  if (payload?.error) return { error: String(payload.error.message || payload.error.type || (typeof payload.error === 'string' && payload.error) || 'The provider reported an error.') };
   const dialect = aiProvider(providerId)?.dialect;
   if (dialect === 'gemini') {
     const candidate = payload?.candidates?.[0];
@@ -144,6 +197,7 @@ function readChunk(providerId: string, payload: any): Chunk {
     if (Array.isArray(payload?.content)) return { text: payload.content.map((part: any) => part?.text ?? '').join(''), truncated: payload.stop_reason === 'max_tokens' };
     return {};
   }
+  if (payload?.message && !payload.choices) return { text: typeof payload.message.content === 'string' ? payload.message.content : '', truncated: payload.done_reason === 'length' };
   const choice = payload?.choices?.[0];
   const text = choice?.delta?.content ?? choice?.message?.content;
   return { text: typeof text === 'string' ? text : '', truncated: choice?.finish_reason === 'length' };
@@ -188,7 +242,8 @@ export async function streamAiText(provider: AiTextProvider, request: AiTextRequ
   const cancel = () => controller.abort();
   if (request.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   request.signal?.addEventListener('abort', cancel, { once: true });
-  const total = setTimeout(() => { expired = 'took too long to finish'; controller.abort(); }, request.totalMs ?? 240_000);
+  const totalMs = Math.max(request.totalMs ?? 240_000, provider.id === 'ollama' && !request.hurry ? LOCAL_TOTAL_MS : 0);
+  const total = setTimeout(() => { expired = 'took too long to finish'; controller.abort(); }, totalMs);
   const first = Math.max(request.hurry ? 0 : SLOW_START[provider.id] ?? 0, request.firstTextMs ?? 45_000);
   const settingsKey = `${provider.id}:${request.model}`;
 
@@ -241,8 +296,8 @@ export async function streamAiText(provider: AiTextProvider, request: AiTextRequ
       let buffer = '';
       const readLine = (line: string) => {
         const data = line.trim();
-        if (!data.startsWith('data:')) return;
-        const value = data.slice(5).trim();
+        // Ollama sends plain JSON, one object in each line.
+        const value = data.startsWith('{') ? data : data.startsWith('data:') ? data.slice(5).trim() : '';
         if (!value || value === '[DONE]') return;
         let payload: unknown;
         try { payload = JSON.parse(value); } catch { return; }

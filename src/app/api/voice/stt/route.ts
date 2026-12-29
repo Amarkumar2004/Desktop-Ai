@@ -10,7 +10,7 @@ export const runtime = 'nodejs';
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
 const key = z.string().trim().max(400).optional();
-const ownKeys = z.object({ google_gemini: key, groq: key, openai: key });
+const ownKeys = z.object({ google_gemini: key, groq: key, openai: key, freellmapi: key, freellmapiAddress: z.string().trim().max(500).optional() });
 
 const serverKey = (...names: string[]) => names.map((name) => process.env[name]?.trim() ?? '').find((value) => value.length > 5);
 
@@ -23,6 +23,7 @@ function hearingKeys(sent: FormDataEntryValue | null): HearingKeys {
     // Unreadable keys count as no keys.
   }
   return {
+    ...own,
     google_gemini: own.google_gemini || serverKey('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
     groq: own.groq || serverKey('GROQ_API_KEY'),
     openai: own.openai || serverKey('OPENAI_API_KEY'),
@@ -30,8 +31,8 @@ function hearingKeys(sent: FormDataEntryValue | null): HearingKeys {
 }
 
 /**
- * POST /api/voice/stt: writes down what was said in a recording. Online the user's own Gemini, Groq
- * or OpenAI key is used. Offline, or when none of them answers, a Whisper program on this computer.
+ * POST /api/voice/stt: writes down what was said in a recording. Online the user's own Gemini, Groq,
+ * FreeLLMAPI or OpenAI key is used. Offline, or when none of them answers, a Whisper program on this computer.
  */
 export async function POST(req: NextRequest) {
   const denied = await authorizeVoiceRequest(req);
@@ -133,9 +134,11 @@ export async function POST(req: NextRequest) {
           ? 'Local Whisper did not respond. Check that the offline speech engine is running and try again.'
           : localWhisperResponded
             ? undefined
-            : Object.values(keys).some(Boolean)
+            : keys.google_gemini || keys.groq || keys.openai
               ? 'The speech service did not answer. Try again in a minute.'
-              : 'SUSI needs a key to understand speech. Add a Google Gemini or Groq key in AI Providers. Both are free.',
+              : keys.freellmapi
+                ? 'FreeLLMAPI could not write down what you said. Open the app, and add a free Groq key in it if there is none.'
+                : 'SUSI needs a key to understand speech. Add a FreeLLMAPI, Google Gemini or Groq key in AI Providers. All of them are free.',
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'STT processing failed';

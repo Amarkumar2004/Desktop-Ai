@@ -136,11 +136,24 @@ export function getStoredProviderConnections(): ProviderConnectionMetadata[] {
   return providerAccount?.connections ?? [];
 }
 
+const voiceConnection = (provider: AiProviderId) => getStoredProviderConnections().find((connection) =>
+  connection.provider === provider && connection.status === 'connected' && connection.capabilities.voice && connection.rawKey);
+
 /** The user's own key for a service, if it may be used for the voice. */
-export function ownVoiceKey(provider: AiProviderId): string | undefined {
-  return getStoredProviderConnections().find((connection) =>
-    connection.provider === provider && connection.status === 'connected' && connection.capabilities.voice && connection.rawKey)?.rawKey;
+export const ownVoiceKey = (provider: AiProviderId): string | undefined => voiceConnection(provider)?.rawKey;
+
+/** The services that understand a recording, and those with a natural voice. */
+export const HEARING_SERVICES: AiProviderId[] = ['google_gemini', 'groq', 'freellmapi', 'openai'];
+export const SPEAKING_SERVICES: AiProviderId[] = ['google_gemini', 'freellmapi'];
+
+/** The key of the user's FreeLLMAPI and where that runs. It can also hear and speak. */
+export function ownFreeLlm(): { freellmapi?: string; freellmapiAddress?: string } {
+  const connection = voiceConnection('freellmapi');
+  return connection ? { freellmapi: connection.rawKey, freellmapiAddress: connection.baseUrl } : {};
 }
+
+/** Whose keys and notes are in use, or null when nobody is signed in. */
+export const providerOwner = (): string | null => providerAccount?.id ?? null;
 
 export function hydrateSecureCredentials(): Promise<ProviderConnectionMetadata[]> {
   const account = providerAccount;

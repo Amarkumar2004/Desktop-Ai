@@ -1,96 +1,60 @@
 import * as Phaser from "phaser";
 import { arrangePlates } from "../entities/AgentPlate";
 import { Player } from "../entities/Player";
-import { resetWanderClock } from "../entities/Worker";
-import { SPRITE_KEY, SPRITE_PATH, WORKER_SPRITES } from "../config/animations";
+import { resetWanderClock, type Worker } from "../entities/Worker";
 import { EMOTE_SHEET_KEY, EMOTE_SHEET_PATH, EMOTE_FRAME_SIZE } from "../config/emotes";
+import { cabinOf, depthAt, HOUSE, SEATS } from "../config/house";
 import { Pathfinder } from "../utils/Pathfinder";
-import {
-  buildSpriteFrames,
-  parseSpawns,
-  parsePOIs,
-  buildCollisionRects,
-  renderTileObjectLayer,
-  type AnimatedProp,
-} from "../utils/MapHelpers";
-import { loadHelperSheets, makeHelperLooks } from "../utils/helperLooks";
+import { dressCharacters, loadCharacters } from "../utils/characters";
+import { isInputFocused } from "../utils/isInputFocused";
+import { leaderOf } from "@/data/specialists";
 import { gameEvents } from "@/lib/events";
-import { createLogger } from "@/lib/logger";
-import {
-  BOSS_INTERACT_DISTANCE,
-  PF_PADDING,
-  PRESS_E_STYLE,
-  BOSS_PROMPT_OFFSET_X,
-  BOSS_PROMPT_OFFSET_Y,
-} from "@/lib/constants";
+import { PF_PADDING } from "@/lib/constants";
 
 import { CameraController } from "../systems/CameraController";
 import { WorkerManager } from "../systems/WorkerManager";
-import { InteractionManager } from "../systems/InteractionManager";
 import { DoorManager } from "../systems/DoorManager";
+import { Leaders } from "../systems/Leaders";
+import { Places } from "../systems/Places";
 import { TeamDirector } from "../systems/TeamDirector";
 import { initSceneEventBridge } from "../systems/SceneEventBridge";
 
-const log = createLogger("OfficeScene");
+const GROUND = "house";
+const THINGS = "house-things";
+/** The only thing in the house that moves. */
+const CAULDRON = "cauldron";
 
-function isInputFocused(): boolean {
-  const el = document.activeElement;
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || (el as HTMLElement).isContentEditable;
-}
-
+/** The house of the team: their office, a coffee shop, a library, a test lab and a cabin for each department. */
 export class OfficeScene extends Phaser.Scene {
   private player!: Player;
-  private terminalZone: { x: number; y: number } | null = null;
-  private promptText: Phaser.GameObjects.Text | null = null;
-  private eKey!: Phaser.Input.Keyboard.Key;
-  private terminalOpen = false;
+  private managerOpen = false;
 
   /** sessionKey -> seatId: when a character executes a task, that session binds to the character */
   private sessionBindings = new Map<string, string>();
 
   private cameraController!: CameraController;
   private workerManager!: WorkerManager;
-  private interactionManager!: InteractionManager;
+  private leaders!: Leaders;
   private doorManager!: DoorManager;
   private teamDirector!: TeamDirector;
   private cleanupEventBridge: (() => void) | null = null;
+  private stopListening: Array<() => void> = [];
 
   constructor() {
     super({ key: "OfficeScene" });
   }
 
   preload() {
-    this.load.tilemapTiledJSON("office", "/maps/office2.json");
-
-    this.load.once("filecomplete-tilemapJSON-office", () => {
-      const cached = this.cache.tilemap.get("office");
-      if (!cached?.data?.tilesets) return;
-      for (const ts of cached.data.tilesets) {
-        const basename = (ts.image as string).split("/").pop()!;
-        this.load.image(ts.name, `/tilesets/${basename}`);
-      }
-    });
-
-    this.load.image(SPRITE_KEY, SPRITE_PATH);
-
-    for (const ws of WORKER_SPRITES) {
-      this.load.image(ws.key, ws.path);
-    }
-    loadHelperSheets(this);
+    this.load.image(GROUND, `/maps/house.png?v=${HOUSE.version}`);
+    this.load.image(THINGS, `/maps/house-things.png?v=${HOUSE.version}`);
+    loadCharacters(this);
 
     this.load.spritesheet(EMOTE_SHEET_KEY, EMOTE_SHEET_PATH, {
       frameWidth: EMOTE_FRAME_SIZE,
       frameHeight: EMOTE_FRAME_SIZE,
     });
 
-    this.load.spritesheet("boss-arrow", "/sprites/arrow_down_48x48.png", {
-      frameWidth: 48,
-      frameHeight: 48,
-    });
-
-    this.load.spritesheet("anim-cauldron", "/sprites/animated_witch_cauldron_48x48.png", {
+    this.load.spritesheet(CAULDRON, "/sprites/animated_witch_cauldron_48x48.png", {
       frameWidth: 96,
       frameHeight: 96,
     });
@@ -102,198 +66,124 @@ export class OfficeScene extends Phaser.Scene {
   }
 
   create() {
-    buildSpriteFrames(this, SPRITE_KEY);
-    for (const ws of WORKER_SPRITES) {
-      buildSpriteFrames(this, ws.key);
-    }
-    makeHelperLooks(this);
+    dressCharacters(this, HOUSE.cabins.map(({ section }) => leaderOf(section).id));
+    this.furnish();
 
-    const map = this.make.tilemap({ key: "office" });
-
-    const allTilesets: Phaser.Tilemaps.Tileset[] = [];
-    for (const ts of map.tilesets) {
-      const added = map.addTilesetImage(ts.name, ts.name);
-      if (added) allTilesets.push(added);
-    }
-    if (allTilesets.length === 0) {
-      log.error("No tilesets loaded");
-      return;
-    }
-
-    map.createLayer("floor", allTilesets);
-    map.createLayer("walls", allTilesets);
-    map.createLayer("ground", allTilesets);
-    map.createLayer("furniture", allTilesets);
-    map.createLayer("objects", allTilesets);
-
-    const animatedProps: AnimatedProp[] = [
-      {
-        tilesetName: "11_Halloween_48x48",
-        anchorLocalId: 130,
-        skipLocalIds: new Set([130, 131, 146, 147]),
-        spriteKey: "anim-cauldron",
-        frameWidth: 96,
-        frameHeight: 96,
-        endFrame: 11,
-        frameRate: 8,
-      },
-    ];
-    renderTileObjectLayer(this, map, "props", allTilesets, 5, animatedProps);
-    renderTileObjectLayer(this, map, "props-over", allTilesets, 11);
-
-    const overheadLayer = map.createLayer("overhead", allTilesets);
-    if (overheadLayer) overheadLayer.setDepth(10);
-
-    const collisionGroup = this.physics.add.staticGroup();
-    const collisionRects = buildCollisionRects(map, collisionGroup);
-
+    const { boss, width, height, blocks } = HOUSE;
     const pathfinder = new Pathfinder(
-      map.widthInPixels,
-      map.heightInPixels,
-      collisionRects,
+      width,
+      height,
+      blocks.map(([x, y, wide, high]) => ({ x, y, width: wide, height: high })),
       PF_PADDING,
     );
 
-    const { bossSpawn, workerSpawns } = parseSpawns(map);
-    const pois = parsePOIs(map);
-
-    this.player = new Player(this, bossSpawn.x, bossSpawn.y, bossSpawn.facing);
-    this.physics.add.collider(this.player.sprite, collisionGroup);
-
-    this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
+    this.player = new Player(this, boss.x, boss.y, boss.facing);
+    this.physics.world.setBounds(0, 0, width, height);
     this.player.sprite.setCollideWorldBounds(true);
+    const walls = this.physics.add.staticGroup();
+    for (const [x, y, wide, high] of blocks) walls.add(this.add.zone(x + wide / 2, y + high / 2, wide, high));
+    this.physics.add.collider(this.player.sprite, walls);
 
     this.input.keyboard?.disableGlobalCapture();
 
     // ── Systems ───────────────────────────────────────────
-    this.cameraController = new CameraController(
-      this,
-      this.player.sprite,
-      map.widthInPixels,
-      map.heightInPixels,
-    );
+    this.cameraController = new CameraController(this, this.player.sprite, HOUSE.view);
     this.cameraController.init();
 
-    this.workerManager = new WorkerManager(this, workerSpawns, pois, pathfinder);
+    resetWanderClock();
+    const places = new Places(HOUSE.places);
+    this.workerManager = new WorkerManager(this, SEATS, places, pathfinder);
+    this.leaders = new Leaders(this, places, pathfinder);
+    const people = (): Worker[] => [...this.workerManager.workers, ...this.leaders.workers];
 
-    this.interactionManager = new InteractionManager(
-      this,
-      this.player,
-      this.workerManager,
-      this.cameraController,
-    );
-    this.interactionManager.initInteractionUI();
-
-    this.doorManager = new DoorManager(this, this.player, () => this.workerManager.workers);
+    this.doorManager = new DoorManager(this, this.player, people);
     this.doorManager.initDoors();
 
-    this.teamDirector = new TeamDirector(this, this.workerManager, pois, pathfinder, (point) =>
+    this.teamDirector = new TeamDirector(this, this.workerManager, this.leaders, (point) =>
       this.cameraController.showPoint(point),
     );
 
-    resetWanderClock();
-    this.initBossSeat(bossSpawn);
-
     this.cleanupEventBridge = initSceneEventBridge(
       this.workerManager,
-      this.interactionManager,
       this.teamDirector,
       this.sessionBindings,
       (open) => {
-        this.terminalOpen = open;
+        this.managerOpen = open;
       },
     );
+    this.listen();
+    gameEvents.emit("seats-discovered", SEATS);
 
-    gameEvents.emit("seats-discovered", workerSpawns);
-
-    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.arrangePlates);
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.arrange);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.cleanup());
     this.events.once(Phaser.Scenes.Events.DESTROY, () => this.cleanup());
+    this.events.once(Phaser.Scenes.Events.CREATE, () => gameEvents.emit("town-ready"));
   }
 
-  // ── Boss seat ──────────────────────────────────────────
+  /** The floor and the walls are one picture. What people can stand behind has a depth of its own. */
+  private furnish() {
+    this.add.image(0, 0, GROUND).setOrigin(0).setDepth(0);
+    const texture = this.textures.get(THINGS);
+    for (const [name, [x, y, width, height]] of Object.entries(HOUSE.frames)) texture.add(name, 0, x, y, width, height);
+    if (!this.anims.exists(CAULDRON)) {
+      const frames = this.anims.generateFrameNumbers(CAULDRON, { start: 0, end: 11 });
+      this.anims.create({ key: CAULDRON, frames, frameRate: 8, repeat: -1 });
+    }
+    for (const [name, x, y, base] of HOUSE.things) {
+      const thing =
+        name === CAULDRON ? this.add.sprite(x, y, CAULDRON).play(CAULDRON) : this.add.image(x, y, THINGS, name);
+      thing.setOrigin(0).setDepth(depthAt(base));
+    }
+  }
 
-  private initBossSeat(bossSpawn: { x: number; y: number }) {
-    this.terminalZone = { x: bossSpawn.x, y: bossSpawn.y };
+  private listen() {
+    this.stopListening = [
+      gameEvents.on("show-department", (section) => this.showDepartment(section)),
+      gameEvents.on("zoom-town", (direction) => this.cameraController.zoomBy(direction)),
+    ];
+  }
 
-    this.promptText = this.add
-      .text(
-        bossSpawn.x + BOSS_PROMPT_OFFSET_X,
-        bossSpawn.y - BOSS_PROMPT_OFFSET_Y,
-        "Press E",
-        PRESS_E_STYLE as Phaser.Types.GameObjects.Text.TextStyle,
-      )
-      .setResolution(window.devicePixelRatio * 2)
-      .setOrigin(0, 0)
-      .setDepth(20)
-      .setVisible(false);
-    this.promptText.texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
-
-    const kb = this.input.keyboard;
-    if (!kb) return;
-    this.eKey = kb.addKey(Phaser.Input.Keyboard.KeyCodes.E, false);
+  private showDepartment(section: Parameters<typeof cabinOf>[0] | null) {
+    const cabin = section && cabinOf(section);
+    if (cabin) this.cameraController.showArea(cabin);
+    else this.cameraController.showHouse();
   }
 
   // ── Cleanup ────────────────────────────────────────────
 
   private cleanup() {
-    this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.arrangePlates);
+    this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.arrange);
     this.cleanupEventBridge?.();
     this.cleanupEventBridge = null;
+    for (const stop of this.stopListening) stop();
+    this.stopListening = [];
 
     this.teamDirector?.destroy();
+    this.leaders?.destroy();
     this.workerManager?.destroyAll();
-    this.interactionManager?.destroy();
+    this.player?.destroy();
   }
 
   // ── Update ─────────────────────────────────────────────
 
-  private readonly arrangePlates = () => arrangePlates(this);
+  private readonly arrange = () => {
+    this.leaders.arrangeSigns();
+    this.player.updatePlate();
+    arrangePlates(this);
+  };
 
   update() {
-    this.teamDirector.updateHelpers();
-    if (this.interactionManager.interactionMenu.visible) {
-      this.interactionManager.interactionMenu.update();
-      this.workerManager.updateAll();
-      return;
-    }
-
-    if (this.terminalOpen || isInputFocused()) {
-      this.workerManager.updateAll();
-      this.doorManager.updateDoors();
+    this.workerManager.updateAll();
+    this.leaders.update();
+    this.doorManager.updateDoors();
+    if (this.managerOpen || isInputFocused()) {
+      this.player.stand();
       return;
     }
 
     this.player.update();
     if (!this.cameraController.cameraFollowing && this.player.isMoving()) {
       this.cameraController.resumeCameraFollow();
-    }
-    this.workerManager.updateAll();
-    this.doorManager.updateDoors();
-
-    // Worker proximity + E-key interaction
-    if (this.interactionManager.updateProximity(this.eKey)) {
-      return;
-    }
-
-    // Boss terminal interaction (only when no worker is nearby)
-    if (!this.interactionManager.nearestWorker && this.terminalZone && this.promptText) {
-      const dist = Phaser.Math.Distance.Between(
-        this.player.sprite.x,
-        this.player.sprite.y,
-        this.terminalZone.x,
-        this.terminalZone.y,
-      );
-      const near = dist < BOSS_INTERACT_DISTANCE;
-      this.promptText.setVisible(near);
-
-      if (near && Phaser.Input.Keyboard.JustDown(this.eKey)) {
-        this.terminalOpen = true;
-        this.promptText.setVisible(false);
-        gameEvents.emit("open-terminal");
-      }
-    } else if (this.promptText) {
-      this.promptText.setVisible(false);
     }
   }
 }

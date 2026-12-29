@@ -1,5 +1,7 @@
 import * as Phaser from "phaser";
-import { SPRITE_KEY, MOVE_SPEED, ALL_ANIMS, FRAME_WIDTH, FRAME_HEIGHT } from "../config/animations";
+import { SPRITE_KEY, MOVE_SPEED, ALL_ANIMS, FIRST_FRAME, FRAME_WIDTH, FRAME_HEIGHT } from "../config/animations";
+import { depthAt, FEET } from "../config/house";
+import { AgentPlate } from "./AgentPlate";
 
 type Direction = "down" | "up" | "left" | "right";
 
@@ -8,21 +10,21 @@ export class Player {
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd: Record<string, Phaser.Input.Keyboard.Key>;
   private facing: Direction;
-  private arrow: Phaser.GameObjects.Sprite | null = null;
-  private hasMovedOnce = false;
+  private readonly plate: AgentPlate;
 
   constructor(scene: Phaser.Scene, x: number, y: number, facing: Direction = "left") {
     this.facing = facing;
     this.createAnimations(scene);
 
-    this.sprite = scene.physics.add.sprite(x, y, SPRITE_KEY, 0);
-    this.sprite.setDepth(5);
+    this.sprite = scene.physics.add.sprite(x, y, SPRITE_KEY, FIRST_FRAME);
+    this.sprite.setDepth(depthAt(y + FEET));
 
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     body.setSize(FRAME_WIDTH * 0.5, FRAME_HEIGHT * 0.2);
     body.setOffset(FRAME_WIDTH * 0.25, FRAME_HEIGHT * 0.75);
 
-    this.initArrow(scene, x, y);
+    this.plate = new AgentPlate(scene);
+    this.plate.set({ name: "You", state: "you" });
 
     const kb = scene.input.keyboard;
     if (!kb) throw new Error("Keyboard plugin not available");
@@ -39,25 +41,6 @@ export class Player {
     ) as Record<string, Phaser.Input.Keyboard.Key>;
 
     this.sprite.anims.play(`idle-${this.facing}`);
-  }
-
-  private initArrow(scene: Phaser.Scene, x: number, y: number) {
-    if (!scene.textures.exists("boss-arrow")) return;
-
-    if (!scene.anims.exists("boss-arrow-bounce")) {
-      scene.anims.create({
-        key: "boss-arrow-bounce",
-        frames: scene.anims.generateFrameNumbers("boss-arrow", { start: 0, end: 5 }),
-        frameRate: 6,
-        repeat: -1,
-      });
-    }
-
-    const headY = y - FRAME_HEIGHT * 0.5;
-    this.arrow = scene.add.sprite(x, headY, "boss-arrow", 0);
-    this.arrow.setDepth(25);
-    this.arrow.setTint(0xffd700);
-    this.arrow.play("boss-arrow-bounce");
   }
 
   private createAnimations(scene: Phaser.Scene) {
@@ -77,9 +60,25 @@ export class Player {
     }
   }
 
+  /** Call it once per frame, also while the boss stands still, because the view can move. */
+  updatePlate() {
+    this.plate.moveTo(this.sprite.x, this.sprite.y + FRAME_HEIGHT / 2 + 2);
+  }
+
+  destroy() {
+    this.plate.destroy();
+  }
+
   isMoving(): boolean {
     const body = this.sprite.body as Phaser.Physics.Arcade.Body;
     return body.velocity.x !== 0 || body.velocity.y !== 0;
+  }
+
+  /** The keys belong to a window for now, so nobody walks on. */
+  stand() {
+    if (!this.isMoving()) return;
+    (this.sprite.body as Phaser.Physics.Arcade.Body).setVelocity(0, 0);
+    this.sprite.anims.play(`idle-${this.facing}`);
   }
 
   update() {
@@ -104,18 +103,9 @@ export class Player {
     }
 
     body.setVelocity(vx, vy);
+    this.sprite.setDepth(depthAt(this.sprite.y + FEET));
 
     const moving = vx !== 0 || vy !== 0;
-
-    if (!this.hasMovedOnce && moving && this.arrow) {
-      this.hasMovedOnce = true;
-      this.arrow.destroy();
-      this.arrow = null;
-    }
-
-    if (this.arrow) {
-      this.arrow.setPosition(this.sprite.x, this.sprite.y - FRAME_HEIGHT * 0.5);
-    }
 
     if (moving) {
       // Prefer horizontal when diagonal

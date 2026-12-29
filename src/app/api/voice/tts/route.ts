@@ -19,6 +19,8 @@ const wish = z.object({
   voiceId: z.string().trim().regex(/^\w{6,64}$/).optional(),
   /** The user's own Gemini key. Without it the key of this installation is used, if there is one. */
   apiKey: z.string().trim().max(400).optional(),
+  freellmapi: z.string().trim().max(400).optional(),
+  freellmapiAddress: z.string().trim().max(500).optional(),
 });
 
 const keyFrom = (...names: string[]) => names.map((name) => process.env[name]?.trim() ?? '').find((key) => key.length > 5 && !PLACEHOLDER.test(key));
@@ -32,11 +34,12 @@ export async function POST(req: NextRequest) {
   const parsed = wish.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: 'A text with at most 5,000 characters is required' }, { status: 400 });
 
-  const { text, voice, voiceId, apiKey } = parsed.data;
+  const { text, voice, voiceId, apiKey, freellmapi, freellmapiAddress } = parsed.data;
   const speech = await makeSpeech({
     text,
     voice: isLiveVoice(voice) ? voice : DEFAULT_LIVE_VOICE,
     geminiKey: apiKey || keyFrom('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
+    freeLlm: freellmapi ? { key: freellmapi, address: freellmapiAddress } : undefined,
     elevenLabsKey: keyFrom('ELEVENLABS_API_KEY'),
     elevenLabsVoices: [...new Set([voiceId ?? process.env.ELEVENLABS_VOICE_ID?.trim(), FREE_VOICE].filter((id): id is string => !!id))],
   }, req.signal);

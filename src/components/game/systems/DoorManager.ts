@@ -1,6 +1,11 @@
 import * as Phaser from "phaser";
 import type { Player } from "../entities/Player";
 import type { Worker } from "../entities/Worker";
+import { HOUSE } from "../config/house";
+
+const FRAME = { width: 48, height: 144 };
+/** A door opens when somebody is as near as this. */
+const NEAR = 66;
 
 interface DoorEntry {
   sprite: Phaser.GameObjects.Sprite;
@@ -13,20 +18,15 @@ export class DoorManager {
   private scene: Phaser.Scene;
   private player: Player;
   private doors: DoorEntry[] = [];
-  private getWorkers: () => Worker[];
+  private getPeople: () => Worker[];
 
-  constructor(scene: Phaser.Scene, player: Player, getWorkers: () => Worker[]) {
+  constructor(scene: Phaser.Scene, player: Player, getPeople: () => Worker[]) {
     this.scene = scene;
     this.player = player;
-    this.getWorkers = getWorkers;
+    this.getPeople = getPeople;
   }
 
   initDoors() {
-    const doorPositions = [
-      { x: 528, y: 528 },
-      { x: 960, y: 528 },
-    ];
-
     if (!this.scene.anims.exists("door-open")) {
       this.scene.anims.create({
         key: "door-open",
@@ -42,35 +42,20 @@ export class DoorManager {
       });
     }
 
-    for (const pos of doorPositions) {
+    for (const [x, bottom] of HOUSE.doors) {
       const sprite = this.scene.add
-        .sprite(pos.x, pos.y, "anim-door", 0)
+        .sprite(x, bottom - FRAME.height, "anim-door", 0)
         .setOrigin(0, 0)
         .setDepth(4);
-      this.doors.push({ sprite, x: pos.x + 24, y: pos.y + 48, open: false });
+      // The middle of somebody who stands in the door.
+      this.doors.push({ sprite, x: x + FRAME.width / 2, y: bottom - 96, open: false });
     }
   }
 
   updateDoors() {
-    const threshold = 60;
-    const workers = this.getWorkers();
+    const people = [this.player, ...this.getPeople()];
     for (const door of this.doors) {
-      let near = false;
-      const dx = this.player.sprite.x - door.x;
-      const dy = this.player.sprite.y - door.y;
-      if (dx * dx + dy * dy < threshold * threshold) {
-        near = true;
-      }
-      if (!near) {
-        for (const w of workers) {
-          const wx = w.sprite.x - door.x;
-          const wy = w.sprite.y - door.y;
-          if (wx * wx + wy * wy < threshold * threshold) {
-            near = true;
-            break;
-          }
-        }
-      }
+      const near = people.some(({ sprite }) => Math.hypot(sprite.x - door.x, sprite.y - door.y) < NEAR);
       if (near && !door.open) {
         door.open = true;
         door.sprite.play("door-open");

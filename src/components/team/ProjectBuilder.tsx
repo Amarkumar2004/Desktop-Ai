@@ -1,16 +1,19 @@
 'use client';
 
-import React, { useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Hammer, Key, Loader2, Sparkles } from 'lucide-react';
+import { SPECIALISTS } from '@/data/specialists';
 import { startTeamTask, useTeam } from '@/lib/agentTeam/client';
-import { isFinished, TEAM_AGENTS, type TeamAgentId, type TeamRunSummary } from '@/lib/agentTeam/types';
+import { isFinished, TEAM_AGENTS, type CrewSize, type TeamAgentId, type TeamRunSummary } from '@/lib/agentTeam/types';
 import { getStoredSelectedModel, getUnifiedModelsList, saveStoredSelectedModel } from '@/lib/ai/providerVault';
 import { useToast } from '@/lib/toast/ToastContext';
 import { AGENT_LOOK, currentWork, ProgressBar, StatusPill, TeamAvatar } from './look';
 import TeamRunView from './TeamRunView';
 
 const MAX_PROMPT = 24_000;
+/** A project that began a moment ago is what the user wants to see now. */
+const hasJustBegun = (run: TeamRunSummary) => Date.now() - Date.parse(run.createdAt) < 10_000;
 const EXAMPLES = [
   { label: 'Home bakery website', prompt: 'A website for a home bakery that sells custom cakes. Show the cakes with prices, let a visitor put together a cake (size, flavour, message), and send the order as a WhatsApp message. It should feel warm and home made, and work well on a phone.' },
   { label: 'Habit tracker', prompt: 'A habit tracker that works without an account. Add a habit, tick it off for today, see the current streak and the last 30 days, and keep everything after the browser is closed.' },
@@ -46,28 +49,38 @@ export function ModelPicker() {
 }
 
 const STEPS: Array<{ agent: TeamAgentId; title: string; text: string }> = [
-  { agent: 'SPY', title: 'Research', text: 'Three helpers open different websites at the same time and note what works and what people miss.' },
-  { agent: 'EURO', title: 'Analysis', text: 'Three helpers each plan a different design. EURO scores them and picks the best one.' },
-  { agent: 'LEX', title: 'Development', text: 'Writes every file of the project, one after the other, and checks the code.' },
-  { agent: 'SUSI', title: 'Plan and test', text: 'Turns your request into requirements, then uses the result like a visitor. What fails goes back to LEX.' },
+  { agent: 'SUSI', title: 'Plan', text: 'Turns your request into clear goals and calls the specialists who know the subject.' },
+  { agent: 'SPY', title: 'Research', text: 'Up to 5 specialists open different websites at the same time and note what works and what people miss.' },
+  { agent: 'EURO', title: 'Compare', text: '3 specialists each plan a different version. EURO scores them and picks the best one.' },
+  { agent: 'LEX', title: 'Build', text: 'Specialists say what must not be missing. Then the files are written, one after the other.' },
+  { agent: 'SUSI', title: 'Test', text: 'SUSI uses the result like a visitor while specialists read the code. What fails goes back to LEX.' },
 ];
+
+const CREWS: Record<'auto' | CrewSize, { label: string; text: string }> = {
+  auto: { label: 'Automatic', text: 'Large when FreeLLMAPI or two free AI services are connected, otherwise small.' },
+  small: { label: 'Small, 9 specialists', text: 'About 15 AI answers for a project. Good when your AI key allows only a few a day.' },
+  large: { label: 'Large, 18 specialists', text: 'About 25 AI answers for a project. More research, advice for the developer, and a check of the finished code.' },
+};
 
 function HowItWorks() {
   return (
-    <section aria-label="How the team works" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {STEPS.map(({ agent, title, text }, index) => (
-        <div key={agent} className={`rounded-2xl border p-4 ${AGENT_LOOK[agent].border} ${AGENT_LOOK[agent].soft}`}>
-          <div className="flex items-center gap-2.5">
-            <TeamAvatar id={agent} size="sm" />
-            <div>
-              <h3 className="text-xs font-bold text-stone-900">{agent}</h3>
-              <p className="text-[11px] text-stone-600">{title}</p>
+    <section aria-label="How a project is divided" className="space-y-3">
+      <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {STEPS.map(({ agent, title, text }, index) => (
+          <li key={title} className={`rounded-2xl border p-4 ${AGENT_LOOK[agent].border} ${AGENT_LOOK[agent].soft}`}>
+            <div className="flex items-center gap-2.5">
+              <TeamAvatar id={agent} size="sm" />
+              <div>
+                <h3 className="text-xs font-bold text-stone-900">{index + 1}. {title}</h3>
+                <p className={`text-[11px] font-semibold ${AGENT_LOOK[agent].text}`}>{agent}</p>
+              </div>
+              {index < STEPS.length - 1 && <ArrowRight className="ml-auto h-4 w-4 text-stone-400" aria-hidden />}
             </div>
-            {index < STEPS.length - 1 && <ArrowRight className="ml-auto h-4 w-4 text-stone-400" aria-hidden />}
-          </div>
-          <p className="mt-2.5 text-xs leading-snug text-stone-700">{text}</p>
-        </div>
-      ))}
+            <p className="mt-2.5 text-xs leading-snug text-stone-700">{text}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="text-xs text-stone-600">Each step is divided into small parts with one person for each. The Workflow tab of a project shows them all live. <Link href="/?tab=agents#specialists" className="font-semibold text-stone-900 underline decoration-stone-300 underline-offset-2 hover:decoration-amber-600">See all {SPECIALISTS.length} specialists</Link></p>
     </section>
   );
 }
@@ -88,12 +101,13 @@ function ProjectCard({ run, selected, onSelect }: { run: TeamRunSummary; selecte
   );
 }
 
-/** Paste a request, and the four agents build the whole project from it. */
+/** Paste a request, and the team builds the whole project from it. */
 export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
   const { runs, ready, locked, problem } = useTeam();
   const { error: showError } = useToast();
   const [prompt, setPrompt] = useState(draft);
   const [chooseDesign, setChooseDesign] = useState(false);
+  const [crew, setCrew] = useState<keyof typeof CREWS>('auto');
   const [starting, setStarting] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -102,15 +116,21 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
   const projects = runs.filter((run) => run.assignedAgent === 'SUSI' || run.assignedAgent === 'LEX');
   const selected = (projects.find((run) => run.taskId === picked) ?? projects.find((run) => !isFinished(run.status)) ?? projects[0])?.taskId ?? null;
 
+  // The form is long, so the page goes on to the project. It may also have been asked for by voice.
+  const begun = projects.find((run) => !isFinished(run.status));
+  useEffect(() => {
+    if (begun && hasJustBegun(begun)) result.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each project
+  }, [begun?.taskId]);
+
   const start = async (event?: React.FormEvent) => {
     event?.preventDefault();
     if (starting || !prompt.trim()) return;
     setStarting(true);
     try {
-      const run = await startTeamTask({ prompt, chooseDesign });
+      const run = await startTeamTask({ prompt, chooseDesign, ...(crew === 'auto' ? {} : { crew }) });
       setPicked(run.taskId);
       setPrompt('');
-      result.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) {
       showError('The project could not be started', error instanceof Error ? error.message : 'Try again.');
     } finally {
@@ -122,7 +142,7 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
     <div className="space-y-5">
       <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
         <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900"><Hammer className="h-4 w-4 text-amber-600" /> What should the team build?</h2>
-        <p className="mt-1 text-xs text-stone-600">Write or paste your request, in any language. The four agents do the research, compare designs, write the whole project and test it.</p>
+        <p className="mt-1 text-xs text-stone-600">Write or paste your request, in any language. The four agents call the right specialists, do the research, compare designs, write the whole project and test it.</p>
         <form onSubmit={(event) => void start(event)} className="mt-3 space-y-3">
           <textarea ref={field} value={prompt} rows={5} maxLength={MAX_PROMPT} aria-label="Your request" onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void start(event); }}
@@ -136,6 +156,12 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-stone-100 pt-3">
             <ModelPicker />
+            <label title={CREWS[crew].text} className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600">
+              Team
+              <select value={crew} onChange={(event) => setCrew(event.target.value as keyof typeof CREWS)} className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-800">
+                {Object.entries(CREWS).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
             <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700">
               <input type="checkbox" checked={chooseDesign} onChange={(event) => setChooseDesign(event.target.checked)} className="h-3.5 w-3.5 accent-amber-600" />
               Let me pick the design
@@ -144,6 +170,7 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
               {starting ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="h-4 w-4" />} {starting ? 'Starting the team' : 'Build the project'}
             </button>
           </div>
+          <p className="text-[11px] text-stone-500">{CREWS[crew].text}</p>
         </form>
       </section>
 

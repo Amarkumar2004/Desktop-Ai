@@ -1,12 +1,12 @@
 'use client';
 
-import { hydrateSecureCredentials, ownVoiceKey } from '@/lib/ai/providerVault';
+import { hydrateSecureCredentials, ownFreeLlm, ownVoiceKey } from '@/lib/ai/providerVault';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type { VoiceLang } from '@/types/realtimeVoice';
 import { encodeSpeechWav } from './encodeSpeechWav';
 
 /**
- * Has a recording written down. Online the user's own Gemini, Groq or OpenAI key does it.
+ * Has a recording written down. Online the user's own Gemini, Groq, FreeLLMAPI or OpenAI key does it.
  * Offline the recording stays on this computer. The guidance says what is missing when nothing was understood.
  */
 export async function transcribeRecording(audio: Blob, language: VoiceLang | string, offline: boolean): Promise<{ text: string; guidance?: string }> {
@@ -18,7 +18,7 @@ export async function transcribeRecording(audio: Blob, language: VoiceLang | str
   } else {
     await hydrateSecureCredentials().catch(() => []);
     form.append('keys', JSON.stringify({
-      google_gemini: ownVoiceKey('google_gemini'), groq: ownVoiceKey('groq'), openai: ownVoiceKey('openai'),
+      google_gemini: ownVoiceKey('google_gemini'), groq: ownVoiceKey('groq'), openai: ownVoiceKey('openai'), ...ownFreeLlm(),
     }));
   }
   const response = await fetchWithDesktopAuth('/api/voice/stt', { method: 'POST', body: form, signal: AbortSignal.timeout(25_000) });

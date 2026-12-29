@@ -1,17 +1,17 @@
 import type * as Phaser from "phaser";
+import { specialist, type SpecialistSection } from "@/data/specialists";
 import { AGENT_COLOUR, agentOfSeat } from "@/lib/agentTeam/townSeats";
-import type {
-  AgentRuntimeState,
-  TeamAgentId,
-  TeamHandoff,
-  TeamPlace,
+import {
+  TEAM_AGENTS,
+  type AgentRuntimeState,
+  type TeamAgentId,
+  type TeamHandoff,
+  type TeamPlace,
 } from "@/lib/agentTeam/types";
 import type { SeatState } from "@/types/game";
-import { guestPoint, helperSpots, workSpot, type Point } from "../config/workplaces";
-import { Worker, makePaper } from "../entities/Worker";
-import { helperLook } from "../utils/helperLooks";
-import type { POIDef } from "../utils/MapHelpers";
-import type { Pathfinder } from "../utils/Pathfinder";
+import { guestStands, workSpot, type Point } from "../config/house";
+import { makePaper, type Worker } from "../entities/Worker";
+import type { Leader, Leaders } from "./Leaders";
 import type { WorkerManager } from "./WorkerManager";
 
 type Stage = "free" | "wait" | "work" | "done" | "failed";
@@ -41,9 +41,11 @@ const DESK_SIGNS: Record<TeamAgentId, string[]> = {
 };
 const SIGN_EVERY_MS = 850;
 
-/** How long an agent stands beside a colleague to say what it brings. */
+/** How long somebody stands beside a colleague to say what is brought. */
 const HANDOVER_MS = 3_400;
 const HANDOVER_TEXT = 72;
+/** A colleague who is further away than this gets the paper on the desk. */
+const WITHIN_REACH = 170;
 
 interface Duty {
   worker: Worker;
@@ -55,28 +57,35 @@ interface Duty {
   workingAt: TeamPlace | null;
 }
 
-interface Helper {
-  worker: Worker;
+/** What the people of a department do for a task at this moment. */
+interface DepartmentWork {
+  /** The agent who has called them. */
   lead: TeamAgentId;
-  leaving: boolean;
+  working: Array<{ name: string; activity: string }>;
+  /** Somebody has a result that can be brought to the agent. */
+  finished: boolean;
 }
 
-/** Lets the four characters do on the map what the agents of the team really do. */
+interface LeaderDuty {
+  state: "free" | "work" | "bring";
+  lead: TeamAgentId;
+}
+
+/** Lets the characters do on the map what the agents of the team and their specialists really do. */
 export class TeamDirector {
   private seats: SeatState[] = [];
   private agents: AgentRuntimeState[] = [];
   private handoff: TeamHandoff | null = null;
   private lastHandoff = "";
   private readonly duties = new Map<TeamAgentId, Duty>();
-  private readonly helpers = new Map<string, Helper>();
+  private readonly leaderDuties = new Map<Leader, LeaderDuty>();
   private readonly signTimer: Phaser.Time.TimerEvent | null;
   private signCount = 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly workerManager: WorkerManager,
-    private readonly points: POIDef[],
-    private readonly pathfinder: Pathfinder,
+    private readonly leaders: Leaders,
     private readonly showOnMap: (point: Point) => void,
   ) {
     const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -98,16 +107,10 @@ export class TeamDirector {
     this.direct();
   }
 
-  /** Call in every frame. The helpers belong to no seat, so nobody else moves them. */
-  updateHelpers() {
-    for (const { worker } of this.helpers.values()) worker.update();
-  }
-
   destroy() {
     this.signTimer?.destroy();
-    for (const { worker } of this.helpers.values()) worker.destroy();
-    this.helpers.clear();
     this.duties.clear();
+    this.leaderDuties.clear();
   }
 
   // ── Orders ────────────────────────────────────────────
@@ -115,7 +118,7 @@ export class TeamDirector {
   private direct() {
     this.directHandoff();
     for (const agent of this.agents) this.directAgent(agent);
-    this.directHelpers();
+    this.directLeaders();
   }
 
   private directAgent(agent: AgentRuntimeState) {
@@ -124,13 +127,15 @@ export class TeamDirector {
     const { worker } = duty;
     const stage = STAGE[agent.status];
     const running = stage === "work" || stage === "wait";
-    worker.teamTask = { taskId: agent.taskId ?? null, running };
     worker.showPlate({
       name: worker.label,
       state: stage,
       colour: AGENT_COLOUR[agent.id],
-      percent: running ? agent.progress : undefined,
+      // Nothing stands above an agent whose part has not begun.
+      percent: stage === "work" || (stage === "wait" && agent.progress > 0) ? agent.progress : undefined,
       text: stage === "work" ? agent.taskSnippet : stage === "failed" ? "Stopped by a problem" : "",
+      about: stage === "wait" ? "Its part comes later" : TEAM_AGENTS[agent.id].role,
+      action: agent.id === "SUSI" && !running ? "Give a task" : "",
     });
 
     // A task that was given through the gateway brings its own moves.
@@ -157,7 +162,7 @@ export class TeamDirector {
       if (!wasFree) worker.endDuty();
       return;
     }
-    const spot = workSpot(place, this.points);
+    const spot = workSpot(place);
     worker.goToWork(spot, stage === "work", () => {
       if (stage === "work" && duty.order === order) duty.workingAt = place;
     });
@@ -185,105 +190,123 @@ export class TeamDirector {
       return;
     }
 
-    const place = this.agents.find((agent) => agent.id === handoff.to)?.place ?? "desk";
-    const desk = { x: colleague.homeX, y: colleague.homeY };
     duty.errand = handoff.id;
     duty.order = "errand";
     duty.workingAt = null;
-    worker.carry(true);
-    worker.callOn(
-      guestPoint(place, this.points, desk),
-      workSpot(place, this.points) ?? { x: desk.x, y: desk.y + 34 },
-      () => {
-        if (duty.errand !== handoff.id) return;
-        this.passPaper(worker, colleague);
-        worker.showBubble(text, HANDOVER_MS);
-        this.scene.time.delayedCall(HANDOVER_MS, () => {
-          if (duty.errand !== handoff.id) return;
-          duty.errand = null;
-          duty.order = "errand done";
-          this.direct();
-        });
-      },
-    );
+    this.bring(worker, handoff.to, 0, () => duty.errand === handoff.id, () => {
+      duty.errand = null;
+      duty.order = "errand done";
+      this.direct();
+    }, text);
   }
 
-  // ── Helpers ───────────────────────────────────────────
+  // ── Departments ───────────────────────────────────────
 
-  /** Every helper that the server reports at work gets a character of its own. */
-  private directHelpers() {
-    const wanted = new Set<string>();
+  /**
+   * The specialists are not on the map, their leader stands for all of them.
+   * While somebody of a department works, the leader is busy in the cabin.
+   */
+  private directLeaders() {
+    const departments = this.departmentWork();
+    for (const leader of this.leaders.all) {
+      const { section, name, worker } = leader;
+      const work = departments.get(section);
+      const busy = work?.working ?? [];
+      const duty = this.leaderDuties.get(leader) ?? { state: "free", lead: "SUSI" };
+      this.leaderDuties.set(leader, duty);
+      if (work && busy.length) {
+        duty.lead = work.lead;
+        const colour = AGENT_COLOUR[work.lead];
+        const who = busy.length > 1 ? `${busy[0].name} +${busy.length - 1}` : busy[0].name;
+        this.leaders.setWorking(section, busy.length, colour);
+        worker.showPlate({ name, state: "work", colour, text: `${who}: ${busy[0].activity}` });
+        if (duty.state === "work") continue;
+        duty.state = "work";
+        worker.carry(false);
+        worker.goToWork(null, true);
+        this.showOnMap({ x: worker.homeX, y: worker.homeY });
+        continue;
+      }
+      if (duty.state !== "work") continue;
+      this.leaders.setWorking(section, 0, "");
+      if (work?.finished) this.bringResult(leader, duty);
+      else this.release(leader, duty);
+    }
+  }
+
+  private departmentWork(): Map<SpecialistSection, DepartmentWork> {
+    const departments = new Map<SpecialistSection, DepartmentWork>();
     for (const agent of this.agents) {
-      const lead = this.workerOf(agent.id);
-      if (!lead || STAGE[agent.status] !== "work" || !agent.helpers?.length) continue;
-      const spots = helperSpots(agent.id, this.freeDesks());
-      agent.helpers.forEach((facts, index) => {
-        if (facts.status !== "working") return;
-        const key = `${agent.taskId ?? agent.id}/${facts.id}`;
-        wanted.add(key);
-        let helper = this.helpers.get(key);
-        if (!helper) {
-          const look = helperLook(this.scene, index);
-          const worker = new Worker(this.scene, lead.sprite.x, lead.sprite.y, look, key, facts.name);
-          worker.setPathfinder(this.pathfinder);
-          helper = { worker, lead: agent.id, leaving: true };
-          this.helpers.set(key, helper);
-          worker.sprite.setAlpha(0);
-        }
-        if (helper.leaving) {
-          helper.leaving = false;
-          this.scene.tweens.add({ targets: helper.worker.sprite, alpha: 1, duration: 350 });
-          helper.worker.goToWork(spots[index % spots.length], true);
-        }
-        helper.worker.showPlate({
-          name: facts.name,
-          state: "work",
-          colour: AGENT_COLOUR[agent.id],
-          text: facts.activity,
-        });
-      });
+      for (const helper of agent.helpers ?? []) {
+        const section = specialist(helper.specialist)?.section;
+        if (!section) continue;
+        const work = departments.get(section) ?? { lead: agent.id, working: [], finished: false };
+        departments.set(section, work);
+        if (helper.status === "done") work.finished = true;
+        if (helper.status !== "working") continue;
+        if (!work.working.length) work.lead = agent.id;
+        work.working.push({ name: helper.name, activity: helper.activity });
+      }
     }
-    for (const [key, helper] of this.helpers) {
-      if (!wanted.has(key) && !helper.leaving) this.dismiss(key, helper);
-    }
+    return departments;
   }
 
-  /** A helper brings its findings back to the agent and leaves. */
-  private dismiss(key: string, helper: Helper) {
-    const { worker } = helper;
-    helper.leaving = true;
-    worker.showPlate({ name: worker.label, state: "done" });
-    const lead = this.workerOf(helper.lead)?.sprite ?? worker.sprite;
-    const feet = { x: lead.x, y: lead.y + 34 };
-    worker.callOn(feet, feet, () => {
-      if (!helper.leaving) return;
-      this.scene.tweens.add({
-        targets: worker.sprite,
-        alpha: 0,
-        duration: 350,
-        onComplete: () => {
-          if (!helper.leaving || this.helpers.get(key) !== helper) return;
-          this.helpers.delete(key);
-          worker.destroy();
-        },
+  /** The leader takes what the department has done to the agent who had asked for it. */
+  private bringResult(leader: Leader, duty: LeaderDuty) {
+    const others = [...this.leaderDuties.values()].filter(({ state, lead }) => state === "bring" && lead === duty.lead);
+    duty.state = "bring";
+    leader.worker.showPlate({ name: leader.name, state: "done" });
+    const underWay = () => duty.state === "bring";
+    this.bring(leader.worker, duty.lead, others.length, underWay, () => this.release(leader, duty));
+  }
+
+  private release(leader: Leader, duty: LeaderDuty) {
+    duty.state = "free";
+    leader.worker.carry(false);
+    leader.worker.endDuty();
+    this.leaders.rest(leader);
+  }
+
+  // ── Handing over ──────────────────────────────────────
+
+  /** Somebody walks to an agent with a sheet of paper. `place` is the one in the queue beside the agent. */
+  private bring(
+    worker: Worker,
+    to: TeamAgentId,
+    place: number,
+    underWay: () => boolean,
+    done: () => void,
+    text = "",
+  ) {
+    const colleague = this.workerOf(to);
+    const stands = colleague
+      ? guestStands(this.agents.find((agent) => agent.id === to)?.place ?? "desk", colleague.seatId)
+      : [];
+    if (!colleague || !stands.length) {
+      done();
+      return;
+    }
+    const stand = stands[place % stands.length];
+    worker.carry(true);
+    worker.callOn(stand, () => {
+      if (!underWay()) return;
+      this.passPaper(worker, colleague);
+      if (text) worker.showBubble(text, HANDOVER_MS);
+      this.scene.time.delayedCall(HANDOVER_MS, () => {
+        if (underWay()) done();
       });
     });
   }
 
-  private freeDesks() {
-    const taken = new Set(this.seats.filter((seat) => seat.assigned).map((seat) => seat.seatId));
-    return this.workerManager.seatDefs.filter((desk) => !taken.has(desk.seatId));
-  }
-
-  // ── What the user sees fly by ─────────────────────────
-
   private passPaper(from: Worker, to: Worker) {
     from.carry(false);
-    const paper = makePaper(this.scene).setPosition(from.sprite.x, from.sprite.y - 30);
+    const { x, y } = from.sprite;
+    const near = Math.hypot(to.sprite.x - x, to.sprite.y - y) < WITHIN_REACH;
+    const paper = makePaper(this.scene).setPosition(x, y - 30);
     this.scene.tweens.add({
       targets: paper,
-      x: to.sprite.x,
-      y: to.sprite.y - 10,
+      x: near ? to.sprite.x : x + (from.facing === "right" ? 40 : -40),
+      y: near ? to.sprite.y - 10 : y + 6,
       duration: 700,
       delay: 250,
       ease: "Sine.easeInOut",
@@ -291,10 +314,12 @@ export class TeamDirector {
     });
   }
 
+  // ── What the user sees fly by ─────────────────────────
+
   private raiseSigns() {
     this.signCount += 1;
     for (const [agent, { worker, workingAt }] of this.duties) {
-      if (!workingAt || worker.paused) continue;
+      if (!workingAt) continue;
       const signs = workingAt === "desk" ? DESK_SIGNS[agent] : SIGNS[workingAt];
       const side = this.signCount % 2 ? 14 : -14;
       const sign = this.scene.add
@@ -309,7 +334,7 @@ export class TeamDirector {
         })
         .setOrigin(0.5)
         .setDepth(21)
-        // Readable as well when the whole office is in view.
+        // Readable as well when the whole house is in view.
         .setScale(Math.max(1, 0.9 / this.scene.cameras.main.zoom));
       // Smooth letters. The town draws everything else with hard pixels.
       sign.texture.setFilter(0);

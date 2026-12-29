@@ -35,6 +35,23 @@ describe('Gemini Interactions API Route & Ollama Fallback', () => {
     }
   });
 
+  it('asks the next model when an answer cannot be understood, and never reads code aloud', async () => {
+    const answers = ['{"mood": "good"}', '{"name": "look_up", "arguments": {"kind": "news"}}'];
+    vi.stubGlobal('fetch', vi.fn(async () => answer(answers.shift() ?? '')));
+    try {
+      const request = new NextRequest('http://localhost:3000/api/voice/stream', {
+        method: 'POST', body: JSON.stringify({ prompt: 'Aaj ki khabar', mode: 'online', functions: true, userProviders: { google_gemini: { apiKey: 'test-unclear-answers' } } }),
+      });
+      const stream = await (await POST(request)).text();
+      expect(answers).toEqual([]);
+      expect(stream).not.toContain('event: token');
+      expect(stream).toContain('event: calls\ndata: {"said":"","calls":[{"name":"look_up","args":{"kind":"news"}}]}');
+      expect(stream).not.toContain('event: error');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('answers with any other connected service too', async () => {
     const fetchGroq = vi.fn(async (...call: [string, RequestInit]) => {
       void call;
