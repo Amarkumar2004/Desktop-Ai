@@ -13,11 +13,11 @@ A Windows assistant that listens and talks in natural Hindi, with a team of four
 ![A free AI key is enough](https://img.shields.io/badge/AI_key-free_one_is_enough-10b981)
 ![Early version](https://img.shields.io/badge/Status-early_version-f59e0b)
 
-### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](docs/media/susi-ai.mp4)
+### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4)
 
 [What it can do](#what-it-can-do) · [How a project gets built](#how-a-project-gets-built) · [Install](#install) · [AI keys](#ai-keys) · [Your data](#your-data) · [Build it yourself](#build-it-yourself)
 
-<a href="docs/media/susi-ai.mp4"><img src="docs/media/preview.webp" width="100%" alt="SUSI AI in motion: talking, the four agents at work, Agent Town and the five steps of a project"></a>
+<a href="https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4"><img src="docs/media/preview.webp" width="100%" alt="SUSI AI in motion: talking, the four agents at work, Agent Town and the five steps of a project"></a>
 
 </div>
 
