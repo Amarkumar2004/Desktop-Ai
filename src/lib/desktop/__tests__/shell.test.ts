@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openLink, setRunningTasks, showNews } from '../shell';
+import { openLink, setRunningTasks, showNews, showVoice } from '../shell';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/tauri', () => ({ invoke }));
@@ -40,6 +40,16 @@ describe('the desktop program around the page', () => {
     expect(invoke.mock.calls).toEqual([['show_news', { title: 'Finished', text: 'Shop for shoes' }], ['set_running_tasks', { count: 2 }]]);
     inside(false);
     await showNews('Finished', 'Shop for shoes');
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells what the voice does, and that there is nobody to talk to', async () => {
+    inside(true);
+    await showVoice('listening', 0.5);
+    await showVoice(null);
+    expect(invoke.mock.calls).toEqual([['show_voice', { state: 'listening', level: 0.5 }], ['show_voice', { state: null, level: 0 }]]);
+    inside(false);
+    await showVoice('listening', 0.5);
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 });

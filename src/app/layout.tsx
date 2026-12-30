@@ -8,7 +8,7 @@ import UpdateNotice from '@/components/desktop/UpdateNotice';
 
 export const metadata: Metadata = {
   title: 'SUSI AI: say it, and your AI team does it',
-  description: 'A Windows assistant that listens and talks in Hindi and English, with four AI agents who research, compare, build and test for you.',
+  description: 'A Windows assistant that listens and talks in your language, with four AI agents who research, compare, build and test for you.',
 };
 
 export default function RootLayout({

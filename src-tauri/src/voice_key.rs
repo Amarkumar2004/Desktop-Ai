@@ -5,6 +5,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT};
 use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
+/// What the page is told. It then starts, interrupts or stops, whatever makes sense now.
+pub(super) const PRESS: &str = "window.dispatchEvent(new Event('susi-voice-key'))";
+
 /// The page of SUSI does the rest, if somebody is signed in.
 pub(super) fn follow(window: Window) {
     std::thread::spawn(move || unsafe {
@@ -14,7 +17,7 @@ pub(super) fn follow(window: Window) {
         }
         let mut message = MSG::default();
         while GetMessageW(&mut message, HWND(0), 0, 0).0 > 0 {
-            if message.message == WM_HOTKEY && window.eval("window.dispatchEvent(new Event('susi-voice-key'))").is_err() {
+            if message.message == WM_HOTKEY && window.eval(PRESS).is_err() {
                 return;
             }
         }

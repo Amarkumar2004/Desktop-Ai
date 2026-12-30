@@ -8,14 +8,17 @@ use std::time::Duration;
 use tauri::http::{Request, Response, ResponseBuilder};
 use tauri::{App, AppHandle, Manager, Window, WindowBuilder, WindowUrl};
 
-/// The page is part of the program, because nothing else can be loaded yet.
+/// These pages are part of the program, because nothing else can be loaded yet.
 pub(super) const SCHEME: &str = "susi";
 
 pub(super) fn page(_: &AppHandle, request: &Request) -> Result<Response, Box<dyn Error>> {
-    if request.uri().ends_with("/logo.png") {
-        return ResponseBuilder::new().mimetype("image/png").body(include_bytes!("../icons/128x128.png").to_vec());
-    }
-    ResponseBuilder::new().mimetype("text/html").body(include_bytes!("start.html").to_vec())
+    let (kind, body): (&str, &[u8]) = match request.uri().rsplit('/').next() {
+        Some("logo.png") => ("image/png", include_bytes!("../icons/128x128.png")),
+        Some("susi.svg") => ("image/svg+xml", include_bytes!("../../public/susi-icon.svg")),
+        Some("small") => ("text/html", include_bytes!("small.html")),
+        _ => ("text/html", include_bytes!("start.html")),
+    };
+    ResponseBuilder::new().mimetype(kind).body(body.to_vec())
 }
 
 /// Opens the window and shows SUSI in it as soon as the server answers.

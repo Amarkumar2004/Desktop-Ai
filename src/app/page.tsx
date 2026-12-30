@@ -50,6 +50,7 @@ import { chatItem, talkBefore, withAnswer, withPcStep, type ChatItem } from '@/l
 import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { chromeSongCommand, chromeSongRequest, executeNativePcAction, normalizePcCommand, parseNativePcAction, scrollSpeedChange } from '@/lib/desktop/consolePcActions';
 import { PC_STOP, isPcCommand, isTerminalPcState, PcControlQueue, type PcCommand, type PcTaskEvent } from '@/lib/desktop/pcControlQueue';
+import { useSmallSusi } from '@/lib/desktop/smallSusi';
 import { useConversationSessions } from '@/lib/hooks/useConversationSessions';
 import { useInApp } from '@/lib/hooks/useInApp';
 import { useNewsMonitoring } from '@/lib/hooks/useNewsMonitoring';
@@ -329,6 +330,7 @@ function DashboardContent() {
     // From the dashboard the Code page opens, where every part of the work can be followed. Other pages are left alone.
     onProject: () => { if (page === 'dashboard') openPage('code'); },
   });
+  useSmallSusi(voice);
 
   const completeTask = async (id: string) => {
     const task = tasks.find((item) => item.id === id);

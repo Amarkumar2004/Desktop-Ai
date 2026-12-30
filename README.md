@@ -6,10 +6,10 @@
 
 **Say it. Your AI team does it.**
 
-A Windows assistant that listens and talks in natural Hindi, with a team of four AI agents and 284 specialists<br>who research, compare, build and test whole projects while you watch them work in a small 2D house.
+A Windows assistant that listens and talks in your language, with a team of four AI agents and 284 specialists<br>who research, compare, build and test whole projects while you watch them work in a small 2D house.
 
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10_%7C_11-3b82f6)
-![Hindi, Hinglish, English](https://img.shields.io/badge/Voice-Hindi_%7C_Hinglish_%7C_English-8b5cf6)
+![Multi-language voice](https://img.shields.io/badge/Voice-multi--language-8b5cf6)
 ![A free AI key is enough](https://img.shields.io/badge/AI_key-free_one_is_enough-10b981)
 ![Early version](https://img.shields.io/badge/Status-early_version-f59e0b)
 
@@ -43,7 +43,7 @@ Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, 
 
 | | |
 | --- | --- |
-| **Voice** | One click, or Ctrl+Alt+S in any app, and SUSI keeps listening. Talk in Hindi, Hinglish or English and interrupt it any time. It carries out what you mean, reminds you, remembers what you tell it and says what is on your screen. Eight voices to choose from, or your own from ElevenLabs. |
+| **Voice** | One click, or Ctrl+Alt+S in any app, and SUSI keeps listening. Talk in English, Spanish, French, Hindi, Bengali, Tamil or Telugu, and interrupt it any time. While the window is minimised, the face of SUSI stays at the top of the screen and shows when it listens: click it to talk. It carries out what you mean, reminds you, remembers what you tell it and says what is on your screen. Eight voices to choose from, or your own from ElevenLabs. |
 | **Four agents** | You give every task to SUSI, the manager. A question goes to SPY, who researches real websites, a comparison to EURO, a design to the designers, and a whole project to everybody: LEX writes the code and SUSI tests it. Every part shows its live progress. |
 | **284 specialists** | Developers, designers, testers, marketers, tax and legal experts and many more. SUSI calls the right ones for every project. You can also give a task to one of them directly, by hand or by voice. |
 | **Agent Town** | A house in 2D with an office for the four agents, a cabin for the leader of each of the 18 departments, a coffee shop, a library and a test lab. Whoever has work sits down to it, brings the result to a colleague and shows the live progress. Click anybody to give the manager a task. |

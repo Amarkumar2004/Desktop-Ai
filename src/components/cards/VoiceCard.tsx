@@ -10,6 +10,7 @@ import VoiceSelect from '@/components/voice/VoiceSelect';
 import { useLiveAgentStatus } from '@/lib/agentStatusAdapter';
 import type { AgentsAtWork } from '@/lib/agentTeam/specialistWork';
 import { TEAM_AGENTS, type TeamAgentId } from '@/lib/agentTeam/types';
+import { LOUD } from '@/lib/desktop/smallSusi';
 import { useInApp } from '@/lib/hooks/useInApp';
 import { ApprovalService } from '@/lib/security/approvalService';
 import type { PermissionRequest } from '@/lib/security/types';
@@ -45,8 +46,6 @@ const ORB: Record<VoiceState, { text: string; orb: string; ring: string; susi?: 
   speaking: { text: 'Speaking. Tap to interrupt.', susi: 'Talking to you', orb: 'from-violet-500 to-indigo-500 shadow-[0_12px_28px_-10px_var(--color-violet-500)]', ring: 'bg-violet-500/12' },
   error: { text: 'That did not work. Tap to try again.', orb: 'from-blue-500 to-violet-500 shadow-[0_12px_28px_-10px_var(--color-blue-500)]', ring: 'bg-stone-500/10' },
 };
-/** A microphone level that counts as loud. */
-const LOUD = 0.04;
 /** Who works is known from the agents themselves. A task that nobody has started keeps nobody busy. */
 const NO_TASKS: TaskItem[] = [];
 const PILL = 'relative flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-[12px] font-semibold text-stone-700 transition-colors hover:border-amber-300 focus-within:ring-2 focus-within:ring-amber-400';

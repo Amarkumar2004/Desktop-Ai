@@ -1,4 +1,5 @@
 /** What the page asks of the desktop program around it. In a browser nothing of it happens. */
+import type { VoiceState } from '@/types/realtimeVoice';
 import { isNativeDesktop } from './DesktopSetupGate';
 
 /** False in a browser, and for commands that an older desktop program does not know. */
@@ -23,3 +24,6 @@ export const showNews = (title: string, text: string) => ask('show_news', { titl
 
 /** The desktop program asks before it closes while the team works. */
 export const setRunningTasks = (count: number) => ask('set_running_tasks', { count });
+
+/** What the voice does, for the small window at the top of the screen. Without a state there is none. */
+export const showVoice = (state: VoiceState | null, level = 0) => ask('show_voice', { state, level });

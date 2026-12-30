@@ -13,6 +13,7 @@ import VoiceSelect from '@/components/voice/VoiceSelect';
 import { getStoredProviderConnections, hydrateSecureCredentials } from '@/lib/ai/providerVault';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { desktopSetupEnabled } from '@/lib/desktop/DesktopSetupGate';
+import { chooseSmallSusi, useSmallSusiOn } from '@/lib/desktop/smallSusi';
 import { LOOK_FOR_UPDATE } from '@/lib/desktop/update';
 import { useInApp } from '@/lib/hooks/useInApp';
 import { STATUS_SECONDS } from '@/lib/hooks/usePcMetrics';
@@ -120,6 +121,7 @@ interface SettingsViewProps {
 export default function SettingsView({ voice, mode, onMode, statusSeconds, onStatusSeconds }: SettingsViewProps) {
   const { user } = useAuth();
   const inApp = useInApp();
+  const smallSusi = useSmallSusiOn();
   const news = <Group icon={Bell} title="Tell me when" text="SUSI tells you in the app, never by e-mail"><NotificationChoices /></Group>;
 
   return (
@@ -182,6 +184,7 @@ export default function SettingsView({ voice, mode, onMode, statusSeconds, onSta
             {news}
             <Group icon={Monitor} title="This PC" text="Only for the Windows app">
               {desktopSetupEnabled && <Row label="Setup" text="The AI on this PC, what SUSI may do here, and a test of the microphone"><Link href="/setup" className={SMALL}>Open</Link></Row>}
+              <Toggle checked={smallSusi} onChange={chooseSmallSusi} label="SUSI stays on top" description="While the window is minimised, her face stays on the screen and shows when she listens. Click it to talk." />
               <Row label="Measure this PC" text="CPU, memory and graphics card on the dashboard">
                 <select aria-label="Measure this PC" className="field py-1.5" value={statusSeconds} onChange={(event) => onStatusSeconds(Number(event.target.value))}>
                   {STATUS_SECONDS.map((seconds) => <option key={seconds} value={seconds}>{`Every ${seconds} seconds`}</option>)}

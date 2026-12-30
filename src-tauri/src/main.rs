@@ -6,6 +6,8 @@ mod backend;
 #[cfg(target_os = "windows")]
 mod pc_control;
 #[cfg(target_os = "windows")]
+mod small;
+#[cfg(target_os = "windows")]
 mod start;
 #[cfg(target_os = "windows")]
 mod tasks;
@@ -974,9 +976,14 @@ fn main() {
         })
         .manage(pc_control::ConsoleCancellation::default())
         .manage(tasks::RunningTasks::default())
-        .on_window_event(tasks::ask_before_closing)
+        .manage(small::SmallSusi::default())
+        .on_window_event(|event| {
+            small::follow(&event);
+            tasks::ask_before_closing(event);
+        })
         .register_uri_scheme_protocol(start::SCHEME, start::page)
         .setup(move |app| {
+            small::allow(&app.handle());
             voice_key::follow(start::open(app, supervisor.clone())?);
             Ok(())
         })
@@ -996,6 +1003,11 @@ fn main() {
             pc_control::look_at_screen,
             tasks::set_running_tasks,
             tasks::show_news,
+            small::show_voice,
+            small::small_ready,
+            small::small_talk,
+            small::small_open,
+            small::small_move,
             save_credential_secure,
             get_credential_secure,
             delete_credential_secure,
