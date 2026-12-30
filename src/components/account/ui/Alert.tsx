@@ -1,68 +1,32 @@
 'use client';
 
 import React from 'react';
-import { AlertCircle, CheckCircle2, Info, AlertTriangle, X } from 'lucide-react';
+import { CheckCircle2, CircleAlert, X } from 'lucide-react';
+
+const LOOK = {
+  error: { Icon: CircleAlert, box: 'border-rose-200 bg-rose-50 text-rose-900', icon: 'text-rose-600' },
+  success: { Icon: CheckCircle2, box: 'border-emerald-200 bg-emerald-50 text-emerald-900', icon: 'text-emerald-600' },
+};
 
 export interface AlertProps {
-  variant?: 'error' | 'success' | 'warning' | 'info';
+  variant: keyof typeof LOOK;
   title?: string;
   children: React.ReactNode;
   onClose?: () => void;
   className?: string;
 }
 
-export default function Alert({
-  variant = 'info',
-  title,
-  children,
-  onClose,
-  className = '',
-}: AlertProps) {
-  const styles = {
-    error: {
-      container: 'bg-red-50/80 border-red-200/90 text-red-900',
-      icon: <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />,
-      closeBtn: 'text-red-500 hover:text-red-700 hover:bg-red-100',
-    },
-    success: {
-      container: 'bg-emerald-50/80 border-emerald-200/90 text-emerald-900',
-      icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />,
-      closeBtn: 'text-emerald-500 hover:text-emerald-700 hover:bg-emerald-100',
-    },
-    warning: {
-      container: 'bg-amber-50/80 border-amber-200/90 text-amber-900',
-      icon: <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />,
-      closeBtn: 'text-amber-500 hover:text-amber-700 hover:bg-amber-100',
-    },
-    info: {
-      container: 'bg-blue-50/80 border-blue-200/90 text-blue-900',
-      icon: <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />,
-      closeBtn: 'text-blue-500 hover:text-blue-700 hover:bg-blue-100',
-    },
-  };
-
-  const config = styles[variant];
-
+/** Something that went wrong or right, above the form it belongs to. */
+export default function Alert({ variant, title, children, onClose, className = '' }: AlertProps) {
+  const { Icon, box, icon } = LOOK[variant];
   return (
-    <div
-      role="alert"
-      className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 shadow-2xs animate-in fade-in duration-150 ${config.container} ${className}`}
-    >
-      {config.icon}
-      <div className="flex-1 space-y-0.5">
-        {title && <h4 className="font-bold text-xs">{title}</h4>}
-        <div className="text-[11.5px] leading-relaxed opacity-90">{children}</div>
+    <div role="alert" className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs animate-in fade-in ${box} ${className}`}>
+      <Icon className={`mt-px h-4 w-4 shrink-0 ${icon}`} aria-hidden />
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {title && <p className="font-semibold">{title}</p>}
+        {children}
       </div>
-      {onClose && (
-        <button
-          type="button"
-          onClick={onClose}
-          className={`p-1 rounded-lg transition-colors ${config.closeBtn}`}
-          aria-label="Dismiss alert"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      )}
+      {onClose && <button type="button" onClick={onClose} aria-label="Hide this message" className="-m-1 rounded-lg p-1 opacity-70 transition-opacity hover:opacity-100"><X className="h-4 w-4" aria-hidden /></button>}
     </div>
   );
 }

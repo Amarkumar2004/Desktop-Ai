@@ -65,7 +65,7 @@ function ChallengeForm() {
 
   return (
     <AuthCardLayout title="Verify your sign-in" subtitle="Enter the six-digit code from your authenticator app."
-      backHref="/login" backLabel="Sign-in">
+      back={{ href: '/login', label: 'Sign in' }}>
       <form className="space-y-4" onSubmit={submit}>
         {error && <Alert variant="error" title="Verification required">{error}</Alert>}
         {factors.length > 1 && (

@@ -5,13 +5,14 @@ import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink } from '@/components/team/Markdown';
-import { User, Mail, Building2, Check, ArrowRight, Monitor } from 'lucide-react';
+import { User, Mail, Building2, ArrowRight, Monitor } from 'lucide-react';
 import AuthCardLayout from '@/components/account/AuthCardLayout';
 import Input from '@/components/account/ui/Input';
-import PasswordField from '@/components/account/ui/PasswordField';
+import PasswordField, { passwordProblem } from '@/components/account/ui/PasswordField';
 import Button from '@/components/account/ui/Button';
 import Alert from '@/components/account/ui/Alert';
 import { useAuth } from '@/lib/auth/AuthContext';
+import { useInApp } from '@/lib/hooks/useInApp';
 import { useToast } from '@/lib/toast/ToastContext';
 
 export default function SignupPage() {
@@ -31,9 +32,8 @@ export default function SignupPage() {
   const [successBanner, setSuccessBanner] = useState(false);
   const [confirmationBanner, setConfirmationBanner] = useState(false);
 
-  const [desktop, setDesktop] = useState(false);
+  const desktop = useInApp();
   const [confirmationId, setConfirmationId] = useState<string | null>(null);
-  useEffect(() => setDesktop(isNativeDesktop()), []);
   useEffect(() => {
     if (!confirmationId) return;
     const controller = new AbortController();
@@ -48,11 +48,6 @@ export default function SignupPage() {
     return () => controller.abort();
   }, [confirmationId]);
 
-  // Real-time password requirement checks
-  const hasMinLength = password.length >= 8 && new TextEncoder().encode(password).length <= 72;
-  const hasUppercase = /[A-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const newErrors: Record<string, string> = {};
@@ -66,8 +61,8 @@ export default function SignupPage() {
     if (!workspaceName.trim()) newErrors.workspaceName = 'Please enter a workspace name.';
     if (!password) {
       newErrors.password = 'Password is required.';
-    } else if (!hasMinLength || !hasUppercase || !hasNumber) {
-      newErrors.password = 'Please meet all password requirements.';
+    } else if (passwordProblem(password)) {
+      newErrors.password = passwordProblem(password);
     }
     if (!confirmPassword) {
       newErrors.confirmPassword = 'Please confirm your password.';
@@ -127,7 +122,7 @@ export default function SignupPage() {
     return (
       <AuthCardLayout title="Confirm your email"
         subtitle={'Open the confirmation link sent to ' + email.trim() + '.'}
-        backHref="/login" backLabel="Back to sign in">
+        back={{ href: '/login', label: 'Sign in' }}>
         {errors.general && <Alert variant="error" title="Automatic sign-in unavailable">{errors.general}</Alert>}
         <p className="text-sm text-stone-600">{desktop && confirmationId
           ? 'Open the link on this PC and leave SUSI AI open. The app will finish signing you in and open your workspace.'
@@ -148,9 +143,7 @@ export default function SignupPage() {
     <AuthCardLayout
       title="Create your workspace"
       subtitle="Build and manage your autonomous AI workforce."
-      backHref="/login"
-      backLabel="← Sign In"
-      maxWidth="max-w-lg"
+      back={{ href: '/login', label: 'Sign in' }}
     >
       {/* Offline Desktop Notice when Supabase is unconfigured */}
       {!isConfigured && (
@@ -158,7 +151,7 @@ export default function SignupPage() {
           <Monitor className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <p className="font-semibold text-amber-950">Offline Desktop Mode Active</p>
-            <p className="text-[11.5px] text-amber-800 leading-relaxed">
+            <p className="text-[12px] text-amber-800 leading-relaxed">
               Supabase cloud authentication is not configured on this machine. You can use all local desktop AI tools and agent swarms directly without registration.
             </p>
             <Link
@@ -252,7 +245,7 @@ export default function SignupPage() {
           error={errors.password}
           disabled={isLoading}
           autoComplete="new-password"
-          showStrength
+          rules
           required
         />
 
@@ -268,52 +261,6 @@ export default function SignupPage() {
           required
         />
 
-        {/* Password Requirements Badges */}
-        <div className="bg-stone-50 border border-stone-200/80 rounded-xl p-3 space-y-2">
-          <p className="text-[11px] font-bold text-stone-600 uppercase tracking-wider">
-            Password requirements:
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-xs">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                  hasMinLength ? 'bg-emerald-500 text-white' : 'bg-stone-200 text-stone-400'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span className={hasMinLength ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
-                8+ characters
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                  hasUppercase ? 'bg-emerald-500 text-white' : 'bg-stone-200 text-stone-400'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span className={hasUppercase ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
-                One uppercase
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors ${
-                  hasNumber ? 'bg-emerald-500 text-white' : 'bg-stone-200 text-stone-400'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span className={hasNumber ? 'text-emerald-700 font-semibold' : 'text-stone-500'}>
-                One number
-              </span>
-            </div>
-          </div>
-        </div>
 
         {/* Terms and conditions */}
         <div className="pt-1">

@@ -1,92 +1,37 @@
 'use client';
 
-import React, { forwardRef, useId } from 'react';
+import React, { useId } from 'react';
 
-export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
-  label?: string;
+export interface InputProps extends React.ComponentProps<'input'> {
+  label: string;
   error?: string;
   helperText?: string;
   leftIcon?: React.ReactNode;
-  rightIcon?: React.ReactNode;
-  containerClassName?: string;
+  /** Stands inside the field at its right end. */
+  end?: React.ReactNode;
 }
 
-const Input = forwardRef<HTMLInputElement, InputProps>(
-  (
-    {
-      label,
-      error,
-      helperText,
-      leftIcon,
-      rightIcon,
-      id,
-      name,
-      className = '',
-      containerClassName = '',
-      disabled,
-      ...props
-    },
-    ref
-  ) => {
-    const ownId = useId();
-    const inputId = id ?? ownId;
-    const hintId = `${ownId}-hint`;
-
-    return (
-      <div className={`flex flex-col gap-1.5 w-full ${containerClassName}`}>
-        {label && (
-          <label
-            htmlFor={inputId}
-            className="text-xs font-semibold text-stone-700 select-none flex items-center justify-between"
-          >
-            <span>{label}</span>
-          </label>
-        )}
-        <div className="relative flex items-center">
-          {leftIcon && (
-            <div className="absolute left-3 flex items-center justify-center text-stone-400 pointer-events-none">
-              {leftIcon}
-            </div>
-          )}
-          <input
-            ref={ref}
-            id={inputId}
-            name={name}
-            disabled={disabled}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error || helperText ? hintId : undefined}
-            className={`
-              w-full text-xs font-medium text-stone-900 placeholder:text-stone-400 bg-white
-              border rounded-xl transition-all duration-150 py-2.5 outline-none
-              ${leftIcon ? 'pl-9' : 'pl-3.5'}
-              ${rightIcon ? 'pr-9' : 'pr-3.5'}
-              ${
-                error
-                  ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-100 bg-red-50/20'
-                  : 'border-stone-200 hover:border-stone-300 focus:border-amber-500 focus:ring-2 focus:ring-amber-100'
-              }
-              ${disabled ? 'bg-stone-100/70 border-stone-200 text-stone-400 cursor-not-allowed' : ''}
-              ${className}
-            `}
-            {...props}
-          />
-          {rightIcon && (
-            <div className="absolute right-3 flex items-center justify-center text-stone-400">
-              {rightIcon}
-            </div>
-          )}
-        </div>
-        {error ? (
-          <p id={hintId} className="text-[11px] font-medium text-red-600 flex items-center gap-1 animate-in fade-in duration-150">
-            {error}
-          </p>
-        ) : helperText ? (
-          <p id={hintId} className="text-[11px] text-stone-500">{helperText}</p>
-        ) : null}
+/** A field with its name above it, and with what is wrong below it. */
+export default function Input({ label, error, helperText, leftIcon, end, id, className = '', ...props }: InputProps) {
+  const ownId = useId();
+  const inputId = id ?? ownId;
+  const hintId = `${ownId}-hint`;
+  const hint = error || helperText;
+  return (
+    <div className="w-full">
+      <label htmlFor={inputId} className="mb-1.5 block text-xs font-medium text-stone-800">{label}</label>
+      <div className="relative">
+        {leftIcon && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-500">{leftIcon}</span>}
+        <input
+          id={inputId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={hint ? hintId : undefined}
+          className={`field h-10 w-full ${leftIcon ? 'pl-9.5' : ''} ${end ? 'pr-10' : ''} ${error ? 'border-rose-400' : ''} ${className}`}
+          {...props}
+        />
+        {end}
       </div>
-    );
-  }
-);
-
-Input.displayName = 'Input';
-export default Input;
+      {hint && <p id={hintId} className={`mt-1.5 text-[12px] ${error ? 'font-medium text-rose-700' : 'text-stone-600'}`}>{hint}</p>}
+    </div>
+  );
+}

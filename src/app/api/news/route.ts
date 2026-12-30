@@ -119,11 +119,11 @@ export function _setCircuitBreakerForTesting(state: Partial<CircuitBreakerState>
 
 /**
  * Server Retention Policy:
- * Every article permanently expires no later than 12 hours after it was first
+ * Every article permanently expires no later than 24 hours after it was first
  * saved on this server. Expired articles are permanently purged from memory cache,
  * disk cache, and responses. A refresh must NEVER resurrect expired articles.
  */
-export const RETENTION_MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const RETENTION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 // In-memory cache & rate limiter state
 interface CacheState {
@@ -333,7 +333,7 @@ function saveCacheToDisk(data: {
     }
 
     const now = Date.now();
-    // Exclude any expired articles prior to writing to disk (both publication and ingestion <= 12h)
+    // Exclude any expired articles prior to writing to disk (both publication and ingestion <= 24h)
     const unexpiredArticles = data.articles.filter((a) => {
       const pubTime = new Date(a.seendate).getTime();
       const ingestedMs = a.ingestedAtMs || pubTime || now;
@@ -380,7 +380,7 @@ function loadCacheFromDisk(): {
           }
         }
 
-        // Strictly filter out any articles older than 12 hours
+        // Strictly filter out any articles older than 24 hours
         const validArticles: GlobalNewsArticle[] = [];
         for (const art of parsed.articles) {
           const pubTime = new Date(art.seendate).getTime();
@@ -438,14 +438,27 @@ const cache: CacheState = {
   cachedHighlights: diskCached?.highlights || [],
   isFetching: false,
   hasRealData: (diskCached?.articles?.length || 0) > 0,
-  source: (diskCached?.source as any) || 'none',
+  source: (diskCached?.source as CacheState['source'] | undefined) || 'none',
   lastUpstreamSuccessTime: diskCached?.lastFetchTime || 0,
 };
 
 // ─── 12-Hour Expiry Cleanup Engine ──────────────────────────────────────────
 
 /**
- * Purges expired articles (> 12 hours old) from the active server cache and
+ * A feed only holds its latest stories. The ones from before stay until they are 24 hours old,
+ * so that the map can say how many stories came from a country in that time.
+ */
+function withOlderStories(incoming: GlobalNewsArticle[], now: number): GlobalNewsArticle[] {
+  const ids = new Set(incoming.map(({ id }) => id));
+  const titles = new Set(incoming.map(({ title }) => normalizeHeadline(title)));
+  const older = cache.cachedArticles.filter((article) => !ids.has(article.id) && !titles.has(normalizeHeadline(article.title)) &&
+    now - new Date(article.seendate).getTime() < RETENTION_MAX_AGE_MS);
+  return [...incoming, ...older.map((article) => ({ ...article, isNew: false }))]
+    .sort((a, b) => new Date(b.seendate).getTime() - new Date(a.seendate).getTime());
+}
+
+/**
+ * Purges expired articles (> 24 hours old) from the active server cache and
  * persists the cleaned cache to disk. Records expired IDs in tombstones to prevent
  * resurrection on upstream refresh.
  */
@@ -459,7 +472,7 @@ export function purgeExpiredArticles(now = Date.now()): number {
     const ageMs = now - ingestedTime;
     const pubAgeMs = isNaN(pubTime) ? ageMs : now - pubTime;
 
-    // Purge if server retention expired (ageMs >= 12h) or in live mode if publication is older than 12 hours
+    // Purge if server retention expired (ageMs >= 24h) or in live mode if publication is older than 24 hours
     const isExpired = process.env.NODE_ENV !== 'test'
       ? ageMs >= RETENTION_MAX_AGE_MS || pubAgeMs >= RETENTION_MAX_AGE_MS
       : ageMs >= RETENTION_MAX_AGE_MS;
@@ -567,16 +580,28 @@ export function _getTombstonesForTesting(): Map<string, number> {
 
 // ─── Upstream Processing with Ingestion Tracking & Resurrection Guards ──────
 
+/** What GDELT sends for an article. Nothing of it is certain. */
+export interface RawArticle {
+  title?: string;
+  url?: string;
+  seendate?: string;
+  summary?: string;
+  sourcecountry?: string;
+  domain?: string;
+  socialimage?: string;
+  language?: string;
+}
+
 /**
  * Process raw GDELT article objects into normalized GlobalNewsArticle items.
  *
  * Rules:
  * 1. Checks expired tombstones: an expired article is NEVER resurrected.
- * 2. Checks publication date: articles older than 12 hours from upstream are rejected.
+ * 2. Checks publication date: articles older than 24 hours from upstream are rejected.
  * 3. Preserves reliable firstIngestedAt timestamp for recurring articles.
  * 4. Strictly derives country mappings from article headline text only.
  */
-export function processRawArticles(rawList: any[], now = Date.now()): GlobalNewsArticle[] {
+export function processRawArticles(rawList: RawArticle[], now = Date.now()): GlobalNewsArticle[] {
   if (!Array.isArray(rawList)) return [];
   const seenUrls = new Set<string>();
   const seenTitles = new Set<string>();
@@ -607,21 +632,21 @@ export function processRawArticles(rawList: any[], now = Date.now()): GlobalNews
     }
 
     const pubTimeMs = new Date(pubDateIso).getTime();
-    // In live mode, strictly reject articles whose publication date is older than 12 hours
+    // In live mode, strictly reject articles whose publication date is older than 24 hours
     if (process.env.NODE_ENV !== 'test' && !isNaN(pubTimeMs) && now - pubTimeMs >= RETENTION_MAX_AGE_MS) {
       expiredTombstones.set(canonicalUrl, now);
       if (normTitle) expiredTombstones.set(normTitle, now);
       continue;
     }
 
-    // Determine reliable server ingestion timestamp (12-hour server retention starts here)
+    // Determine reliable server ingestion timestamp (24-hour server retention starts here)
     const existing = knownIngestionMap.get(canonicalUrl);
     let firstIngestedAt: string;
     let ingestedAtMs: number;
     let isNew = false;
 
     if (existing) {
-      // Check if existing record has exceeded 12-hour server retention
+      // Check if existing record has exceeded 24-hour server retention
       if (now - existing.ingestedAtMs >= RETENTION_MAX_AGE_MS) {
         expiredTombstones.set(canonicalUrl, now);
         expiredTombstones.set(normTitle, now);
@@ -857,7 +882,7 @@ export function parseRssXml(xml: string): RawRssItem[] {
 }
 
 /**
- * Process raw RSS items into normalized GlobalNewsArticle items with 12-hour retention.
+ * Process raw RSS items into normalized GlobalNewsArticle items with 24-hour retention.
  */
 export function processRawRssArticles(items: RawRssItem[], now = Date.now()): GlobalNewsArticle[] {
   const seenUrls = new Set<string>();
@@ -889,14 +914,14 @@ export function processRawRssArticles(items: RawRssItem[], now = Date.now()): Gl
     }
 
     const pubTimeMs = new Date(pubDateIso).getTime();
-    // In live mode, strictly reject articles whose publication date is older than 12 hours
+    // In live mode, strictly reject articles whose publication date is older than 24 hours
     if (process.env.NODE_ENV !== 'test' && !isNaN(pubTimeMs) && now - pubTimeMs >= RETENTION_MAX_AGE_MS) {
       expiredTombstones.set(canonicalUrl, now);
       if (normTitle) expiredTombstones.set(normTitle, now);
       continue;
     }
 
-    // Determine reliable server ingestion timestamp (12-hour server retention starts here)
+    // Determine reliable server ingestion timestamp (24-hour server retention starts here)
     const existing = knownIngestionMap.get(canonicalUrl);
     let firstIngestedAt: string;
     let ingestedAtMs: number;
@@ -1021,7 +1046,7 @@ export async function GET(req: NextRequest) {
 
   const now = Date.now();
 
-  // STEP 1: Purge any articles exceeding the 12-hour server retention deadline
+  // STEP 1: Purge any articles exceeding the 24-hour server retention deadline
   purgeExpiredArticles(now);
 
   const timeSinceLastFetch = cache.lastFetchTime === 0 ? Infinity : now - cache.lastFetchTime;
@@ -1063,7 +1088,7 @@ export async function GET(req: NextRequest) {
               const timeoutId = setTimeout(() => controller.abort(), GDELT_TIMEOUT_MS);
 
               let res: Response | null = null;
-              let fetchError: any = null;
+              let fetchError: unknown = null;
 
               try {
                 res = await fetch(targetUrl, {
@@ -1098,7 +1123,7 @@ export async function GET(req: NextRequest) {
               }
 
               if (fetchError) {
-                failureReason = fetchError.name === 'AbortError' ? 'GDELT Timeout (>5000ms)' : 'GDELT Network Error';
+                failureReason = (fetchError as Error).name === 'AbortError' ? 'GDELT Timeout (>5000ms)' : 'GDELT Network Error';
               } else if (res && (res.status === 429 || res.status >= 500)) {
                 failureReason = `GDELT HTTP ${res.status}`;
               }
@@ -1124,8 +1149,9 @@ export async function GET(req: NextRequest) {
                           cache.lastFetchTime = Date.now();
                         }
                       } else {
-                        const processed = processRawArticles(parsed.articles, now);
-                        if (processed.length > 0) {
+                        const incoming = processRawArticles(parsed.articles, now);
+                        if (incoming.length > 0) {
+                          const processed = withOlderStories(incoming, now);
                           cache.cachedArticles = processed;
                           cache.cachedHighlights = computeCountryHighlights(processed);
                           cache.lastFetchTime = Date.now();
@@ -1168,10 +1194,10 @@ export async function GET(req: NextRequest) {
                   );
                 }
               }
-            } catch (err: any) {
+            } catch (err: unknown) {
               rateLimited = true;
               gdeltCircuitBreaker.consecutiveFailures += 1;
-              gdeltCircuitBreaker.lastErrorReason = err?.message || 'GDELT Unexpected Error';
+              gdeltCircuitBreaker.lastErrorReason = (err instanceof Error && err.message) || 'GDELT Unexpected Error';
               if (gdeltCircuitBreaker.consecutiveFailures >= GDELT_CIRCUIT_BREAKER_THRESHOLD) {
                 gdeltCircuitBreaker.trippedUntil = now + GDELT_CIRCUIT_BREAKER_DURATION_MS;
               }
@@ -1190,8 +1216,9 @@ export async function GET(req: NextRequest) {
 
             if (!isTestOutageSimulation) {
               try {
-                const fallbackArticles = await fetchRssFallbackArticles();
-                if (fallbackArticles.length > 0) {
+                const incoming = await fetchRssFallbackArticles();
+                if (incoming.length > 0) {
+                  const fallbackArticles = withOlderStories(incoming, now);
                   cache.cachedArticles = fallbackArticles;
                   cache.cachedHighlights = computeCountryHighlights(fallbackArticles);
                   cache.lastFetchTime = Date.now();

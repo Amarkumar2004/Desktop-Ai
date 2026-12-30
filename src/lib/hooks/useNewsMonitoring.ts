@@ -2,15 +2,13 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { GlobalNewsArticle } from '@/app/api/news/route';
-import { CountryHighlight, CountryLink, computeCountryHighlights, computeCountryLinks } from '@/lib/countryDetection';
+import { CountryHighlight, computeCountryHighlights } from '@/lib/countryDetection';
 import { useNewsEventMarkers, LiveEventMarker } from '@/lib/hooks/useNewsEventMarkers';
 
 export interface UseNewsMonitoringReturn {
   articles: GlobalNewsArticle[];
   filteredArticles: GlobalNewsArticle[];
   countryHighlights: CountryHighlight[];
-  /** Countries that are in the news together. */
-  countryLinks: CountryLink[];
   selectedCountryCode: string | null;
   selectCountry: (code: string | null) => void;
   selectedCategory: string | null;
@@ -34,8 +32,9 @@ export interface UseNewsMonitoringOptions {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes sensible default
-const NEWS_RETENTION_MS = 12 * 60 * 60 * 1000;
-const MAX_ACTIVE_ARTICLES = 300;
+/** A story is deleted a day after it came out. The next ones take its place. */
+const NEWS_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTIVE_ARTICLES = 600;
 export const NEW_ARTICLE_TTL_MS = 5 * 60 * 1000; // 5 minutes freshness window
 
 function normalizeHeadline(title: string): string {
@@ -103,7 +102,6 @@ export function useNewsMonitoring(options: UseNewsMonitoringOptions = {}): UseNe
   const accountStartedAt = parseTimestampMs(options.accountCreatedAt);
   const [articles, setArticles] = useState<GlobalNewsArticle[]>([]);
   const countryHighlights = useMemo(() => computeCountryHighlights(articles), [articles]);
-  const countryLinks = useMemo(() => computeCountryLinks(articles), [articles]);
   const [selectedCountryCode, setSelectedCountryCode] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -148,7 +146,8 @@ export function useNewsMonitoring(options: UseNewsMonitoringOptions = {}): UseNe
         const entry = { publishedAt, newAt };
         discovered.current.set(id, entry);
         if (headline) discovered.current.set(headline, entry);
-        return { ...article, id, isNew: newAt > 0 && now - newAt < NEW_ARTICLE_TTL_MS };
+        // A story belongs to one country only, the first one it names. So it is counted once on the map.
+        return { ...article, id, countries: article.countries.slice(0, 1), isNew: newAt > 0 && now - newAt < NEW_ARTICLE_TTL_MS };
       });
 
       setArticles((previous) => {
@@ -238,7 +237,7 @@ export function useNewsMonitoring(options: UseNewsMonitoringOptions = {}): UseNe
   }, [articles, selectedCountryCode, selectedCategory]);
 
   return {
-    articles, filteredArticles, countryHighlights, countryLinks, selectedCountryCode, selectCountry,
+    articles, filteredArticles, countryHighlights, selectedCountryCode, selectCountry,
     selectedCategory, selectCategory, isLoading, isRateLimited, isStale, lastUpdated,
     newArticlesCount, refreshNews, source, activeMarkers,
   };

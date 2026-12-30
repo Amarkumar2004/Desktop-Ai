@@ -9,12 +9,22 @@ import type { IToolExecutor } from '@/types/realtimeVoice';
 import { createTask } from '@/backend/services/taskService';
 import { createAgentRun, recordAgentMessage } from '@/backend/services/agentRuntimeService';
 import { permissionManager } from '@/lib/security/permissionManager';
-import { SecurityValidator } from '@/lib/security/securityValidator';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import { openLink } from '@/lib/desktop/shell';
 import { specialist } from '@/data/specialists';
 import { startTeamTask } from '@/lib/agentTeam/client';
 import { isTeamAgentId, titleFromPrompt } from '@/lib/agentTeam/types';
+
+interface NativeResult { success: boolean; message?: string; result?: unknown }
+interface NativeMetrics { cpu_percent: number; memory_percent: number; uptime_str: string }
+type NativeInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+
+/** The bridge to the Windows program. There is none in a browser. */
+function nativeInvoke(): NativeInvoke | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const tauri = (window as Window & { __TAURI__?: { invoke?: NativeInvoke } }).__TAURI__;
+  return typeof tauri?.invoke === 'function' ? tauri.invoke.bind(tauri) as NativeInvoke : undefined;
+}
 
 export class ToolExecutor implements IToolExecutor {
   public async execute(
@@ -25,7 +35,7 @@ export class ToolExecutor implements IToolExecutor {
   ): Promise<{ success: boolean; message: string; result?: unknown }> {
     if (signal?.aborted) return { success: false, message: 'Action cancelled before execution.' };
     const actionUpper = (actionType || '').toUpperCase().trim();
-    const target = String(payload.target || payload.filename || payload.path || payload.command || payload.url || 'system');
+    const invoke = nativeInvoke();
 
     // -------------------------------------------------------------------------
     // 1. FILE DELETION (DELETE_FILE / DELETE_FOLDER)
@@ -305,8 +315,7 @@ export class ToolExecutor implements IToolExecutor {
     // -------------------------------------------------------------------------
     if (actionUpper === 'RUN_DIAGNOSTICS') {
       // Do not fabricate fleet health; report only verified desktop telemetry.
-      const invoke = typeof window !== 'undefined' ? (window as any).__TAURI__?.invoke : undefined;
-      if (typeof invoke !== 'function') {
+      if (!invoke) {
         return { success: false, message: 'Diagnostics unavailable: desktop telemetry bridge is not connected.' };
       }
       try {
@@ -325,8 +334,8 @@ export class ToolExecutor implements IToolExecutor {
       try {
         if (typeof window !== 'undefined') {
           // Native Tauri hardware telemetry
-          if ((window as any).__TAURI__?.invoke) {
-            const metrics = await (window as any).__TAURI__.invoke('get_system_metrics');
+          if (invoke) {
+            const metrics = await invoke<NativeMetrics>('get_system_metrics');
             return {
               success: true,
               message: `Live Telemetry - CPU: ${Math.round(metrics.cpu_percent)}%, RAM: ${Math.round(metrics.memory_percent)}%, Uptime: ${metrics.uptime_str}`,
@@ -363,17 +372,20 @@ export class ToolExecutor implements IToolExecutor {
       const url = String(payload.url);
       if (url.startsWith('https://') || url.startsWith('http://')) {
         if (typeof window !== 'undefined') {
-          if ((window as any).__TAURI__?.invoke) {
+          if (invoke) {
+            // Windows decides whether links may be opened. A refusal must not be bypassed below.
             try {
-              const tauriResult = await (window as any).__TAURI__.invoke('execute_pc_action', {
+              const opened = await invoke<NativeResult | null>('execute_pc_action', {
                 actionType: 'OPEN_URL',
                 target: url,
                 payload: { url },
               });
-              if (tauriResult?.success) {
-                return { success: true, message: tauriResult.message, result: { url } };
-              }
-            } catch {}
+              return opened?.success
+                ? { success: true, message: opened.message || 'The link was opened.', result: { url } }
+                : { success: false, message: opened?.message || 'The link was not opened.' };
+            } catch (err: unknown) {
+              return { success: false, message: err instanceof Error ? err.message : String(err) };
+            }
           }
           await openLink(url);
         }
@@ -434,10 +446,10 @@ export class ToolExecutor implements IToolExecutor {
       try {
         if (typeof window !== 'undefined') {
           // 8.1 Prioritize Native Tauri Win32 execution if running inside Tauri
-          if ((window as any).__TAURI__?.invoke) {
+          if (invoke) {
             try {
               const targetStr = String(payload.appName || payload.target || payload.filename || payload.path || '');
-              const tauriResult = await (window as any).__TAURI__.invoke('execute_pc_action', {
+              const tauriResult = await invoke<NativeResult | null>('execute_pc_action', {
                 actionType: actionUpper,
                 target: targetStr,
                 payload: payload || {},

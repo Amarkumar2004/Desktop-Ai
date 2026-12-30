@@ -2,90 +2,74 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { ArrowLeft, Monitor } from 'lucide-react';
+import AgentAvatar from '@/components/common/AgentAvatar';
+import Brand from '@/components/nav/Brand';
 import { ExternalLink } from '@/components/team/Markdown';
+import { TEAM_AGENT_IDS, TEAM_AGENTS } from '@/lib/agentTeam/types';
+import type { AgentId } from '@/types/dashboard';
 
-interface AuthCardLayoutProps {
-  children: React.ReactNode;
-  title: string;
-  subtitle: string;
-  backHref?: string;
-  backLabel?: string;
-  maxWidth?: string;
+/** Whom one signs in to: the four agents and what each of them does. */
+function TeamPanel() {
+  return (
+    <aside aria-label="Your AI team" className="hidden h-full flex-col justify-center rounded-3xl border border-amber-200/80 bg-linear-to-br from-amber-100 via-amber-50 to-white p-10 shadow-card lg:flex">
+      <h2 className="max-w-md text-3xl font-bold leading-tight tracking-tight text-stone-900">Say it or write it. Your AI team does it.</h2>
+      <p className="mt-2.5 text-sm text-stone-700">In Hindi or English, from a small question to a whole website.</p>
+      <ul className="mt-8 grid gap-3 xl:grid-cols-2">
+        {TEAM_AGENT_IDS.map((id) => (
+          <li key={id} className="flex items-center gap-3.5 rounded-2xl border border-white bg-white/75 p-3.5">
+            <AgentAvatar id={id.toLowerCase() as AgentId} size="lg" />
+            <p className="min-w-0 text-[12px] leading-snug text-stone-600">
+              <span className="block text-sm font-semibold text-stone-900">{id}, {TEAM_AGENTS[id].role}</span>
+              {TEAM_AGENTS[id].does}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
 }
 
-export default function AuthCardLayout({
-  children,
-  title,
-  subtitle,
-  backHref,
-  backLabel,
-  maxWidth = 'max-w-md',
-}: AuthCardLayoutProps) {
+/** This computer has no account service, as in the source code without its settings. */
+export function NoAccountsNotice() {
   return (
-    <div className="min-h-screen w-full bg-[#FDFBF7] text-stone-800 flex flex-col justify-between p-4 sm:p-6 lg:p-8 font-sans antialiased selection:bg-amber-200">
-      {/* Top Header with Logo */}
-      <div className="w-full max-w-6xl mx-auto flex items-center justify-between py-2">
-        <Link href="/" className="flex items-center gap-3 group select-none">
-          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-amber-500 shadow-sm text-white font-bold group-hover:scale-105 transition-transform">
-            <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current text-white">
-              <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
-            </svg>
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-stone-900 tracking-tight text-base lg:text-lg">
-                SUSI AI
-              </span>
-              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100/70 text-amber-800 border border-amber-200/60">
-                v{process.env.NEXT_PUBLIC_APP_VERSION}
-              </span>
-            </div>
-            <p className="text-[10px] font-medium text-stone-500 uppercase tracking-wider">
-              Autonomous Workforce
-            </p>
-          </div>
-        </Link>
+    <p className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+      <Monitor className="mt-px h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+      <span>Accounts are not set up here. SUSI works without one. <Link href="/" className="font-semibold underline underline-offset-2">Go to the dashboard</Link></span>
+    </p>
+  );
+}
 
-        {backHref && (
-          <Link
-            href={backHref}
-            className="text-xs font-semibold text-stone-500 hover:text-stone-900 px-3 py-1.5 rounded-lg hover:bg-stone-100/80 transition-colors"
-          >
-            {backLabel}
-          </Link>
-        )}
-      </div>
+interface AuthCardLayoutProps {
+  title: string;
+  subtitle: string;
+  /** The way back at the top right. */
+  back?: { href: string; label: string };
+  children: React.ReactNode;
+}
 
-      {/* Centered Auth Card */}
-      <div className="flex-1 flex items-center justify-center py-8">
-        <div className={`w-full ${maxWidth} animate-in fade-in zoom-in-95 duration-200`}>
-          <div className="bg-white border border-stone-200/80 rounded-2xl shadow-[0_4px_28px_rgba(0,0,0,0.04)] p-6 sm:p-8 space-y-6">
-            {/* Header / Titles */}
-            <div className="space-y-1 text-center sm:text-left">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-stone-900">
-                {title}
-              </h1>
-              <p className="text-xs sm:text-sm text-stone-500">{subtitle}</p>
-            </div>
-
-            {/* Body */}
-            <div>{children}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Footer */}
-      <div className="w-full max-w-6xl mx-auto py-4 text-center text-xs text-stone-400">
-        <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
-          <span>© 2026 SUSI AI Technologies Inc.</span>
-          <span>•</span>
-          <ExternalLink href="/security" className="hover:text-stone-600 transition-colors">Security Overview</ExternalLink>
-          <span>•</span>
-          <ExternalLink href="/privacy" className="hover:text-stone-600 transition-colors">Privacy Policy</ExternalLink>
-          <span>•</span>
-          <ExternalLink href="/terms" className="hover:text-stone-600 transition-colors">Terms of Service</ExternalLink>
-        </div>
-      </div>
+/** The frame of all pages around signing in. */
+export default function AuthCardLayout({ title, subtitle, back, children }: AuthCardLayoutProps) {
+  return (
+    <div className="page-bg flex min-h-dvh w-full flex-col px-4 text-stone-800 sm:px-6 lg:px-8">
+      <header className="mx-auto flex h-16 w-full max-w-6xl shrink-0 items-center justify-between">
+        <Link href="/" aria-label="SUSI AI, dashboard" className="group rounded-xl"><Brand /></Link>
+        {back && <Link href={back.href} className="btn btn-ghost"><ArrowLeft className="h-4 w-4" aria-hidden /> {back.label}</Link>}
+      </header>
+      <main className="mx-auto grid w-full max-w-6xl flex-1 content-center items-stretch gap-6 py-4 lg:grid-cols-[minmax(0,1fr)_27rem] xl:gap-8">
+        <TeamPanel />
+        <section aria-labelledby="auth-title" className="card mx-auto flex w-full max-w-md flex-col justify-center p-6 animate-in fade-in slide-in-from-bottom-4 sm:p-8 lg:max-w-none lg:min-h-[36rem]">
+          <h1 id="auth-title" className="text-2xl font-bold tracking-tight text-stone-900">{title}</h1>
+          <p className="mb-6 mt-1 text-pretty text-sm text-stone-600">{subtitle}</p>
+          {children}
+        </section>
+      </main>
+      <footer className="mx-auto flex w-full max-w-6xl shrink-0 flex-wrap items-center justify-center gap-x-5 gap-y-1 py-4 text-[12px] text-stone-600">
+        <span>© 2026 SUSI AI</span>
+        <ExternalLink href="/security" className="hover:text-stone-900 hover:underline">Security</ExternalLink>
+        <ExternalLink href="/privacy" className="hover:text-stone-900 hover:underline">Privacy</ExternalLink>
+        <ExternalLink href="/terms" className="hover:text-stone-900 hover:underline">Terms</ExternalLink>
+      </footer>
     </div>
   );
 }

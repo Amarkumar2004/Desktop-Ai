@@ -10,6 +10,7 @@
     "desktop:build": "tauri build --bundles nsis",
     "desktop:stage": "node scripts/stage-desktop.mjs",
     "lint": "eslint",
+    "typecheck": "tsc --noEmit --incremental false",
     "test": "vitest run"
   },
   "dependencies": {

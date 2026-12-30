@@ -291,21 +291,39 @@ describe('GET /api/news route handler', () => {
     expect(data.diagnostics.upstreamStatus).toBe('success');
   });
 
-  it('permanently purges articles exceeding the 12-hour server retention window', async () => {
+  it('keeps a story of the last 24 hours that the feed no longer holds', async () => {
+    const at = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000);
+    const story = (name: string, hours: number): GlobalNewsArticle => ({
+      id: `https://example.com/${name}`, url: `https://example.com/${name}`, title: `India story ${name}`, domain: 'example.com',
+      seendate: at(hours).toISOString(), firstIngestedAt: at(1).toISOString(), ingestedAtMs: at(1).getTime(), timeAgo: '',
+      countries: [{ code: 'IN', code3: 'IND', name: 'India', flag: '🇮🇳' }],
+    });
+    _setNewsCacheForTesting([story('morning', 20), story('yesterday', 25)]);
+    _clearCooldownForTesting();
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      articles: [{ url: 'https://example.com/now', title: 'India votes today', seendate: at(0.1).toISOString(), domain: 'example.com' }],
+    }), { status: 200 }));
+
+    const data = await (await GET(new NextRequest('http://localhost:3000/api/news?refresh=true'))).json();
+    expect(data.articles.map(({ id }: GlobalNewsArticle) => id)).toEqual(['https://example.com/now', 'https://example.com/morning']);
+    expect(data.countryHighlights[0]).toMatchObject({ code: 'IN', articleCount: 2 });
+  });
+
+  it('permanently purges articles exceeding the 24-hour server retention window', async () => {
     const now = Date.now();
-    const thirteenHoursAgo = now - 13 * 60 * 60 * 1000;
+    const twentyFiveHoursAgo = now - 25 * 60 * 60 * 1000;
     const twoHoursAgo = now - 2 * 60 * 60 * 1000;
 
     const testArticles: GlobalNewsArticle[] = [
       {
         id: 'https://example.com/expired-1',
         url: 'https://example.com/expired-1',
-        title: 'India Old Article Over 12h',
+        title: 'India Old Article Over 24h',
         domain: 'example.com',
-        seendate: new Date(thirteenHoursAgo).toISOString(),
-        firstIngestedAt: new Date(thirteenHoursAgo).toISOString(),
-        ingestedAtMs: thirteenHoursAgo,
-        timeAgo: '13h ago',
+        seendate: new Date(twentyFiveHoursAgo).toISOString(),
+        firstIngestedAt: new Date(twentyFiveHoursAgo).toISOString(),
+        ingestedAtMs: twentyFiveHoursAgo,
+        timeAgo: '25h ago',
         countries: [{ code: 'IN', code3: 'IND', name: 'India', flag: '🇮🇳' }],
       },
       {
@@ -338,16 +356,16 @@ describe('GET /api/news route handler', () => {
 
   it('never resurrects permanently expired articles on upstream refresh or re-fetch', async () => {
     const now = Date.now();
-    const fourteenHoursAgo = now - 14 * 60 * 60 * 1000;
+    const twentySixHoursAgo = now - 26 * 60 * 60 * 1000;
 
     const oldArticle: GlobalNewsArticle = {
       id: 'https://example.com/no-resurrect',
       url: 'https://example.com/no-resurrect',
       title: 'Breaking Defense Breakthrough in India',
       domain: 'example.com',
-      seendate: new Date(fourteenHoursAgo).toISOString(),
-      firstIngestedAt: new Date(fourteenHoursAgo).toISOString(),
-      ingestedAtMs: fourteenHoursAgo,
+      seendate: new Date(twentySixHoursAgo).toISOString(),
+      firstIngestedAt: new Date(twentySixHoursAgo).toISOString(),
+      ingestedAtMs: twentySixHoursAgo,
       timeAgo: '14h ago',
       countries: [{ code: 'IN', code3: 'IND', name: 'India', flag: '🇮🇳' }],
     };

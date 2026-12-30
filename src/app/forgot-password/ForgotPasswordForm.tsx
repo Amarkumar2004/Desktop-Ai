@@ -88,8 +88,7 @@ export default function ForgotPasswordForm({ invalidLink }: { invalidLink: boole
       <AuthCardLayout
         title="Check your inbox"
         subtitle="Check the inbox for the email address you entered."
-        backHref="/login"
-        backLabel="← Back to Sign In"
+        back={{ href: '/login', label: 'Sign in' }}
       >
         <div className="space-y-5 text-center sm:text-left">
           {/* Success Icon Badge */}
@@ -104,7 +103,7 @@ export default function ForgotPasswordForm({ invalidLink }: { invalidLink: boole
               If an account exists, recovery instructions were sent to{' '}
               <strong className="text-stone-900 font-bold">{email || 'your email'}</strong>.
             </p>
-            <p className="text-[11.5px] text-stone-500">
+            <p className="text-[12px] text-stone-500">
               Enter the recovery code from your newest email below. If you received a reset link, open it in the browser where you requested it.
             </p>
           </div>
@@ -155,15 +154,14 @@ export default function ForgotPasswordForm({ invalidLink }: { invalidLink: boole
     <AuthCardLayout
       title="Reset your password"
       subtitle="Enter your email and we’ll send reset instructions."
-      backHref="/login"
-      backLabel="← Back to Sign In"
+      back={{ href: '/login', label: 'Sign in' }}
     >
       {!isConfigured && (
         <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
           <Monitor className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
             <p className="font-semibold text-amber-950">Offline Desktop Mode Active</p>
-            <p className="text-[11.5px] text-amber-800 leading-relaxed">
+            <p className="text-[12px] text-amber-800 leading-relaxed">
               Supabase authentication credentials are not configured. Password resets apply to cloud-hosted workspaces.
             </p>
           </div>

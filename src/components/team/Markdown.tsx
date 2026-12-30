@@ -61,7 +61,7 @@ export default function Markdown({ text }: { text: string }) {
       const code: string[] = [];
       for (at++; at < lines.length && !/^\s*```/.test(lines[at]); at++) code.push(lines[at]);
       at++;
-      blocks.push(<pre key={key} className="overflow-x-auto rounded-xl bg-stone-900 p-3 font-mono text-[11.5px] leading-relaxed text-stone-100">{code.join('\n')}</pre>);
+      blocks.push(<pre key={key} className="overflow-x-auto rounded-xl bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">{code.join('\n')}</pre>);
       continue;
     }
 

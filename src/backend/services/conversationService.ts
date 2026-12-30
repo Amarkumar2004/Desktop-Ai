@@ -1,4 +1,4 @@
-import type { Conversation, Message } from '../types/database';
+import type { Conversation, Json, Message } from '../types/database';
 import { createClient, isSupabaseConfigured } from '@/backend/supabase/client';
 import { getActiveServerSupabaseContext } from '@/backend/supabase/requestContext';
 
@@ -18,7 +18,7 @@ export interface AddMessageInput {
   userId: string;
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, Json>;
 }
 
 /**

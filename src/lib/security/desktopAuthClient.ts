@@ -36,7 +36,7 @@ async function acquireBootstrapProof(): Promise<string | null> {
   }
 
   // 2. Check window-injected bootstrap variable (injected securely during webview initialization)
-  const injected = (window as any).__SUSI_BOOTSTRAP_TOKEN__;
+  const injected = (window as Window & { __SUSI_BOOTSTRAP_TOKEN__?: unknown }).__SUSI_BOOTSTRAP_TOKEN__;
   if (typeof injected === 'string' && injected.length > 0) {
     return injected;
   }

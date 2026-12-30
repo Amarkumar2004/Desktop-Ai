@@ -25,7 +25,7 @@ function KeyPages({ providers }: { providers: AiProviderConfig[] }) {
         <li key={id} className="flex items-center justify-between gap-3 py-2">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-stone-900">{name}</p>
-            <p className="text-[11px] leading-snug text-stone-600">{free ?? description}</p>
+            <p className="text-[12px] leading-snug text-stone-600">{free ?? description}</p>
           </div>
           {keyPage && <ExternalLink href={keyPage} className={`shrink-0 text-xs ${link}`}>{keyPageLabel ?? 'Get a key'}<ArrowUpRight className="h-3 w-3" aria-hidden /></ExternalLink>}
         </li>
@@ -180,7 +180,7 @@ export default function AddKeyForm({ connections, start, onSave, onVoice, onCanc
         {key && !key.problem && !config && (
           <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
             <p className="text-xs font-semibold text-stone-800">Which service is this key from?</p>
-            <p className="text-[11px] text-stone-600">Its form does not say it clearly, and SUSI sends keys only to their own service.</p>
+            <p className="text-[12px] text-stone-600">Its form does not say it clearly, and SUSI sends keys only to their own service.</p>
             <div className="flex flex-wrap gap-1.5">
               {key.providers.map((guess) => (
                 <button key={guess} type="button" onClick={() => { delay.current = 0; setChoice(guess); }} className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-900 hover:bg-amber-50">{aiProvider(guess)?.name}</button>
@@ -203,9 +203,9 @@ export default function AddKeyForm({ connections, start, onSave, onVoice, onCanc
                 </span>
               </p>
             )}
-            <label htmlFor={serviceId} className="ml-auto text-[11px] text-stone-600">{config ? 'Not right?' : 'All services'}</label>
+            <label htmlFor={serviceId} className="ml-auto text-[12px] text-stone-600">{config ? 'Not right?' : 'All services'}</label>
             <select id={serviceId} value={provider ?? ''} onChange={(event) => { delay.current = 0; setOwnAddress(undefined); setChoice(event.target.value as AiProviderId); }}
-              className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-800">
+              className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[12px] font-semibold text-stone-800">
               {!provider && <option value="" disabled>Choose a service</option>}
               {AI_PROVIDERS.map(({ id: service, name }) => <option key={service} value={service}>{name}</option>)}
             </select>
@@ -233,7 +233,7 @@ export default function AddKeyForm({ connections, start, onSave, onVoice, onCanc
             <p className="text-xs font-bold text-stone-800">Which model should SUSI use?</p>
             {found.note && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{found.note} You can save the key now, SUSI uses it as soon as it answers.</p>}
             <ModelList models={found.models} value={model} recommended={found.recommended} onChange={setPicked} />
-            {costs && <p className="text-[11px] text-stone-600">Answers of this model may cost money at {config?.company}. SUSI uses no other paid model there.</p>}
+            {costs && <p className="text-[12px] text-stone-600">Answers of this model may cost money at {config?.company}. SUSI uses no other paid model there.</p>}
             <UseSwitches value={uses} onChange={(name, on) => setUses({ ...uses, [name]: on })} />
           </div>
         )}
@@ -255,7 +255,7 @@ export default function AddKeyForm({ connections, start, onSave, onVoice, onCanc
 
       {(onCancel || found) && (
         <div className="flex items-center justify-end gap-2">
-          {previous && found && <p className="mr-auto text-[11px] text-stone-600">Replaces your saved key {previous.maskedKeySuffix}.</p>}
+          {previous && found && <p className="mr-auto text-[12px] text-stone-600">Replaces your saved key {previous.maskedKeySuffix}.</p>}
           {onCancel && <button type="button" onClick={onCancel} className="rounded-xl px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>}
           {found && (
             <button type="submit" disabled={saving || full} className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-600 disabled:opacity-60">

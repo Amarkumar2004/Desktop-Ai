@@ -24,7 +24,7 @@ interface Props {
 }
 
 const newWork = (): CodeWork => ({ id: crypto.randomUUID(), title: '', updatedAt: 0, turns: [], files: [] });
-const button = 'flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 transition-colors hover:border-stone-300 hover:text-stone-950 disabled:opacity-40';
+const button = 'btn btn-plain btn-small';
 
 function save(name: string, content: BlobPart, type: string): void {
   const link = document.createElement('a');
@@ -183,20 +183,20 @@ function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: s
     <div className="space-y-4">
       {(works.length > 1 || work.turns.length > 0) && (
         <nav aria-label="Earlier work" className="flex items-center gap-2 overflow-x-auto pb-1">
-          <button type="button" onClick={() => { open(newWork()); field.current?.focus(); }} className={`${button} shrink-0`}><Plus className="h-3.5 w-3.5" /> New</button>
+          <button type="button" onClick={() => { open(newWork()); field.current?.focus(); }} className={button}><Plus className="h-3.5 w-3.5" aria-hidden /> New</button>
           {works.map((item) => (
-            <span key={item.id} className={`flex shrink-0 items-center rounded-lg border text-[11px] font-semibold ${item.id === work.id ? 'border-amber-400 bg-amber-50 text-stone-900' : 'border-stone-200 bg-white text-stone-600'}`}>
+            <span key={item.id} className={`flex shrink-0 items-center rounded-lg border text-[12px] font-medium transition-colors ${item.id === work.id ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-stone-200 bg-white text-stone-700 hover:border-amber-300'}`}>
               <button type="button" aria-current={item.id === work.id} onClick={() => open(item)} title={item.title} className="max-w-48 truncate py-1.5 pl-2.5 pr-1">{item.title}</button>
-              <button type="button" onClick={() => remove(item.id)} aria-label={`Delete ${item.title}`} className="p-1.5 text-stone-400 hover:text-rose-700"><Trash2 className="h-3 w-3" /></button>
+              <button type="button" onClick={() => remove(item.id)} aria-label={`Delete ${item.title}`} title="Delete" className="p-1.5 text-stone-500 hover:text-rose-700"><Trash2 className="h-3.5 w-3.5" aria-hidden /></button>
             </span>
           ))}
         </nav>
       )}
 
       <div className={`grid items-start gap-4 ${files.length ? 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]' : ''}`}>
-        <section aria-label="Talk to LEX" className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900"><FileCode2 className="h-4 w-4 text-amber-600" /> {turns.length ? work.title || 'New code' : 'What code do you need?'}</h2>
-          {!turns.length && <p className="mt-1 text-xs text-stone-600">LEX writes or repairs single files at once. For a whole website or app with research, designs and tests, use &quot;Whole project&quot;.</p>}
+        <section aria-label="Talk to LEX" className="card p-4 sm:p-6">
+          <h2 className="text-lg font-bold tracking-tight text-stone-900 [overflow-wrap:anywhere]">{turns.length ? work.title || 'New code' : 'What code do you need?'}</h2>
+          {!turns.length && <p className="text-pretty text-xs text-stone-600">For a whole website or app with research, designs and tests, choose “Whole project” above.</p>}
 
           {turns.length > 0 && (
             <ol ref={talk} className="mt-3 max-h-[44vh] space-y-4 overflow-y-auto pr-1"
@@ -206,11 +206,11 @@ function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: s
                 const isLast = index === turns.length - 1;
                 return (
                   <li key={turn.id} className="space-y-2">
-                    <p className="ml-6 whitespace-pre-wrap rounded-xl bg-amber-50 px-3 py-2 text-xs text-stone-800 [overflow-wrap:anywhere]">{turn.request.length > 700 ? `${turn.request.slice(0, 700)}…` : turn.request}</p>
+                    <p className="ml-auto w-fit max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-amber-100 px-3.5 py-2.5 text-xs text-stone-900 [overflow-wrap:anywhere]">{turn.request.length > 700 ? `${turn.request.slice(0, 700)}…` : turn.request}</p>
                     {turn.answer && <Markdown text={turn.answer} />}
                     {turn.written.length > 0 && (
-                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                        Written: {turn.written.map((name) => <button key={name} type="button" onClick={() => { setPicked(name); setPanel('code'); }} className="rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 font-mono text-[10.5px] text-violet-900 hover:bg-violet-100">{name}</button>)}
+                      <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-stone-600">
+                        Written: {turn.written.map((name) => <button key={name} type="button" onClick={() => { setPicked(name); setPanel('code'); }} className="rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 font-mono text-2xs text-violet-900 hover:bg-violet-100">{name}</button>)}
                       </p>
                     )}
                     {isLive && <p role="status" className="flex items-center gap-2 text-xs text-stone-600"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 motion-reduce:animate-none" /> {live?.status}</p>}
@@ -225,7 +225,7 @@ function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: s
                         )}
                       </div>
                     )}
-                    {!isLive && turn.model && <p className="text-[10.5px] text-stone-400">{turn.model}</p>}
+                    {!isLive && turn.model && <p className="text-2xs text-stone-500">{turn.model}</p>}
                   </li>
                 );
               })}
@@ -236,36 +236,36 @@ function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: s
             <div role="group" aria-label="What LEX should do" className="flex flex-wrap gap-1.5">
               {CODE_KINDS.map(({ id, label }) => (
                 <button key={id} type="button" aria-pressed={kind === id} onClick={() => { setKind(id); field.current?.focus(); }}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${kind === id ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100'}`}>{label}</button>
+                  className={`rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${kind === id ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-stone-200 bg-white text-stone-600 hover:border-amber-300 hover:bg-amber-50 hover:text-stone-900'}`}>{label}</button>
               ))}
             </div>
             <textarea ref={field} value={request} rows={turns.length ? 3 : 6} maxLength={60_000} aria-label="Your request" onChange={(event) => setRequest(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) submit(); }}
               placeholder={turns.length ? 'What should change? Or ask something about the code' : hint}
-              className="w-full resize-y rounded-xl border border-stone-200 bg-stone-50 p-3 text-[13px] leading-relaxed text-stone-900 outline-none transition-all placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20" />
-            <div className="flex flex-wrap items-center gap-2">
+              className="field block w-full resize-y p-3 text-sm leading-relaxed" />
+            <div className="flex flex-wrap items-end gap-2">
               <ModelPicker />
               <input ref={chooser} type="file" multiple hidden onChange={(event) => void addFiles(event)} />
-              <button type="button" disabled={Boolean(live)} onClick={() => chooser.current?.click()} className={button}><FilePlus2 className="h-3.5 w-3.5" /> Add files</button>
-              {onWholeProject && <button type="button" disabled={!request.trim()} onClick={() => onWholeProject(request)} title="The four agents research, design, write and test it" className={button}><Hammer className="h-3.5 w-3.5" /> Give it to the team</button>}
+              <button type="button" disabled={Boolean(live)} onClick={() => chooser.current?.click()} className="btn btn-plain"><FilePlus2 className="h-4 w-4" aria-hidden /> Add files</button>
+              {onWholeProject && <button type="button" disabled={!request.trim()} onClick={() => onWholeProject(request)} title="The four agents research, design, write and test it" className="btn btn-plain"><Hammer className="h-4 w-4" aria-hidden /> Give it to the team</button>}
               {live ? (
-                <button type="button" onClick={() => abort.current?.abort()} className="ml-auto flex items-center gap-2 rounded-xl bg-stone-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-stone-900"><Square className="h-3.5 w-3.5 fill-current" /> Stop</button>
+                <button type="button" onClick={() => abort.current?.abort()} className="btn btn-plain ml-auto"><Square className="h-3.5 w-3.5 fill-current" aria-hidden /> Stop</button>
               ) : (
-                <button type="submit" disabled={!request.trim()} title="Ctrl + Enter" className="ml-auto flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-amber-600 active:scale-98 disabled:opacity-50"><Sparkles className="h-4 w-4" /> {turns.length ? 'Send' : 'Ask LEX'}</button>
+                <button type="submit" disabled={!request.trim()} title="Ctrl + Enter" className="btn btn-primary ml-auto"><Sparkles className="h-4 w-4" aria-hidden /> {turns.length ? 'Send' : 'Ask LEX'}</button>
               )}
             </div>
           </form>
         </section>
 
         {files.length > 0 && (
-          <section aria-label="Files" className="min-w-0 space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
+          <section aria-label="Files" className="card min-w-0 space-y-3 p-4 sm:p-5">
             <div className="flex flex-wrap items-center gap-2">
-              <div role="group" aria-label="View" className="flex rounded-lg border border-stone-200 bg-stone-100 p-0.5">
+              <div role="group" aria-label="View" className="flex rounded-xl bg-stone-200/60 p-1">
                 {([['code', 'Code', FileCode2], ['run', 'Run', Play]] as const).map(([id, label, Icon]) => (
                   <button key={id} type="button" aria-pressed={(showRun ? 'run' : 'code') === id} disabled={id === 'run' && (!canRun || Boolean(live))} onClick={() => setPanel(id)}
                     title={id === 'run' && !canRun ? 'Only pages (HTML) can run here' : undefined}
-                    className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold disabled:opacity-40 ${(showRun ? 'run' : 'code') === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500 hover:text-stone-800'}`}>
-                    <Icon className="h-3.5 w-3.5" /> {label}
+                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-40 ${(showRun ? 'run' : 'code') === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600 hover:text-stone-900'}`}>
+                    <Icon className={`h-4 w-4 ${(showRun ? 'run' : 'code') === id ? 'text-amber-600' : ''}`} aria-hidden /> {label}
                   </button>
                 ))}
               </div>
@@ -280,9 +280,9 @@ function CodeHelper({ owner, mode = 'auto', onWholeProject }: Props & { owner: s
               <>
                 <ul className="flex flex-wrap gap-1.5" aria-label="File list">
                   {files.map((file) => (
-                    <li key={file.path} className={`flex items-center rounded-lg border font-mono text-[11px] ${file.path === path ? 'border-violet-300 bg-violet-50 text-violet-950' : 'border-stone-200 bg-white text-stone-600'}`}>
+                    <li key={file.path} className={`flex items-center rounded-lg border font-mono text-[12px] ${file.path === path ? 'border-violet-300 bg-violet-50 text-violet-950' : 'border-stone-200 bg-white text-stone-600'}`}>
                       <button type="button" aria-current={file.path === path} onClick={() => setPicked(file.path)} className="max-w-56 truncate py-1 pl-2.5 pr-1">{file.path}</button>
-                      {live ? <span className="w-2" /> : <button type="button" aria-label={`Remove ${file.path}`} onClick={() => change((before) => ({ files: before.files.filter((item) => item.path !== file.path) }))} className="p-1 text-stone-400 hover:text-rose-700"><X className="h-3 w-3" /></button>}
+                      {live ? <span className="w-2" /> : <button type="button" aria-label={`Remove ${file.path}`} title="Remove" onClick={() => change((before) => ({ files: before.files.filter((item) => item.path !== file.path) }))} className="p-1.5 text-stone-500 hover:text-rose-700"><X className="h-3 w-3" aria-hidden /></button>}
                     </li>
                   ))}
                 </ul>

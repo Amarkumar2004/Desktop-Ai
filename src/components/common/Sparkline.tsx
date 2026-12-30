@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 
 interface SparklineProps {
   data: number[];
@@ -25,6 +25,7 @@ export default function Sparkline({
   className = '',
   strokeWidth = 1.8,
 }: SparklineProps) {
+  const gradientId = useId();
   if (!data || data.length < 2) return null;
 
   const min = customMin !== undefined ? customMin : Math.min(...data) * 0.9;
@@ -48,9 +49,7 @@ export default function Sparkline({
 
   const fillPathD = `${pathD} L ${points[points.length - 1].x} ${height} L ${points[0].x} ${height} Z`;
 
-  const gradientId = `spark-grad-${Math.random().toString(36).substring(2, 9)}`;
-
-  return (
+    return (
     <svg
       width={width}
       height={height}

@@ -31,7 +31,7 @@ export default function OwnVoiceSection({ owner, onNotice }: { owner: string; on
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 id="own-voice" className="text-sm font-bold text-stone-900">Voice from ElevenLabs</h2>
-          <p className="text-[11px] text-stone-600">Optional. With your ElevenLabs key and the ID of a voice or an agent, SUSI speaks with that voice.</p>
+          <p className="text-[12px] text-stone-600">Optional. With your ElevenLabs key and the ID of a voice or an agent, SUSI speaks with that voice.</p>
         </div>
         {!own && <button type="button" onClick={() => setChanging(true)} className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 hover:bg-stone-50"><Plus className="h-3.5 w-3.5" aria-hidden /> Add a voice</button>}
       </div>
@@ -42,9 +42,9 @@ export default function OwnVoiceSection({ owner, onNotice }: { owner: string; on
             <div className="min-w-0 flex-1 basis-48">
               <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-bold text-stone-900">
                 <span className="truncate">{own.name}</span>
-                <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${inUse ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-stone-200 bg-stone-100 text-stone-700'}`}>{inUse ? 'Speaks for SUSI' : 'Not in use here'}</span>
+                <span className={`rounded-full border px-2 py-0.5 text-2xs font-semibold ${inUse ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-stone-200 bg-stone-100 text-stone-700'}`}>{inUse ? 'Speaks for SUSI' : 'Not in use here'}</span>
               </h3>
-              <p className="mt-0.5 truncate text-[11px] text-stone-600">{own.agent && <>Voice of {own.agent} · </>}<span className="font-mono">••••{own.key.slice(-4)} · {own.model}</span></p>
+              <p className="mt-0.5 truncate text-[12px] text-stone-600">{own.agent && <>Voice of {own.agent} · </>}<span className="font-mono">••••{own.key.slice(-4)} · {own.model}</span></p>
             </div>
             <div className="flex items-center gap-1.5">
               {!inUse && <button type="button" className={action} onClick={() => chooseOwnVoice(true)}>Use it</button>}

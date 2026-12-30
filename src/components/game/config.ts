@@ -13,6 +13,8 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
   scale: {
     mode: Phaser.Scale.RESIZE,
     autoCenter: Phaser.Scale.NO_CENTER,
+    // If its box had no size for a moment, the map would break and stay black.
+    min: { width: 1, height: 1 },
   },
   physics: {
     default: "arcade",

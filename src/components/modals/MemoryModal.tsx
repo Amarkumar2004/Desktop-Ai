@@ -1,217 +1,82 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Database, X, Search, Loader2, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Brain, ChevronDown, Loader2, RefreshCw, Search } from 'lucide-react';
+import { TeamAvatar } from '@/components/team/look';
+import { TEAM_AGENT_IDS, type TeamAgentId } from '@/lib/agentTeam/types';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
-import Overlay from './Overlay';
+import WindowFrame from './WindowFrame';
 
-interface MemoryModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface Entry { agent: TeamAgentId; name: string; text: string; at: string }
+
+const asText = (content: unknown) => (typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+
+async function readMemory(): Promise<Entry[]> {
+  const all = await Promise.all(TEAM_AGENT_IDS.map(async (agent) => {
+    const answer = await fetchWithDesktopAuth(`/api/agents/orchestrate?agentId=${agent}`);
+    if (answer.status === 401) throw new Error('Sign in to see what the agents remember.');
+    if (!answer.ok) return [];
+    const { memory } = await answer.json() as { memory?: Array<{ memory_key: string; content: unknown; updated_at?: string }> };
+    return (memory ?? []).map((item): Entry => ({ agent, name: item.memory_key, text: asText(item.content), at: item.updated_at ?? '' }));
+  }));
+  return all.flat().sort((a, b) => b.at.localeCompare(a.at));
 }
 
-interface RealMemoryEntry {
-  id: string;
-  agentId: 'SUSI' | 'SPY' | 'EURO' | 'LEX';
-  memoryKey: string;
-  content: unknown;
-  updatedAt?: string;
-}
-
-const AGENTS: Array<'SUSI' | 'SPY' | 'EURO' | 'LEX'> = ['SUSI', 'SPY', 'EURO', 'LEX'];
-
-export default function MemoryModal({ isOpen, onClose }: MemoryModalProps) {
-  const [entries, setEntries] = useState<RealMemoryEntry[]>([]);
-  const [selectedEntry, setSelectedEntry] = useState<RealMemoryEntry | null>(null);
+/** What the agents have kept from their work. */
+export default function MemoryModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [problem, setProblem] = useState('');
   const [query, setQuery] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadMemories = async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const results = await Promise.all(
-        AGENTS.map(async (agentId) => {
-          const res = await fetchWithDesktopAuth(`/api/agents/orchestrate?agentId=${agentId}`);
-          if (!res.ok) {
-            if (res.status === 401) {
-              throw new Error('Authentication required to inspect agent memory.');
-            }
-            return [];
-          }
-          const data = await res.json();
-          const items = Array.isArray(data?.memory) ? data.memory : [];
-          return items.map(
-            (item: { memory_key: string; content: unknown; updated_at?: string }) => ({
-              id: `${agentId}:${item.memory_key}`,
-              agentId,
-              memoryKey: item.memory_key,
-              content: item.content,
-              updatedAt: item.updated_at,
-            })
-          );
-        })
-      );
-      const flattened = results
-        .flat()
-        .sort((a, b) => {
-          const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-          const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-          return tB - tA;
-        });
-      setEntries(flattened);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load persisted agent memory.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
+  const load = useCallback(() => {
+    setEntries(null);
+    setProblem('');
+    readMemory().then(setEntries, (error: Error) => setProblem(error.message));
+  }, []);
   useEffect(() => {
-    if (!isOpen) return;
-    void loadMemories();
-  }, [isOpen]);
-
+    if (isOpen) load();
+  }, [isOpen, load]);
   if (!isOpen) return null;
 
-  const normalizedQuery = query.trim().toLowerCase();
-  const filtered = entries.filter((entry) => {
-    if (!normalizedQuery) return true;
-    return (
-      entry.agentId.toLowerCase().includes(normalizedQuery) ||
-      entry.memoryKey.toLowerCase().includes(normalizedQuery) ||
-      JSON.stringify(entry.content).toLowerCase().includes(normalizedQuery)
-    );
-  });
+  const wanted = query.trim().toLowerCase();
+  const found = entries?.filter(({ agent, name, text }) => !wanted || `${agent} ${name} ${text}`.toLowerCase().includes(wanted));
 
   return (
-    <Overlay label="Memory of the agents" onClose={onClose}>
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-stone-200/80 p-5 space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600">
-              <Database className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-stone-900">Persisted Agent Memory</h3>
-              <p className="text-[11px] text-stone-500">
-                Real knowledge &amp; task artifacts stored by SUSI, SPY, EURO, and LEX
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => void loadMemories()}
-              disabled={isLoading}
-              title="Refresh persisted memory"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              onClick={onClose}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Search */}
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter persisted memory by agent, key, or content..."
-            className="w-full pl-8 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl text-stone-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
-          />
-        </div>
-
-        {error && (
-          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800">
-            {error}
-          </div>
-        )}
-
-        {/* Memory List */}
-        {isLoading ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-stone-500">
-            <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
-            Loading persisted agent memory...
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="py-10 text-center text-xs text-stone-500 border border-dashed border-stone-200 rounded-xl bg-stone-50">
-            {entries.length === 0
-              ? 'No persisted agent memory recorded yet. Run a multi-agent task to populate memory.'
-              : 'No memory records match your filter.'}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
-            {filtered.map((entry) => {
-              const isSelected = selectedEntry?.id === entry.id;
-              return (
-                <div
-                  key={entry.id}
-                  onClick={() => setSelectedEntry(entry)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition-all ${
-                    isSelected
-                      ? 'bg-amber-50/70 border-amber-300 shadow-xs'
-                      : 'bg-stone-50/50 border-stone-200/70 hover:bg-white hover:border-stone-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-200/70 text-stone-700">
-                      {entry.agentId}
-                    </span>
-                    <span className="text-[10px] font-mono text-stone-500">
-                      {entry.updatedAt ? new Date(entry.updatedAt).toLocaleString() : 'Persisted'}
-                    </span>
-                  </div>
-                  <div className="font-bold text-stone-900 text-xs mb-1 line-clamp-1">
-                    {entry.memoryKey}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Details preview banner */}
-        {selectedEntry && (
-          <div className="p-3 bg-stone-900 text-white rounded-xl text-xs space-y-1.5 animate-in fade-in duration-150">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-amber-400">
-                [{selectedEntry.agentId}] {selectedEntry.memoryKey}
-              </span>
-              <span className="text-[10px] text-stone-400 font-mono">
-                {selectedEntry.updatedAt
-                  ? new Date(selectedEntry.updatedAt).toLocaleTimeString()
-                  : 'Stored'}
-              </span>
-            </div>
-            <pre className="text-stone-300 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-40 whitespace-pre-wrap">
-              {JSON.stringify(selectedEntry.content, null, 2)}
-            </pre>
-          </div>
-        )}
-
-        {/* Footer */}
-        <div className="flex items-center justify-between pt-2 border-t border-stone-100 text-xs text-stone-500">
-          <span>
-            Persisted Entries: <strong>{entries.length}</strong>
-          </span>
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 bg-stone-800 hover:bg-stone-900 text-white text-xs font-medium rounded-xl transition-colors cursor-pointer"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </Overlay>
+    <WindowFrame
+      icon={Brain}
+      title="Memory of the agents"
+      text="What SUSI, SPY, EURO and LEX have kept from their work"
+      width="max-w-2xl"
+      onClose={onClose}
+      actions={<button type="button" onClick={load} disabled={!entries && !problem} aria-label="Load again" title="Load again" className="btn btn-ghost btn-icon"><RefreshCw className="h-4 w-4" aria-hidden /></button>}
+    >
+      {problem ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">{problem}</p>
+        : !found ? <p role="status" className="flex items-center justify-center gap-2 py-10 text-xs text-stone-600"><Loader2 className="h-4 w-4 animate-spin text-amber-600" aria-hidden /> Loading</p>
+          : entries?.length ? (
+            <>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" aria-hidden />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search the memory" placeholder="Search" className="field w-full pl-9" />
+              </div>
+              <ul className="mt-3 space-y-2">
+                {found.map((entry) => (
+                  <li key={`${entry.agent}:${entry.name}`}>
+                    <details className="group rounded-xl border border-stone-200 transition-colors open:border-amber-300 hover:border-amber-300">
+                      <summary className="flex list-none items-center gap-3 p-2.5 [&::-webkit-details-marker]:hidden">
+                        <TeamAvatar id={entry.agent} size="sm" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-semibold text-stone-900">{entry.name}</span>
+                          <span className="block text-2xs text-stone-600">{entry.agent}{entry.at && `, ${new Date(entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}</span>
+                        </span>
+                        <ChevronDown className="h-4 w-4 shrink-0 text-stone-500 transition-transform group-open:rotate-180" aria-hidden />
+                      </summary>
+                      <pre className="max-h-72 select-text overflow-auto whitespace-pre-wrap border-t border-stone-100 bg-stone-50 p-3 font-mono text-[12px] leading-relaxed text-stone-800 [overflow-wrap:anywhere]">{entry.text}</pre>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+              {!found.length && <p className="py-8 text-center text-xs text-stone-600">Nothing fits.</p>}
+            </>
+          ) : <p className="py-10 text-center text-xs text-stone-600">The agents have not kept anything yet. They do so while they work on a task in the swarm.</p>}
+    </WindowFrame>
   );
 }

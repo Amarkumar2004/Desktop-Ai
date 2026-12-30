@@ -1,524 +1,326 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import {
-  Mic,
-  MicOff,
-  Volume2,
-  Users,
-  Square,
-  Sparkles,
-  Wifi,
-  WifiOff,
-  RotateCcw,
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AudioLines, ChevronDown, Languages, Mic, MicOff, ShieldAlert, Square, type LucideIcon } from 'lucide-react';
+import AgentAvatar from '@/components/common/AgentAvatar';
+import { AGENT_LOOK } from '@/components/team/look';
+import SpecialistFace from '@/components/team/SpecialistFace';
 import { VoiceMemory } from '@/components/voice/VoiceMemory';
 import VoiceSelect from '@/components/voice/VoiceSelect';
-import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
-import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
-import type { Agent } from '@/types/dashboard';
-import { VOICE_LANGUAGES, type VoiceLang, type VoiceState } from '@/types/realtimeVoice';
+import { useLiveAgentStatus } from '@/lib/agentStatusAdapter';
+import type { AgentsAtWork } from '@/lib/agentTeam/specialistWork';
+import { TEAM_AGENTS, type TeamAgentId } from '@/lib/agentTeam/types';
+import { useInApp } from '@/lib/hooks/useInApp';
 import { ApprovalService } from '@/lib/security/approvalService';
-import { PermissionRequest } from '@/lib/security/types';
+import type { PermissionRequest } from '@/lib/security/types';
+import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
+import { GREETINGS, yesOrNo } from '@/lib/voice/words';
+import type { Agent, TaskItem } from '@/types/dashboard';
+import { VOICE_LANGUAGES, type VoiceLang, type VoiceState } from '@/types/realtimeVoice';
+import { wavePaths, type WaveEnds } from './waves';
 
-interface Wire { from: [x: number, y: number]; to: [x: number, y: number] }
+interface Wave extends WaveEnds { id: TeamAgentId; path: string }
 
-const AGENTS_LIST = [
-  {
-    id: 'LEX',
-    name: 'LEX',
-    role: 'Development',
-    initials: 'LE',
-    color: '#8B5CF6',
-    gradient: 'from-purple-500 to-indigo-600',
-    cardBorder: 'border-purple-200/70 hover:border-purple-300',
-    cardBg: 'bg-purple-50/40 hover:bg-purple-50/70',
-    dotBg: 'bg-purple-500',
-    barColor: '#A855F7',
-  },
-  {
-    id: 'SUSI',
-    name: 'SUSI',
-    role: 'Manager & Tester',
-    initials: 'SU',
-    color: '#3B82F6',
-    gradient: 'from-blue-500 to-cyan-500',
-    cardBorder: 'border-blue-200/70 hover:border-blue-300',
-    cardBg: 'bg-blue-50/40 hover:bg-blue-50/70',
-    dotBg: 'bg-blue-500',
-    barColor: '#3B82F6',
-  },
-  {
-    id: 'SPY',
-    name: 'SPY',
-    role: 'Research',
-    initials: 'SP',
-    color: '#F59E0B',
-    gradient: 'from-amber-500 to-orange-500',
-    cardBorder: 'border-amber-200/70 hover:border-amber-300',
-    cardBg: 'bg-amber-50/40 hover:bg-amber-50/70',
-    dotBg: 'bg-amber-500',
-    barColor: '#F59E0B',
-  },
-  {
-    id: 'EURO',
-    name: 'EURO',
-    role: 'Analysis',
-    initials: 'EU',
-    color: '#10B981',
-    gradient: 'from-emerald-500 to-teal-500',
-    cardBorder: 'border-emerald-200/70 hover:border-emerald-300',
-    cardBg: 'bg-emerald-50/40 hover:bg-emerald-50/70',
-    dotBg: 'bg-emerald-500',
-    barColor: '#10B981',
-  },
-];
+/** In the order of the work: the manager first, the developer last. */
+const TEAM: TeamAgentId[] = ['SUSI', 'SPY', 'EURO', 'LEX'];
+/** Each agent has one colour, for the card and for the wave to the microphone. */
+const COLORS: Record<TeamAgentId, { wave: string; free: string; atWork: string }> = {
+  SUSI: { wave: '#3B82F6', free: 'bg-blue-50 hover:border-blue-300', atWork: 'border-blue-400 bg-blue-100' },
+  SPY: { wave: '#F59E0B', free: 'bg-amber-50 hover:border-amber-300', atWork: 'border-amber-400 bg-amber-100' },
+  EURO: { wave: '#10B981', free: 'bg-emerald-50 hover:border-emerald-300', atWork: 'border-emerald-400 bg-emerald-100' },
+  LEX: { wave: '#8B5CF6', free: 'bg-violet-50 hover:border-violet-300', atWork: 'border-violet-400 bg-violet-100' },
+};
+/** How high the waves end at the microphone, from its middle, as a part of its radius. */
+const ENDS = [-0.7, -0.24, 0.24, 0.7];
+/** So many specialists are shown with their face. */
+const FACES = 3;
+/** The seconds that a face needs along a wave, as in "animate-wave-ride". */
+const RIDE = 2.7;
 
-const WIRE_COLORS = [
-  { gradientId: 'glex', fillColor: '#C084FC', dur: '2.4s' },
-  { gradientId: 'gsusi', fillColor: '#60A5FA', dur: '2.0s' },
-  { gradientId: 'gspy', fillColor: '#FCD34D', dur: '2.7s' },
-  { gradientId: 'geuro', fillColor: '#34D399', dur: '2.2s' },
-];
+/** How the microphone looks, and what SUSI does meanwhile. */
+const ORB: Record<VoiceState, { text: string; orb: string; ring: string; susi?: string }> = {
+  idle: { text: 'Tap and talk', orb: 'from-blue-500 to-violet-500 shadow-[0_12px_28px_-10px_var(--color-blue-500)]', ring: 'bg-indigo-500/10' },
+  listening: { text: 'I am listening', susi: 'Listening to you', orb: 'from-rose-500 to-rose-400 shadow-[0_12px_28px_-10px_var(--color-rose-500)]', ring: 'bg-rose-500/10' },
+  thinking: { text: 'Working on it', susi: 'Working on it', orb: 'from-amber-500 to-orange-400 shadow-[0_12px_28px_-10px_var(--color-amber-500)]', ring: 'bg-amber-500/12' },
+  speaking: { text: 'Speaking. Tap to interrupt.', susi: 'Talking to you', orb: 'from-violet-500 to-indigo-500 shadow-[0_12px_28px_-10px_var(--color-violet-500)]', ring: 'bg-violet-500/12' },
+  error: { text: 'That did not work. Tap to try again.', orb: 'from-blue-500 to-violet-500 shadow-[0_12px_28px_-10px_var(--color-blue-500)]', ring: 'bg-stone-500/10' },
+};
+/** A microphone level that counts as loud. */
+const LOUD = 0.04;
+/** Who works is known from the agents themselves. A task that nobody has started keeps nobody busy. */
+const NO_TASKS: TaskItem[] = [];
+const PILL = 'relative flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-[12px] font-semibold text-stone-700 transition-colors hover:border-amber-300 focus-within:ring-2 focus-within:ring-amber-400';
+/** The list lies over its whole button, so that a click anywhere opens it. */
+const LIST = 'absolute inset-0 w-full cursor-pointer appearance-none opacity-0';
 
-interface OracleVoiceCardProps {
-  agents: Agent[];
-  voice: VoiceAssistant;
-  onSelectAgent: (agentId: string) => void;
-  onChangeMode: () => void;
+/** The classes "border-(--agent)" and "bg-(--agent)" take this colour. */
+const inColorOf = (id: TeamAgentId) => ({ '--agent': COLORS[id].wave }) as React.CSSProperties;
+
+/** A setting: what is chosen, below the list to choose from. */
+function Choice({ icon: Icon, chosen, children }: { icon: LucideIcon; chosen: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <span className={PILL}>
+      <Icon className="h-3.5 w-3.5 shrink-0 text-indigo-500" aria-hidden />
+      <span className="max-w-28 truncate" aria-hidden>{chosen}</span>
+      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-400" aria-hidden />
+      {children}
+    </span>
+  );
 }
 
-const never = () => () => {};
+/** "English (India)" is only "English" where there is little room. */
+function LanguageName({ language }: { language: VoiceLang }) {
+  const name = VOICE_LANGUAGES[language];
+  const cut = name.search(/ [/(]/);
+  return cut < 0 ? name : <>{name.slice(0, cut)}<span className="@max-2xl:hidden">{name.slice(cut)}</span></>;
+}
 
-export default function OracleVoiceCard({ agents, voice, onSelectAgent, onChangeMode }: OracleVoiceCardProps) {
-  const { state: sessionState, live, mode: voiceMode, heard, caption, handsFree, microphones, microphoneId, followLevel } = voice;
-  const micMeter = useRef<HTMLMeterElement | null>(null);
-  const [pendingPerm, setPendingPerm] = useState<PermissionRequest | null>(null);
-  const inApp = useSyncExternalStore(never, isNativeDesktop, () => false);
+interface VoiceCardProps {
+  agents: Agent[];
+  /** Who works on a task right now. */
+  atWork: AgentsAtWork;
+  /** What SUSI does right now besides the tasks: an answer in the chat, or a step on this PC. */
+  susiDoes?: string;
+  voice: VoiceAssistant;
+  /** The first name of the user. */
+  name?: string;
+  /** Only the AI on this PC may be used. */
+  offline: boolean;
+  onSelectAgent: (agent: Agent) => void;
+}
 
-  // Dynamic wire positioning
-  const dotRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const receivingDotRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const wireContainerRef = useRef<HTMLDivElement>(null);
-  const [wires, setWires] = useState<Wire[]>([]);
-  // Listen to active permission changes
+/**
+ * The top of the dashboard: the team in one box, the microphone in the other, and a wave from each agent to it.
+ * The height stays the same while SUSI talks or works, because Agent Town below gets the rest of the screen.
+ */
+export default function VoiceCard({ agents, atWork, susiDoes, voice, name, offline, onSelectAgent }: VoiceCardProps) {
+  const { state, live, heard, caption, handsFree, followLevel } = voice;
+  const talking = isTalking(voice);
+  const inApp = useInApp();
+  const [asked, setAsked] = useState<PermissionRequest | null>(null);
+  const team = TEAM.flatMap((id) => {
+    const agent = agents.find((item) => item.id.toUpperCase() === id);
+    if (!agent) return [];
+    const task = atWork[id];
+    const inTask = task || agent.status === 'Busy' ? task?.activity || task?.title || agent.currentTask || 'Working' : '';
+    // SUSI is also the one who listens, talks, writes and uses this PC.
+    const now = (id === 'SUSI' && (ORB[state].susi ?? susiDoes)) || inTask;
+    return [{ id, agent, now, people: task?.people ?? [] }];
+  });
+  const busy = team.filter(({ now }) => now).length;
+  const status = useLiveAgentStatus(agents, NO_TASKS, { isDisconnected: offline });
+  const away = status.offline === status.total;
+
+  const area = useRef<HTMLDivElement>(null);
+  const teamBox = useRef<HTMLDivElement>(null);
+  const cards = useRef<Partial<Record<TeamAgentId, HTMLButtonElement | null>>>({});
+  const voiceBox = useRef<HTMLDivElement>(null);
+  const ring = useRef<HTMLDivElement>(null);
+  const orb = useRef<HTMLButtonElement>(null);
+  const [waves, setWaves] = useState<Wave[]>([]);
+
+  useEffect(() => ApprovalService.onPermissionChange(setAsked), []);
+
+  // The ring around the microphone grows with the voice, so that everybody sees whether they are heard.
   useEffect(() => {
-    return ApprovalService.onPermissionChange((req) => {
-      setPendingPerm(req);
-    });
-  }, []);
+    if (state !== 'listening') return;
+    const button = orb.current;
+    const stop = followLevel((level) => button?.style.setProperty('--level', Math.min(1, level / LOUD).toFixed(2)));
+    return () => {
+      stop();
+      button?.style.removeProperty('--level');
+    };
+  }, [state, followLevel]);
 
-  useEffect(() => followLevel((level) => {
-    if (micMeter.current) micMeter.current.value = level;
-  }), [followLevel]);
-
-  // The wires go from the dot of each agent to its dot beside the microphone, wherever both are.
+  // The waves go from each agent to the microphone, wherever both are.
   useEffect(() => {
-    const area = wireContainerRef.current;
-    if (!area) return;
+    const box = area.current;
+    const talk = voiceBox.current;
+    if (!box || !talk) return;
     const measure = () => {
-      const { left, top } = area.getBoundingClientRect();
-      const centre = (dot: HTMLDivElement): Wire['from'] => {
-        const box = dot.getBoundingClientRect();
-        return [Math.round(box.left + box.width / 2 - left), Math.round(box.top + box.height / 2 - top)];
-      };
-      setWires(dotRefs.current.flatMap((dot, index) => {
-        const target = receivingDotRefs.current[index];
-        // On a narrow screen the parts stand below each other, without wires.
-        return dot && target?.offsetParent ? [{ from: centre(dot), to: centre(target) }] : [];
-      }));
+      const { left, top } = box.getBoundingClientRect();
+      const target = ring.current?.getBoundingClientRect();
+      const teamRight = teamBox.current?.getBoundingClientRect().right;
+      if (!target || teamRight === undefined) return;
+      const voiceLeft = talk.getBoundingClientRect().left;
+      const radius = target.width / 2 + 4;
+      // On a narrow screen the boxes stand below each other, without waves.
+      const ends = teamRight > voiceLeft ? [] : TEAM.flatMap((id, index) => {
+        const card = cards.current[id]?.getBoundingClientRect();
+        if (!card) return [];
+        const from: WaveEnds['from'] = [Math.round(card.right - left), Math.round(card.top + card.height / 2 - top)];
+        const to: WaveEnds['to'] = [
+          Math.round(target.left + target.width / 2 - left - radius * Math.sqrt(1 - ENDS[index] ** 2)),
+          Math.round(target.top + target.height / 2 - top + radius * ENDS[index]),
+        ];
+        return [{ id, from, to }];
+      });
+      const paths = wavePaths(ends, Math.round((teamRight + voiceLeft) / 2 - left));
+      setWaves(ends.map((end, index) => ({ ...end, path: paths[index] })));
     };
     const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    for (const dot of receivingDotRefs.current) if (dot?.parentElement?.parentElement) observer.observe(dot.parentElement.parentElement);
+    // The microphone moves with everything above and below it.
+    for (const part of [box, talk, ...talk.children, ...Object.values(cards.current)]) if (part) observer.observe(part);
     return () => observer.disconnect();
-  }, []);
+  }, [team.length]);
 
-  const stateLabel: Record<VoiceState, string> = {
-    idle: 'Ready to Talk',
-    listening: live ? 'Listening. Just talk.' : 'Listening...',
-    thinking: 'Working on it...',
-    speaking: 'Speaking (Tap to interrupt)',
-    error: 'Voice error',
-  };
-
-  const stateBadge: Record<VoiceState, string> = {
-    idle: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    listening: 'bg-rose-50 text-rose-600 border-rose-200 animate-pulse',
-    thinking: 'bg-amber-50 text-amber-600 border-amber-200 animate-pulse',
-    speaking: 'bg-purple-50 text-purple-700 border-purple-200 animate-pulse',
-    error: 'bg-stone-50 text-stone-700 border-stone-200',
-  };
+  const OrbIcon = state === 'listening' || state === 'thinking' ? MicOff : state === 'speaking' ? Square : Mic;
+  const ways = offline ? 'SUSI answers with the AI on this PC.'
+    : live ? 'Talk as with a person. You can interrupt at any time.'
+      : 'One question at a time. SUSI answers when you have finished.';
+  const words = heard ? `“${heard}”` : caption;
+  // Words that come one after the other are shown from their end, like a subtitle. A whole answer is shown from its beginning.
+  const growing = Boolean(heard) || live;
 
   return (
-    <div className="w-full bg-white border border-stone-100 rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.03)] p-4 flex flex-col min-h-[300px] justify-between overflow-hidden">
-      <div className="flex flex-col md:flex-row w-full items-stretch gap-3 flex-1">
-        {/* ══════════════════════════════════════════ */}
-        {/* LEFT PANEL — AGENT STATUS                 */}
-        {/* ══════════════════════════════════════════ */}
-        <div className="flex flex-col w-full md:w-[36%] border-b md:border-b-0 md:border-r border-stone-100 pr-0 md:pr-3 pb-2.5 md:pb-0 justify-between">
-          {/* Header */}
-          <div className="flex items-center justify-between pb-2 border-b border-stone-100 shrink-0">
-            <div className="flex items-center gap-2">
-              <div className="w-6.5 h-6.5 rounded-lg flex items-center justify-center bg-purple-100/80 border border-purple-200">
-                <Users className="w-3.5 h-3.5 text-purple-600" />
-              </div>
-              <div>
-                <p className="text-[11px] font-extrabold text-stone-800 uppercase tracking-wider leading-none">
-                  AGENT WORKFORCE
-                </p>
-                <p className="text-[9px] font-semibold text-stone-400 mt-0.5 uppercase tracking-wider">
-                  {agents.length} agent records
-                </p>
-              </div>
-            </div>
+    <section aria-labelledby="voice-title" className="@container flex flex-col wide:flex-[1_0_auto]">
+      <div ref={area} className="relative isolate grid grow gap-3 @md:grid-cols-[12.25rem_minmax(0,1fr)] @md:gap-8 @xl:grid-cols-[13.5rem_minmax(0,1fr)] @xl:gap-10 @2xl:grid-cols-[15rem_minmax(0,1fr)] @3xl:grid-cols-[16rem_minmax(0,1fr)] @3xl:gap-14">
+        <svg className="pointer-events-none absolute inset-0 z-1 h-full w-full" aria-hidden>
+          {waves.map(({ id, from, to, path }) => {
+            const works = team.some((item) => item.id === id && item.now);
+            const color = COLORS[id].wave;
+            return (
+              <g key={id} fill="none" stroke={color} strokeLinecap="round" className={`transition-opacity duration-500 ${busy && !works ? 'opacity-35' : ''}`}>
+                <path d={path} strokeWidth={works ? 13 : 8} className={works ? 'animate-at-work opacity-40' : 'opacity-16'} />
+                <path d={path} strokeWidth={works ? 3.5 : 2.5} />
+                {works && <path d={path} pathLength={90} stroke="white" strokeWidth="2.5" strokeDasharray="3 27" className="animate-wave-lights motion-reduce:hidden" />}
+                <circle cx={from[0]} cy={from[1]} r="4.5" fill={color} stroke="white" strokeWidth="2" />
+                <circle cx={to[0]} cy={to[1]} r={works ? 4.5 : 3.5} fill={color} stroke="none" />
+              </g>
+            );
+          })}
+        </svg>
+        {/* Whoever works rides along the wave: the specialists, or else the agent itself. */}
+        {waves.flatMap(({ id, path }) => {
+          const worker = team.find((item) => item.id === id && item.now);
+          if (!worker) return [];
+          const faces = worker.people.flatMap(({ name: person, specialist }) => (specialist
+            ? [{ key: person, face: <SpecialistFace id={specialist} size={20} className="rounded-none" /> }] : [])).slice(0, FACES);
+          if (!faces.length) faces.push({ key: id, face: <AgentAvatar id={worker.agent.id} size="xs" /> });
+          return faces.map(({ key, face }, index) => (
+            <span
+              key={`${id} ${key}`}
+              aria-hidden
+              className="animate-wave-ride pointer-events-none absolute left-0 top-0 z-1 motion-reduce:hidden"
+              style={{ ...inColorOf(id), offsetPath: `path("${path}")`, animationDelay: `${(index * RIDE) / faces.length}s` }}
+            >
+              <span className="animate-at-work absolute -inset-1 rounded-full bg-(--agent) opacity-50" />
+              <span className="relative flex overflow-hidden rounded-full border-2 border-(--agent) bg-white">{face}</span>
+            </span>
+          ));
+        })}
+
+        <div ref={teamBox} className="card flex min-w-0 flex-col gap-2 p-3 @max-md:order-2">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h2 className="card-title">Your team</h2>
+            <span className={`flex items-center gap-1.5 text-[12px] font-semibold ${busy ? 'text-sky-700' : away ? 'text-stone-500' : 'text-emerald-700'}`}>
+              <span className={`h-2 w-2 rounded-full ${busy ? 'animate-pulse bg-sky-500' : away ? 'bg-stone-400' : 'bg-emerald-500'}`} aria-hidden />
+              {busy ? `${busy} working` : away ? 'Offline' : 'All ready'}
+            </span>
           </div>
-
-          {/* Agent Cards */}
-          <div className="flex flex-col gap-2 my-auto py-2 justify-between flex-1">
-            {AGENTS_LIST.map((agent, index) => (
-              <div
-                key={agent.id}
-                onClick={() => onSelectAgent(agent.id)}
-                className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border ${agent.cardBorder} ${agent.cardBg} transition-all cursor-pointer group`}
-              >
-                {/* Avatar */}
-                <div
-                  className={`w-7 h-7 rounded-full bg-gradient-to-br ${agent.gradient} text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform`}
-                >
-                  {agent.initials}
-                </div>
-
-                {/* Name + Role */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11.5px] font-extrabold text-stone-800 leading-tight">
-                      {agent.name}
-                    </p>
-                    <span className="rounded border border-stone-200 bg-stone-50 px-1.5 text-[8.5px] font-bold text-stone-600">
-                      {agents.find((item) => item.id.toUpperCase() === agent.id)?.status ?? 'Unknown'}
-                    </span>
-                  </div>
-                  <p className="text-[9.5px] text-stone-400 font-medium truncate mt-0.5">
-                    {agents.find((item) => item.id.toUpperCase() === agent.id)?.role ?? agent.role}
-                  </p>
-                </div>
-
-                {/* Output dot */}
-                <div
-                  ref={(el) => {
-                    dotRefs.current[index] = el;
-                  }}
-                  className="relative flex items-center justify-center w-2.5 h-2.5 -mr-1"
-                >
-                  <span className={`w-2 h-2 rounded-full ${agent.dotBg} ring-2 ring-white`} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* ══════════════════════════════════════════ */}
-        {/* CENTER — SYNAPSE WIRES                     */}
-        {/* ══════════════════════════════════════════ */}
-        <div
-          ref={wireContainerRef}
-          className="pointer-events-none relative z-10 hidden w-8 shrink-0 self-stretch md:block"
-        >
-          <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden>
-            <defs>
-              <linearGradient id="glex" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#8B5CF6" />
-                <stop offset="100%" stopColor="#C084FC" />
-              </linearGradient>
-              <linearGradient id="gsusi" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#3B82F6" />
-                <stop offset="100%" stopColor="#60A5FA" />
-              </linearGradient>
-              <linearGradient id="gspy" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#F59E0B" />
-                <stop offset="100%" stopColor="#FCD34D" />
-              </linearGradient>
-              <linearGradient id="geuro" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#10B981" />
-                <stop offset="100%" stopColor="#34D399" />
-              </linearGradient>
-            </defs>
-
-            {wires.map(({ from, to }, i) => {
-              const wc = WIRE_COLORS[i];
-              const middle = Math.round((from[0] + to[0]) / 2);
-              const path = `M ${from.join(' ')} C ${middle} ${from[1]}, ${middle} ${to[1]}, ${to.join(' ')}`;
+          <div className="grid flex-1 grid-cols-4 gap-1.5 @md:grid-cols-1">
+            {team.map(({ id, agent, now, people }) => {
+              const line = now || TEAM_AGENTS[id].role;
               return (
-                <React.Fragment key={i}>
-                  <path
-                    d={path}
-                    stroke={`url(#${wc.gradientId})`}
-                    strokeWidth="2"
-                    fill="none"
-                    opacity="0.8"
-                  />
-                  <circle r="2.5" fill={wc.fillColor}>
-                    <animateMotion path={path} dur={wc.dur} repeatCount="indefinite" />
-                  </circle>
-                </React.Fragment>
+                <button
+                  key={id}
+                  type="button"
+                  ref={(element) => { cards.current[id] = element; }}
+                  onClick={() => onSelectAgent(agent)}
+                  title={`${id}: ${line}${people.length ? `. With ${people.map((person) => person.name).join(', ')}` : ''}`}
+                  data-at-work={now ? '' : undefined}
+                  style={inColorOf(id)}
+                  className={`relative flex min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition-colors duration-300 @max-md:flex-col @max-md:gap-1 @max-md:px-1 @max-md:text-center ${now ? COLORS[id].atWork : `border-transparent ${COLORS[id].free}`}`}
+                >
+                  {now && <span className="animate-at-work absolute -inset-0.5 rounded-[0.875rem] border-2 border-(--agent) opacity-80" aria-hidden />}
+                  <span className="relative shrink-0">
+                    <AgentAvatar id={agent.id} size="sm" />
+                    {(now || agent.status === 'Offline') && <span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-white ${now ? 'animate-pulse bg-(--agent)' : 'bg-stone-400'}`} />}
+                  </span>
+                  <span className="w-full min-w-0 flex-1">
+                    <span className="flex h-4.5 items-center gap-2 text-[13px] font-semibold text-stone-900 @max-md:justify-center">
+                      {id}
+                      {people.length > 0 && (
+                        <span className="animate-in fade-in flex items-center text-2xs text-stone-600 @max-md:hidden">
+                          <span className="flex -space-x-1">
+                            {people.slice(0, FACES).map((person) => person.specialist && <SpecialistFace key={person.name} id={person.specialist} size={18} className="rounded-full ring-1 ring-white" />)}
+                          </span>
+                          {people.length > FACES && <span className="ml-1">+{people.length - FACES}</span>}
+                        </span>
+                      )}
+                    </span>
+                    <span className={`line-clamp-2 text-[12px] leading-snug @md:line-clamp-1 ${now ? `font-medium ${AGENT_LOOK[id].text}` : 'text-stone-600'}`}>{line}</span>
+                  </span>
+                </button>
               );
             })}
-          </svg>
+          </div>
         </div>
 
-        {/* ══════════════════════════════════════════ */}
-        {/* RIGHT PANEL — CLEAN CHATGPT VOICE ORB      */}
-        {/* ══════════════════════════════════════════ */}
-        <div className="flex-1 flex flex-col justify-between min-w-0">
-          {/* Header */}
-          <div className="flex items-center justify-between pb-2 border-b border-stone-100 shrink-0 gap-1.5 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-6.5 h-6.5 rounded-lg flex items-center justify-center bg-amber-100/80 border border-amber-200 shrink-0">
-                <Volume2 className="w-3.5 h-3.5 text-amber-600" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] font-extrabold text-stone-800 uppercase tracking-wider leading-none">
-                  SUSI VOICE AI
-                </p>
-                <p className="text-[9px] font-semibold text-stone-400 mt-0.5 truncate">
-                  {voiceMode === 'offline' ? (
-                    <span className="text-amber-700 font-bold">Offline: only this PC</span>
-                  ) : live ? (
-                    <span className="text-emerald-700 font-bold">Live voice: talk and interrupt freely</span>
-                  ) : (
-                    <span className="text-stone-600 font-bold">Simple voice: one question at a time</span>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <select
-                aria-label="Voice language"
-                value={voice.language}
-                onChange={(event) => voice.setLanguage(event.target.value as VoiceLang)}
-                className="rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-[9px] font-bold text-purple-800"
-              >
-                {Object.entries(VOICE_LANGUAGES).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-
-              {voiceMode !== 'offline' && (
-                <VoiceSelect voice={voice} className="max-w-44 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9px] font-bold text-blue-800" />
-              )}
-
-              {/* Continuous Hands-Free Mode Toggle */}
-              <button
-                type="button"
-                onClick={() => voice.setHandsFree(!handsFree)}
-                aria-pressed={handsFree}
-                title={handsFree ? 'SUSI keeps listening after an answer' : 'The microphone turns off after each answer'}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold border transition-colors cursor-pointer ${
-                  handsFree
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                }`}
-              >
-                <Sparkles className="w-2.5 h-2.5" />
-                <span>Hands-free: {handsFree ? 'ON' : 'OFF'}</span>
-              </button>
-
-              {/* Mode Toggle Button */}
-              <button
-                type="button"
-                onClick={onChangeMode}
-                title="AI mode. Click to change between Auto, Offline and Online."
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9.5px] font-extrabold border transition-all cursor-pointer shadow-2xs ${
-                  voiceMode === 'offline'
-                    ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
-                    : 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200'
-                }`}
-              >
-                {voiceMode === 'offline' ? (
-                  <>
-                    <WifiOff className="w-3 h-3 text-amber-700" />
-                    <span>OFFLINE</span>
-                  </>
-                ) : (
-                  <>
-                    <Wifi className="w-3 h-3 text-emerald-700" />
-                    <span>{voiceMode === 'online' ? 'ONLINE AI' : 'AUTO AI'}</span>
-                  </>
-                )}
-              </button>
-
-              {/* Reset Voice Memory */}
-              <button
-                type="button"
-                onClick={voice.forget}
-                title="Reset Voice Memory"
-                className="p-1 rounded-full text-stone-400 hover:text-stone-700 hover:bg-stone-100 border border-transparent transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-
-          {/* Body: Glowing Fluid Voice Orb + Equalizer */}
-          <label className="my-2 flex items-center gap-2 text-[11px] text-stone-700">
-            <span className="shrink-0">Microphone</span>
-            <select
-              className="min-w-0 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1"
-              value={microphoneId}
-              disabled={isTalking(voice)}
-              onChange={(event) => voice.setMicrophone(event.target.value)}
-            >
-              <option value="">{microphones.find((device) => device.deviceId === 'default')?.label || 'Windows default'}</option>
-              {microphoneId && !microphones.some((device) => device.deviceId === microphoneId) && (
-                <option value={microphoneId}>Previously selected microphone</option>
-              )}
-              {microphones.filter((device) => device.deviceId !== 'default' && device.deviceId !== 'communications').map((device, index) => (
-                <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>
-              ))}
-            </select>
-          </label>
-          <div className="flex items-center justify-between gap-3 my-auto py-3 px-4 bg-gradient-to-r from-stone-50/60 via-amber-50/30 to-purple-50/40 rounded-xl border border-stone-100">
-            {/* Receiving nodes */}
-            <div className="hidden md:flex flex-col gap-2.5 shrink-0">
-              {[
-                { bg: 'bg-purple-500' },
-                { bg: 'bg-blue-500' },
-                { bg: 'bg-amber-500' },
-                { bg: 'bg-emerald-500' },
-              ].map((dot, i) => (
-                <div
-                  key={i}
-                  ref={(el) => {
-                    receivingDotRefs.current[i] = el;
-                  }}
-                  className="relative flex items-center justify-center w-2 h-2"
-                >
-                  <span className={`w-2 h-2 rounded-full ${dot.bg} ring-2 ring-white`} />
-                </div>
-              ))}
-            </div>
-
-            {/* Glowing Fluid Orb */}
-            <div className="flex flex-col items-center justify-center flex-1">
-              <div className="relative flex items-center justify-center py-1">
-                {/* Outer animated fluid aura */}
-                <div
-                  className={`absolute w-24 h-24 rounded-full transition-all duration-700 blur-xl opacity-50 ${
-                    sessionState === 'listening'
-                      ? 'bg-rose-400 animate-pulse'
-                      : sessionState === 'thinking'
-                        ? 'bg-amber-400 animate-pulse'
-                        : sessionState === 'speaking'
-                          ? 'bg-purple-400 animate-pulse'
-                          : 'bg-indigo-300'
-                  }`}
-                />
-
-                {/* Pulsing Ripple Rings */}
-                {isTalking(voice) && (
-                  <span
-                    className={`absolute w-20 h-20 rounded-full animate-ping opacity-30 ${
-                      sessionState === 'listening'
-                        ? 'bg-rose-500'
-                        : sessionState === 'thinking'
-                          ? 'bg-amber-500'
-                          : 'bg-purple-500'
-                    }`}
-                  />
-                )}
-
-                {/* Interactive Mic Button */}
-                <button
-                  type="button"
-                  onClick={voice.press}
-                  aria-label={sessionState === 'speaking' ? 'Stop speaking' : sessionState === 'listening' || sessionState === 'thinking' ? 'Stop listening' : 'Start voice'}
-                  className="relative rounded-full flex items-center justify-center transition-all duration-300 shadow-xl cursor-pointer hover:scale-105 active:scale-95"
-                  style={{
-                    width: 74,
-                    height: 74,
-                    background:
-                      sessionState === 'listening'
-                        ? 'linear-gradient(135deg, #F43F5E, #FB7185)'
-                        : sessionState === 'thinking'
-                          ? 'linear-gradient(135deg, #F59E0B, #FB923C)'
-                          : sessionState === 'speaking'
-                            ? 'linear-gradient(135deg, #8B5CF6, #6366F1)'
-                            : 'linear-gradient(135deg, #3B82F6, #8B5CF6)',
-                    boxShadow:
-                      sessionState === 'listening'
-                        ? '0 8px 30px rgba(244, 63, 94, 0.5)'
-                        : sessionState === 'thinking'
-                          ? '0 8px 30px rgba(245, 158, 11, 0.5)'
-                          : sessionState === 'speaking'
-                            ? '0 8px 30px rgba(139, 92, 246, 0.5)'
-                            : '0 8px 25px rgba(59, 130, 246, 0.35)',
-                  }}
-                >
-                  {sessionState === 'listening' || sessionState === 'thinking' ? (
-                    <MicOff className="w-7 h-7 text-white drop-shadow" />
-                  ) : sessionState === 'speaking' ? (
-                    <Square className="w-5 h-5 text-white drop-shadow fill-white" />
-                  ) : (
-                    <Mic className="w-7 h-7 text-white drop-shadow" />
-                  )}
-                </button>
-              </div>
-
-              {/* Status Indicator & Live Transcript Display */}
-              <div className="mt-1.5 flex flex-col items-center gap-1.5">
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${stateBadge[sessionState]}`}>
-                  {stateLabel[sessionState]}
-                </span>
-                {sessionState === 'listening' && (
-                  <>
-                  <meter ref={micMeter} min={0} max={0.06} low={0.008} high={0.02} optimum={0.04} aria-label="Microphone input level" className="w-24" />
-                  {!live && (
-                    <button
-                      type="button"
-                      onClick={voice.sendRecording}
-                      className="rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
-                    >
-                      Send recording
-                    </button>
-                  )}
-                  </>
-                )}
-                {pendingPerm && pendingPerm.status === 'PENDING' && (
-                  <div className="mt-1 flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400 text-center animate-pulse">
-                    <span className="text-[10px] font-bold text-amber-900">
-                      ⚡ Awaiting Voice Approval
-                    </span>
-                    <span className="text-[9.5px] text-amber-800 font-medium">
-                      Say “Haan / Allow” or “Nahi / Deny”
-                    </span>
-                  </div>
-                )}
-                {heard && (
-                  <p className="mt-1 text-[11px] font-semibold text-stone-700 bg-white/90 border border-stone-200 px-3 py-1 rounded-lg max-w-[320px] line-clamp-2 text-center shadow-2xs">
-                    “{heard}”
-                  </p>
-                )}
-                {caption && (
-                  <p className="mt-1 text-[11px] font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-3 py-1 rounded-lg max-w-[320px] line-clamp-4 text-center shadow-2xs">
-                    {caption}
-                  </p>
-                )}
-                {sessionState === 'idle' && (
-                  <p className="mt-1 max-w-[340px] text-center text-[11px] leading-relaxed text-stone-600">
-                    {voice.language === 'hi-IN'
-                      ? 'बोलिए: “क्रोम खोलो”, “मेरी दुकान की website बनाओ”, “शाम 5 बजे दवाई याद दिलाना”, “screen पर क्या लिखा है?”'
-                      : 'Say “open Chrome”, “build a website for my shop”, “remind me at 5 pm” or “what is on my screen?”'}
-                    {inApp && <span className="block text-stone-500">Ctrl+Alt+S turns the microphone on and off in every app.</span>}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
+        {/* The words stand above the waves. */}
+        <div ref={voiceBox} className="card relative flex min-w-0 flex-col items-center justify-center px-2.5 py-3 text-center">
           <VoiceMemory />
+          <h1 id="voice-title" className="relative z-2 max-w-full truncate px-12 font-display text-xl font-bold leading-tight tracking-tight text-stone-900">{GREETINGS[voice.language]}{name && `, ${name}`}</h1>
+          <div className="relative z-2 mt-1 flex h-9.5 w-full max-w-md items-center justify-center px-1 text-xs">
+            {asked?.status === 'PENDING' ? (
+              <p className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 leading-tight text-amber-950">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" aria-hidden /> SUSI needs your OK. Say {yesOrNo(voice.language)}.
+              </p>
+            ) : words ? (
+              <p className={`max-h-full overflow-hidden font-medium [overflow-wrap:anywhere] ${growing ? 'flex flex-col justify-end' : 'line-clamp-2'} ${heard ? 'text-stone-900' : 'text-blue-900'}`}><span>{words}</span></p>
+            ) : (
+              <p className="text-pretty text-stone-600">{ways}</p>
+            )}
+          </div>
+
+          <div ref={ring} className={`relative z-2 mb-1.5 mt-2 grid h-27 w-27 shrink-0 place-items-center rounded-full transition-colors duration-500 ${ORB[state].ring}`}>
+            <div className={`grid h-22 w-22 place-items-center rounded-full transition-colors duration-500 ${ORB[state].ring}`}>
+              <button
+                ref={orb}
+                type="button"
+                onClick={voice.press}
+                title={inApp ? 'Ctrl+Alt+S starts the microphone in every app' : undefined}
+                aria-label={state === 'speaking' ? 'Stop speaking' : talking ? 'Stop listening' : 'Start voice'}
+                className={`relative grid h-17 w-17 place-items-center rounded-full bg-linear-to-br text-white transition-transform duration-200 ease-out hover:scale-105 active:scale-95 ${ORB[state].orb}`}
+              >
+                <span aria-hidden className={`absolute inset-0 rounded-full bg-linear-to-br opacity-30 transition-transform duration-100 ${ORB[state].orb} shadow-none ${state === 'listening' ? 'scale-[calc(1.08+var(--level,0)*0.45)]' : talking ? 'animate-ping' : 'scale-100'}`} />
+                <OrbIcon className={`relative ${state === 'speaking' ? 'h-5 w-5 fill-current' : 'h-7 w-7'}`} aria-hidden />
+              </button>
+            </div>
+          </div>
+
+          <div className="relative z-2 flex min-h-7.5 items-center justify-center gap-2">
+            <p role="status" className="text-sm font-semibold text-stone-900">{ORB[state].text}</p>
+            {state === 'listening' && !live && <button type="button" onClick={voice.sendRecording} className="btn btn-plain btn-small">I have finished</button>}
+          </div>
+
+          <div role="group" aria-label="Voice settings" className="relative z-2 mt-1.5 flex max-w-full flex-wrap justify-center gap-1.5">
+            <Choice icon={Languages} chosen={<LanguageName language={voice.language} />}>
+              <select aria-label="Language" title="Language" value={voice.language} onChange={(event) => voice.setLanguage(event.target.value as VoiceLang)} className={LIST}>
+                {Object.entries(VOICE_LANGUAGES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </Choice>
+            {!offline && (
+              <Choice icon={AudioLines} chosen={(voice.voice === 'own' && voice.ownVoice?.name) || voice.voice}>
+                <VoiceSelect voice={voice} className={LIST} />
+              </Choice>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={handsFree}
+              onClick={() => voice.setHandsFree(!handsFree)}
+              title={handsFree ? 'SUSI keeps listening after an answer' : 'The microphone turns off after each answer'}
+              className={PILL}
+            >
+              <span className={`h-3.5 w-6 shrink-0 rounded-full p-0.5 transition-colors ${handsFree ? 'bg-amber-500' : 'bg-stone-300'}`} aria-hidden>
+                <span className={`block h-2.5 w-2.5 rounded-full bg-white shadow-xs transition-transform ${handsFree ? 'translate-x-2.5' : ''}`} />
+              </span>
+              Hands-free
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

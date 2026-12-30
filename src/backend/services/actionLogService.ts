@@ -1,4 +1,4 @@
-import type { ActionLog } from '../types/database';
+import type { ActionLog, Json } from '../types/database';
 import { getSignedInSupabaseContext } from '@/backend/supabase/requestContext';
 
 export interface CreateActionLogInput {
@@ -8,7 +8,7 @@ export interface CreateActionLogInput {
   target?: string | null;
   riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH';
   status?: 'APPROVED' | 'DENIED' | 'REQUIRES_APPROVAL';
-  executionResult?: Record<string, any>;
+  executionResult?: Record<string, Json>;
 }
 
 /**

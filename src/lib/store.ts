@@ -16,6 +16,7 @@ import type { StudioSnapshot } from "@/types/game";
 import { agentOfSeat, seatTeam } from "./agentTeam/townSeats";
 import type { AgentRuntimeState } from "./agentTeam/types";
 import { gameEvents } from "./events";
+import { fetchWithDesktopAuth } from "./security/desktopAuthClient";
 import {
   type PersistedSeatConfig,
   loadGatewayConfig,
@@ -315,9 +316,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
     // Sync worker roster to server for auggie MCP dispatch
     if (typeof window !== "undefined") {
-      fetch("/api/internal/seat-sync", {
+      fetchWithDesktopAuth("/api/internal/seat-sync", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: roster,
       }).catch(() => {
         /* ignore — endpoint only exists in auggie mode */

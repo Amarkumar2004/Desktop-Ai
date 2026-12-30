@@ -20,8 +20,9 @@ pub(super) fn page(_: &AppHandle, request: &Request) -> Result<Response, Box<dyn
 
 /// Opens the window and shows SUSI in it as soon as the server answers.
 pub(super) fn open(app: &App, supervisor: Arc<Supervisor>) -> Result<Window, Box<dyn Error>> {
+    // The dashboard is made for the whole screen. The size is for whoever makes the window smaller.
     let window = |url| {
-        WindowBuilder::new(app, "main", url).title(super::WINDOW_TITLE).inner_size(1280.0, 840.0).build()
+        WindowBuilder::new(app, "main", url).title(super::WINDOW_TITLE).inner_size(1280.0, 760.0).maximized(true).build()
     };
     // During development the server runs already.
     if !cfg!(feature = "custom-protocol") {

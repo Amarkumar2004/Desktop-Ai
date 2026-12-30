@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import ConsoleCard, { formatPcTaskLog } from '@/components/cards/ConsoleCard';
+import ChatCard from '@/components/cards/ChatCard';
+import { withPcStep, type ChatItem } from '@/lib/chat/chat';
 import { VoiceEngine } from '@/lib/voice/VoiceEngine';
 import { parseNativePcAction } from '../consolePcActions';
 import { isPcCommand, isTerminalPcState, PcControlQueue, type PcTaskEvent } from '../pcControlQueue';
@@ -106,21 +107,25 @@ describe('Phase A PC Control', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('shows the blocked state and permission reason in the Live Console', async () => {
+  it('shows the command and why it was blocked in the chat', async () => {
     const { queue, events } = setup({ ...allowed, screen: false });
     const blocked = waitFor(queue, terminal);
     queue.submit({ source: 'typed', text: 'screenshot' });
     await blocked;
-    const html = renderToStaticMarkup(createElement(ConsoleCard, {
-      logs: events.map((event) => formatPcTaskLog('[12:00:00]', event)),
+    const items = events.reduce<ChatItem[]>(withPcStep, []);
+    expect(items.map(({ from, state }) => [from, state])).toEqual([['you', undefined], ['pc', 'Failed']]);
+    const html = renderToStaticMarkup(createElement(ChatCard, {
+      items,
+      thinking: false,
       activePcTask: null,
-      onClear: vi.fn(),
-      onRunCommand: vi.fn(),
+      onSend: vi.fn(),
+      onNewChat: vi.fn(),
+      onPastChats: vi.fn(),
       onStopPcTask: vi.fn(),
       onPcApproval: vi.fn(),
     }));
-    expect(html).toContain('[PC #1 · typed] Received · screenshot');
-    expect(html).toContain('Failed · Blocked. Enable Screen capture and window controls in Desktop Setup.');
+    expect(html).toContain('>screenshot</p>');
+    expect(html).toContain('Not done: </b>Blocked. Enable Screen capture and window controls in Desktop Setup.');
   });
 
   it.each([true, false])('waits on sensitive steps until the user decides (%s)', async (approved) => {

@@ -64,7 +64,7 @@ export function analyzeGeneratedArtifacts(
           ? ts.ScriptKind.JS
           : ts.ScriptKind.TS;
       const source = ts.createSourceFile(filename, content, ts.ScriptTarget.Latest, true, scriptKind);
-      const parseDiagnostics: readonly ts.Diagnostic[] = (source as any).parseDiagnostics ?? [];
+      const parseDiagnostics: readonly ts.Diagnostic[] = (source as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
       for (const diagnostic of parseDiagnostics) {
         const position = diagnostic.start ?? 0;
         const location = source.getLineAndCharacterOfPosition(position);

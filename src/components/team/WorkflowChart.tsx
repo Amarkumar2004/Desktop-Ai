@@ -38,16 +38,16 @@ function PartCard({ part, alone, open, onOpen }: { part: ProjectPart; alone?: bo
   const style = `flex grow basis-40 flex-col gap-1.5 rounded-xl border p-2.5 text-left ${alone ? 'max-w-60' : 'max-w-80'} ${CARD[status]} ${open ? 'ring-2 ring-amber-400' : ''}`;
   const content = (
     <>
-      <span className="flex w-full items-center gap-1.5 text-[10.5px] text-stone-500"><span className="font-mono font-bold text-stone-600">{part.number}</span><StatusIcon status={status} /></span>
-      <span className="line-clamp-2 text-[11.5px] font-semibold leading-snug text-stone-900 [overflow-wrap:anywhere]">{part.title}</span>
+      <span className="flex w-full items-center gap-1.5 text-2xs"><span className="font-semibold tabular-nums text-stone-600">{part.number}</span><StatusIcon status={status} /></span>
+      <span className="line-clamp-2 text-[12px] font-semibold leading-snug text-stone-900 [overflow-wrap:anywhere]">{part.title}</span>
       <span className="mt-auto flex w-full min-w-0 items-center gap-2">
         <Face part={part} size={26} />
-        <span className="min-w-0 text-[10.5px] leading-tight">
-          <span className="block truncate font-bold text-stone-800">{helper?.name ?? part.agent}</span>
-          {role && <span className="block truncate text-stone-500" title={role}>{role}</span>}
+        <span className="min-w-0 text-2xs leading-tight">
+          <span className="block truncate font-semibold text-stone-900">{helper?.name ?? part.agent}</span>
+          {role && <span className="block truncate text-stone-600" title={role}>{role}</span>}
         </span>
       </span>
-      {part.note && <span className="line-clamp-2 text-[10.5px] leading-snug text-stone-600 [overflow-wrap:anywhere]">{part.note}</span>}
+      {part.note && <span className="line-clamp-2 text-2xs leading-snug text-stone-600 [overflow-wrap:anywhere]">{part.note}</span>}
       {status === 'working' && part.progress > 0 && <ProgressBar value={part.progress} label={`${part.number} ${part.title}`} tone={AGENT_LOOK[part.agent].bar} className="h-1" />}
     </>
   );
@@ -65,14 +65,14 @@ function PartResult({ part }: { part: ProjectPart }) {
       <header className="flex items-center gap-2.5">
         <Face part={part} size={36} />
         <div className="min-w-0">
-          <h5 className="font-bold text-stone-900 [overflow-wrap:anywhere]"><span className="font-mono text-stone-600">{part.number}</span> {part.title}</h5>
-          <p className="text-[11px] text-stone-600">{helper?.name ?? part.agent}{helper?.role ? `, ${helper.role}` : ''}{person ? ` (${SPECIALIST_SECTIONS[person.section]})` : ''}</p>
+          <h5 className="font-semibold text-stone-900 [overflow-wrap:anywhere]"><span className="tabular-nums text-stone-600">{part.number}</span> {part.title}</h5>
+          <p className="text-[12px] text-stone-600">{helper?.name ?? part.agent}{helper?.role ? `, ${helper.role}` : ''}{person ? ` (${SPECIALIST_SECTIONS[person.section]})` : ''}</p>
         </div>
       </header>
       {part.result.length > 0 && <ul className="space-y-1 text-stone-700">{part.result.map((text, index) => <li key={index} className="border-l-2 border-amber-300 pl-2 leading-snug [overflow-wrap:anywhere]">{text}</li>)}</ul>}
       {helper && helper.sources.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" aria-label="Websites that were opened">
-          {helper.sources.map((source) => <li key={source.url}><ExternalLink href={source.url} title={source.url} className="flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 hover:bg-emerald-50"><Globe className="h-3 w-3" />{source.title.slice(0, 40)}</ExternalLink></li>)}
+          {helper.sources.map((source) => <li key={source.url}><ExternalLink href={source.url} title={source.url} className="flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2 py-0.5 text-2xs font-semibold text-emerald-800 hover:bg-emerald-50"><Globe className="h-3 w-3" />{source.title.slice(0, 40)}</ExternalLink></li>)}
         </ul>
       )}
     </section>
@@ -87,11 +87,11 @@ function Step({ step, last, open, onOpen }: { step: ProjectStep; last: boolean; 
     <li className="relative pb-5 pl-10 last:pb-0">
       {!last && <span aria-hidden className={`absolute bottom-0 left-[13px] top-7 w-0.5 ${step.status === 'done' ? 'bg-emerald-300' : 'bg-stone-200'}`} />}
       <span aria-hidden className={`absolute left-0 top-0 grid h-7 w-7 place-items-center rounded-full text-xs font-bold ${waiting ? 'bg-stone-200 text-stone-700' : `${look.bar} text-white`}`}>{step.number}</span>
-      <header className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-500">
-        <h4 className="text-[13px] font-bold text-stone-900">{step.label}</h4>
-        <span className={`font-bold ${look.text}`}>{step.agent}</span>
+      <header className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-stone-600">
+        <h4 className="text-sm font-semibold text-stone-900">{step.label}</h4>
+        <span className={`font-semibold ${look.text}`}>{step.agent}</span>
         <span>{WORD[step.status]}</span>
-        {step.status === 'working' && <span className="font-mono font-semibold tabular-nums text-stone-800">{step.progress}%</span>}
+        {step.status === 'working' && <span className="font-semibold tabular-nums text-stone-900">{step.progress}%</span>}
       </header>
       {step.groups.length ? (
         <div className="mt-1.5 flex flex-wrap items-stretch gap-2">
@@ -100,14 +100,14 @@ function Step({ step, last, open, onOpen }: { step: ProjectStep; last: boolean; 
               {index > 0 && <ArrowRight className="h-4 w-4 shrink-0 self-center text-stone-400" aria-hidden />}
               {group.length > 1 ? (
                 <div role="group" aria-label="At the same time" className="flex min-w-0 max-w-full grow flex-col gap-1.5 rounded-2xl bg-stone-100 p-2">
-                  <span className="text-[10.5px] font-semibold text-stone-600">{group.length} at the same time</span>
+                  <span className="text-2xs font-semibold text-stone-600">{group.length} at the same time</span>
                   <div className="flex grow flex-wrap items-stretch gap-2">{group.map((part) => <PartCard key={part.number} part={part} open={open === part.number} onOpen={() => onOpen(part.number)} />)}</div>
                 </div>
               ) : <PartCard part={group[0]} alone open={open === group[0].number} onOpen={() => onOpen(group[0].number)} />}
             </Fragment>
           ))}
         </div>
-      ) : <p className="mt-1 text-xs text-stone-500">SUSI calls the specialists for this step as soon as the plan is ready.</p>}
+      ) : <p className="mt-1 text-xs text-stone-600">SUSI calls the specialists for this step as soon as the plan is ready.</p>}
       {chosen && <PartResult part={chosen} />}
     </li>
   );

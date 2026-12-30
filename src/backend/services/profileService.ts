@@ -20,6 +20,7 @@ const DEFAULT_PROFILE: Profile = {
 
 /**
  * Retrieves a user profile by ID from Supabase.
+ * Null when the account has none, so that nobody is called by the name of the default profile.
  */
 export async function getProfileById(userId: string): Promise<Profile | null> {
   if (isSupabaseConfigured()) {
@@ -36,9 +37,7 @@ export async function getProfileById(userId: string): Promise<Profile | null> {
         throw new Error(`Failed to load profile: ${error.message} (${error.code})`);
       }
 
-      if (data) {
-        return data;
-      }
+      return data;
     }
   }
 

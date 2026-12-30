@@ -405,10 +405,10 @@ describe('NewsUserPrefs Storage & Filters', () => {
     expect(deletedAfter).toContain('art-1');
   });
 
-  it('12. 12-Hour deletion deadline: records older than 12h are permanently purged', async () => {
+  it('12. 24-Hour deletion deadline: records older than 24h are permanently purged', async () => {
     const storage = createMockStorage();
     const now = Date.now();
-    const thirteenHoursAgo = now - 13 * 60 * 60 * 1000;
+    const twentyFiveHoursAgo = now - 25 * 60 * 60 * 1000;
     const oneHourAgo = now - 1 * 60 * 60 * 1000;
 
     const {
@@ -417,7 +417,7 @@ describe('NewsUserPrefs Storage & Filters', () => {
     } = await import('@/lib/hooks/useNewsUserPrefs');
 
     const records = new Map<string, number>();
-    records.set('expired-del-1', thirteenHoursAgo);
+    records.set('expired-del-1', twentyFiveHoursAgo);
     records.set('fresh-del-2', oneHourAgo);
 
     lsSaveDeletedRecords(records, storage);
@@ -427,7 +427,7 @@ describe('NewsUserPrefs Storage & Filters', () => {
 
     // expired-del-1 should be permanently purged
     expect(loaded.has('expired-del-1')).toBe(false);
-    // fresh-del-2 should be retained within the 12-hour window
+    // fresh-del-2 should be retained within the 24-hour window
     expect(loaded.has('fresh-del-2')).toBe(true);
   });
 
@@ -688,17 +688,17 @@ describe('NewsUserPrefs Storage & Filters', () => {
     expect(parsed[0].id).toBe('article-bm-1');
   });
 
-  it('21. Bookmarks do not extend server 12h retention and expire gracefully without resurrection', () => {
+  it('21. Bookmarks do not extend server 24h retention and expire gracefully without resurrection', () => {
     const now = Date.now();
-    const fourteenHoursAgo = new Date(now - 14 * 60 * 60 * 1000).toISOString();
+    const twentySixHoursAgo = new Date(now - 26 * 60 * 60 * 1000).toISOString();
 
     const savedBookmark: BookmarkRecord = {
       id: 'https://example.com/expired-news',
       title: 'Historic Summit Agreement',
       url: 'https://example.com/expired-news',
       domain: 'example.com',
-      seendate: fourteenHoursAgo,
-      savedAt: now - 13 * 60 * 60 * 1000,
+      seendate: twentySixHoursAgo,
+      savedAt: now - 25 * 60 * 60 * 1000,
       category: 'Politics',
     };
 
@@ -777,25 +777,25 @@ describe('NewsUserPrefs Storage & Filters', () => {
     expect(sorted[2].id).toBe('art-08am');
   });
 
-  it('24. strictly filters out and drops articles older than 12 hours from active feed', () => {
+  it('24. strictly filters out and drops articles older than 24 hours from active feed', () => {
     const now = Date.now();
-    const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
     const freshArticle = makeArticle({
       id: 'fresh-1',
-      title: 'Fresh News Under 12h',
+      title: 'Fresh News Under 24h',
       seendate: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
     });
     const expiredArticle = makeArticle({
       id: 'expired-1',
-      title: 'Stale News Over 12h',
-      seendate: new Date(now - 13 * 60 * 60 * 1000).toISOString(),
+      title: 'Stale News Over 24h',
+      seendate: new Date(now - 25 * 60 * 60 * 1000).toISOString(),
     });
 
     const dataset = [freshArticle, expiredArticle];
     const unexpired = dataset.filter((a) => {
       const artTime = new Date(a.seendate).getTime() || a.ingestedAtMs || now;
-      return now - artTime < TWELVE_HOURS_MS;
+      return now - artTime < ONE_DAY_MS;
     });
 
     expect(unexpired).toHaveLength(1);

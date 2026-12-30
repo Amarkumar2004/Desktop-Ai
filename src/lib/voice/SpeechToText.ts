@@ -8,6 +8,11 @@ import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { transcribeRecording } from './transcribeRecording';
 import type { ISpeechToText, VoiceLang } from '@/types/realtimeVoice';
 
+interface SpeechResultEvent {
+  resultIndex: number;
+  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
+}
+
 interface IWindowSpeechRecognition {
   SpeechRecognition?: new () => ISpeechRecognitionInstance;
   webkitSpeechRecognition?: new () => ISpeechRecognitionInstance;
@@ -22,7 +27,7 @@ interface ISpeechRecognitionInstance {
   onspeechstart: (() => void) | null;
   onspeechend: (() => void) | null;
   onnomatch: (() => void) | null;
-  onresult: ((event: any) => void) | null;
+  onresult: ((event: SpeechResultEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;

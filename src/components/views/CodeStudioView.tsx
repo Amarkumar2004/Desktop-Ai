@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FileCode2, Hammer } from 'lucide-react';
+import { Code2, FileCode2, Hammer } from 'lucide-react';
+import PageTitle from '@/components/common/PageTitle';
 import ProjectBuilder from '@/components/team/ProjectBuilder';
 import type { VoiceMode } from '@/types/realtimeVoice';
 import CodeAssistantView from './CodeAssistantView';
 
 const MODES = [
-  { id: 'project', label: 'Whole project', icon: Hammer },
-  { id: 'files', label: 'Quick code', icon: FileCode2 },
+  { id: 'project', label: 'Whole project', text: 'The team builds a whole website or tool from your words and tests it.', icon: Hammer },
+  { id: 'files', label: 'Quick code', text: 'LEX writes or repairs single files at once.', icon: FileCode2 },
 ] as const;
 
 /** The Code page: the agent team builds whole projects, LEX writes and repairs single files at once. */
@@ -19,15 +20,17 @@ export default function CodeStudioView({ mode: aiMode }: { mode?: VoiceMode }) {
   /** A request that the code helper handed to the team. The number makes the same words count again. */
   const [draft, setDraft] = useState({ text: '', number: 0 });
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-5">
-      <div role="tablist" aria-label="What to make" className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1">
-        {MODES.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" role="tab" aria-selected={mode === id} aria-controls={`code-${id}`} onClick={() => { setMode(id); if (id === 'files') setFilesOpened(true); }}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${mode === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500 hover:text-stone-800'}`}>
-            <Icon className="h-3.5 w-3.5" /> {label}
-          </button>
-        ))}
-      </div>
+    <div className="space-y-5 animate-in fade-in">
+      <PageTitle icon={Code2} title="Code" text={MODES.find(({ id }) => id === mode)?.text}>
+        <div role="tablist" aria-label="What to make" className="flex rounded-xl bg-stone-200/60 p-1">
+          {MODES.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" role="tab" aria-selected={mode === id} aria-controls={`code-${id}`} onClick={() => { setMode(id); if (id === 'files') setFilesOpened(true); }}
+              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${mode === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600 hover:text-stone-900'}`}>
+              <Icon className={`h-4 w-4 ${mode === id ? 'text-amber-600' : ''}`} aria-hidden /> {label}
+            </button>
+          ))}
+        </div>
+      </PageTitle>
       <div role="tabpanel" id="code-project" hidden={mode !== 'project'}><ProjectBuilder key={draft.number} draft={draft.text} /></div>
       {filesOpened && (
         <div role="tabpanel" id="code-files" hidden={mode !== 'files'}>

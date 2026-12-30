@@ -8,12 +8,13 @@ import UseSwitches from './UseSwitches';
 const action = 'flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition-colors hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50';
 const arrow = 'rounded-md p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900 aria-disabled:opacity-30';
 
-function statusOf(connection: ProviderConnectionMetadata, known: boolean): [text: string, look: string] {
-  if (!known) return ['No longer available', 'border-stone-200 bg-stone-100 text-stone-700'];
-  if (!connection.rawKey) return ['Key is missing', 'border-rose-200 bg-rose-50 text-rose-800'];
-  if (connection.status === 'needs_attention') return ['Needs attention', 'border-rose-200 bg-rose-50 text-rose-800'];
-  if (!connection.lastValidatedAt) return ['Not tested yet', 'border-amber-200 bg-amber-50 text-amber-900'];
-  return ['Works', 'border-emerald-200 bg-emerald-50 text-emerald-800'];
+export function connectionStatus(connection: ProviderConnectionMetadata): { text: string; look: string } {
+  const bad = 'border-rose-200 bg-rose-50 text-rose-800';
+  if (!aiProvider(connection.provider)) return { text: 'No longer available', look: 'border-stone-200 bg-stone-100 text-stone-700' };
+  if (!connection.rawKey) return { text: 'Key is missing', look: bad };
+  if (connection.status === 'needs_attention') return { text: 'Needs attention', look: bad };
+  if (!connection.lastValidatedAt) return { text: 'Not tested yet', look: 'border-amber-200 bg-amber-50 text-amber-900' };
+  return { text: 'Works', look: 'border-emerald-200 bg-emerald-50 text-emerald-800' };
 }
 
 /** One saved key: what it can do, whether it works, and what the user can change. */
@@ -33,7 +34,7 @@ export default function ConnectionCard({ connection, first, last, busy, testing,
 }) {
   const known = aiProvider(connection.provider);
   const name = connection.displayName || connection.providerLabel;
-  const [status, look] = statusOf(connection, Boolean(known));
+  const { text: status, look } = connectionStatus(connection);
   return (
     <li className="space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
@@ -48,10 +49,10 @@ export default function ConnectionCard({ connection, first, last, busy, testing,
         <div className="min-w-0 flex-1 basis-48">
           <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-bold text-stone-900">
             <span className="truncate">{name}</span>
-            <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${look}`}>{status}</span>
+            <span className={`rounded-full border px-2 py-0.5 text-2xs font-semibold ${look}`}>{status}</span>
           </h3>
-          <p className="mt-0.5 truncate font-mono text-[11px] text-stone-600" title={connection.selectedModel}>{connection.maskedKeySuffix} · {connection.selectedModel}</p>
-          {connection.baseUrl && known?.ownAddress && <p className="truncate font-mono text-[11px] text-stone-500">{connection.baseUrl}</p>}
+          <p className="mt-0.5 truncate font-mono text-[12px] text-stone-600" title={connection.selectedModel}>{connection.maskedKeySuffix} · {connection.selectedModel}</p>
+          {connection.baseUrl && known?.ownAddress && <p className="truncate font-mono text-[12px] text-stone-500">{connection.baseUrl}</p>}
         </div>
         <div className="flex items-center gap-1.5">
           {known && connection.rawKey && (

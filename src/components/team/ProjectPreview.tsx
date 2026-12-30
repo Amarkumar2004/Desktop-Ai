@@ -109,33 +109,33 @@ export default function ProjectPreview({ files, title }: { files: ProjectFile[];
   const width = device === 'desktop' ? Math.max(wanted, room.width) : wanted;
   const scale = room.width ? Math.min(1, room.width / width) : 1;
 
-  if (!files.length) return <p className="p-10 text-center text-xs text-stone-500" role="status">Loading the project</p>;
+  if (!files.length) return <p className="p-10 text-center text-xs text-stone-600" role="status">Loading the project</p>;
 
   return (
     <div className={large ? 'fixed inset-0 z-[60] flex flex-col bg-stone-100 p-3' : 'flex flex-col'}>
       <div className="flex flex-wrap items-center gap-2 pb-2.5">
-        <div role="group" aria-label="Screen size" className="flex items-center rounded-lg border border-stone-200 bg-stone-100 p-0.5">
+        <div role="group" aria-label="Screen size" className="flex items-center rounded-xl bg-stone-200/60 p-1">
           {DEVICES.map(({ id, label, icon: Icon }) => (
             <button key={id} type="button" aria-pressed={device === id} title={label} onClick={() => setDevice(id)}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${device === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500 hover:text-stone-800'}`}>
-              <Icon className="h-3.5 w-3.5" /><span className="hidden sm:inline">{label}</span>
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold transition-colors ${device === id ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-600 hover:text-stone-900'}`}>
+              <Icon className={`h-4 w-4 ${device === id ? 'text-amber-600' : ''}`} aria-hidden /><span className="hidden sm:inline">{label}</span>
             </button>
           ))}
         </div>
         {pages.length > 1 && (
-          <select aria-label="Page" value={visit.page} onChange={(event) => open(event.target.value)} className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-700">
+          <select aria-label="Page" value={visit.page} onChange={(event) => open(event.target.value)} className="field py-1.5">
             {pages.map((page) => <option key={page} value={page}>{page}</option>)}
           </select>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <button type="button" onClick={() => open(visit.page, visit.search, visit.hash)} title="Load the page again" className="flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-600 hover:text-stone-900">
-            <RotateCcw className="h-3 w-3" /> Reload
+          <button type="button" onClick={() => open(visit.page, visit.search, visit.hash)} title="Load the page again" className="btn btn-plain btn-small">
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Reload
           </button>
-          <button type="button" onClick={() => open(startPage(pages), '', '', true)} title="Delete what the project has saved in this preview and start again" className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-600 hover:text-stone-900">
+          <button type="button" onClick={() => open(startPage(pages), '', '', true)} title="Delete what the project has saved in this preview and start again" className="btn btn-plain btn-small">
             Start fresh
           </button>
-          <button type="button" onClick={() => setLarge(!large)} className="flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-600 hover:text-stone-900">
-            {large ? <><Minimize2 className="h-3 w-3" /> Close</> : <><Maximize2 className="h-3 w-3" /> Full size</>}
+          <button type="button" onClick={() => setLarge(!large)} className="btn btn-plain btn-small">
+            {large ? <><Minimize2 className="h-3.5 w-3.5" aria-hidden /> Close</> : <><Maximize2 className="h-3.5 w-3.5" aria-hidden /> Full size</>}
           </button>
         </div>
       </div>
@@ -143,7 +143,7 @@ export default function ProjectPreview({ files, title }: { files: ProjectFile[];
       {notes.length > 0 && (
         <ul className="mb-2.5 space-y-1" role="status">
           {notes.map((note) => (
-            <li key={note.text} className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${note.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-stone-200 bg-stone-50 text-stone-700'}`}>
+            <li key={note.text} className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] ${note.kind === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-stone-200 bg-stone-50 text-stone-700'}`}>
               {note.kind === 'error' ? <AlertTriangle className="mt-px h-3 w-3 shrink-0" /> : <LeaveIcon className="mt-px h-3 w-3 shrink-0" />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{note.text} {note.kind === 'info' && note.url && <ExternalLink href={note.url} className="font-semibold underline">{note.url}</ExternalLink>}</span>
               <button type="button" aria-label="Hide this message" onClick={() => dispatch({ type: 'hide', note })} className="ml-auto shrink-0 opacity-60 hover:opacity-100"><X className="h-3 w-3" /></button>

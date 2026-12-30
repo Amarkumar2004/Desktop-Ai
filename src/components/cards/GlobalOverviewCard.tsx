@@ -1,22 +1,14 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Globe, Maximize2, X, Radio } from 'lucide-react';
-import { SystemMetrics, Agent, TaskItem } from '@/types/dashboard';
-import { CountryHighlight, CountryLink, getCountryHotspotColor } from '@/lib/countryDetection';
-import { useLiveAgentStatus } from '@/lib/agentStatusAdapter';
+import { Globe, Maximize2, RotateCcw, X } from 'lucide-react';
+import { CountryHighlight } from '@/lib/countryDetection';
 import { LiveEventMarker } from '@/lib/hooks/useNewsEventMarkers';
-import NewsMap, { type MapNode } from './NewsMap';
+import NewsMap, { storyCountText, type MapNode } from './NewsMap';
 import NewsMapWindow from './NewsMapWindow';
 
 export interface GlobalOverviewCardProps {
-  metrics?: SystemMetrics;
-  agents?: Agent[];
-  tasks?: TaskItem[];
-  isSystemOffline?: boolean;
   highlightedCountries?: CountryHighlight[];
-  /** Countries that are in the news together. The map joins them with a dotted line. */
-  countryLinks?: CountryLink[];
   selectedCountryCode?: string | null;
   onSelectCountry?: (countryCode: string | null) => void;
   isLoadingNews?: boolean;
@@ -24,44 +16,26 @@ export interface GlobalOverviewCardProps {
   nodes?: MapNode[];
   /** Currently active 120-second live-event markers, keyed by country code (from useNewsEventMarkers). */
   liveEventMarkers?: Map<string, LiveEventMarker>;
+  onRefresh?: () => void;
+  onOpenAll?: () => void;
+  /** The stories, beside or below the map. */
+  children?: React.ReactNode;
 }
 
-const NO_LINKS: CountryLink[] = [];
-
+/** The news of the world: a map of the countries in it, and the stories. */
 export default function GlobalOverviewCard({
-  metrics,
-  agents,
-  tasks,
-  isSystemOffline = false,
   highlightedCountries = [],
-  countryLinks = NO_LINKS,
   selectedCountryCode = null,
   onSelectCountry,
   isLoadingNews = false,
   isStaleNews = false,
   nodes = [],
   liveEventMarkers = new Map(),
+  onRefresh,
+  onOpenAll,
+  children,
 }: GlobalOverviewCardProps) {
   const [isLarge, setIsLarge] = useState(false);
-
-  // Reactive agent status resolution with meaningful deterministic semantics
-  const liveStatusCounts = useLiveAgentStatus(agents, tasks, {
-    isDisconnected: isSystemOffline,
-  });
-
-  // Use live status counts when available; never fall back to hardcoded sample data
-  const onlineCount = liveStatusCounts.isLive
-    ? liveStatusCounts.online
-    : (metrics?.onlineCount ?? 0);
-  const busyCount = liveStatusCounts.isLive
-    ? liveStatusCounts.busy
-    : (metrics?.busyCount ?? 0);
-  const idleCount = liveStatusCounts.isLive
-    ? liveStatusCounts.idle
-    : (metrics?.idleCount ?? 0);
-  const offlineCount = liveStatusCounts.isLive
-    ? liveStatusCounts.offline
-    : (metrics?.offlineCount ?? 0);
 
   // Filter strictly for verified locations derived from actual news articles
   // NEVER generate fallback, random, default, or example coordinates
@@ -79,123 +53,60 @@ export default function GlobalOverviewCard({
       c.code.trim().length > 0
   ), [highlightedCountries]);
 
-  const activeCountriesCount = activeValidCountries.length;
-  const selectedCountry = activeValidCountries.find((c) => c.code === selectedCountryCode);
+  const count = activeValidCountries.length;
+  const selected = activeValidCountries.find((c) => c.code === selectedCountryCode);
 
   return (
-    <div className="bg-white border border-stone-100 rounded-2xl shadow-[0_4px_24px_rgba(0,0,0,0.03)] p-4 flex flex-col justify-between">
-      {/* Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-        <div className="flex items-center gap-2">
-          <Globe className="w-4 h-4 text-amber-500" />
-          <h2 className="text-xs font-bold text-stone-800 uppercase tracking-wider">
-            Global Overview
-          </h2>
-        </div>
-        <div className="flex items-center gap-2">
-          {nodes.length > 0 && (
-            <span className="text-[10px] font-medium text-stone-400">
-              {nodes.length} Nodes
-            </span>
-          )}
-          <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/60 flex items-center gap-1">
-            <Radio className="w-2.5 h-2.5 text-amber-500 animate-pulse" />
-            {activeCountriesCount} Hotspots
-          </span>
-          {isStaleNews && activeCountriesCount > 0 && (
-            <span
-              className="text-[9px] font-semibold text-stone-500 bg-stone-100 px-1.5 py-0.5 rounded border border-stone-200"
-              title="Hotspots derived strictly from cached news articles during external API outage"
-            >
-              Cached
-            </span>
-          )}
-          {isLoadingNews && activeCountriesCount === 0 && (
-            <span className="text-[10px] font-medium text-stone-400 animate-pulse">
-              Syncing...
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => setIsLarge(true)}
-            aria-label="Open the large map"
-            title="Open the large map"
-            className="p-1 rounded text-stone-400 hover:text-stone-800 hover:bg-stone-100 transition-colors"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Active Filter Notification Banner */}
-      {selectedCountry && (() => {
-        const countryColor = getCountryHotspotColor(selectedCountry.code);
-        return (
-          <div
-            className="mt-2 flex items-center justify-between text-[11px] rounded-xl px-2.5 py-1 text-stone-800 animate-in fade-in duration-150 border"
-            style={{
-              backgroundColor: `${countryColor.primary}12`,
-              borderColor: `${countryColor.border}66`,
-            }}
-          >
-            <span className="flex items-center gap-1.5 font-medium">
-              <span>{selectedCountry.flag}</span>
-              <span>
-                Filtering map & feed for <strong>{selectedCountry.name}</strong> ({selectedCountry.articleCount} {selectedCountry.articleCount === 1 ? 'article' : 'articles'})
-              </span>
-            </span>
-            <button
-              onClick={() => onSelectCountry?.(null)}
-              className="p-0.5 hover:bg-stone-200/60 rounded text-stone-700 transition-colors"
-              title="Clear filter"
-            >
-              <X className="w-3.5 h-3.5" />
+    <section aria-labelledby="news-title" className="card flex flex-col p-4 wide:min-h-0 wide:flex-1">
+      <header className="flex items-center gap-1.5">
+        <Globe className="h-4.5 w-4.5 shrink-0 text-amber-500" aria-hidden />
+        <h2 id="news-title" className="card-title shrink-0 whitespace-nowrap">World news</h2>
+        <span className="truncate text-[12px] text-stone-500">
+          {isLoadingNews && count === 0 ? 'Loading' : `${count} ${count === 1 ? 'country' : 'countries'}`}
+          {nodes.length > 0 && `, ${nodes.length} Nodes`}
+        </span>
+        {isStaleNews && count > 0 && (
+          <span title="The news service does not answer. These are the last stories." className="shrink-0 rounded-full bg-stone-100 px-2 text-2xs font-semibold text-stone-600">Older news</span>
+        )}
+        <div className="-my-1 -mr-1.5 ml-auto flex shrink-0">
+          {onRefresh && (
+            <button type="button" onClick={onRefresh} disabled={isLoadingNews} aria-label="Load the news again" title="Load the news again" className="btn btn-ghost btn-icon">
+              <RotateCcw className={`h-4 w-4 ${isLoadingNews ? 'animate-spin text-amber-600' : ''}`} aria-hidden />
             </button>
-          </div>
-        );
-      })()}
+          )}
+          <button type="button" onClick={() => setIsLarge(true)} aria-label="Open the large map" title="Open the large map" className="btn btn-ghost btn-icon"><Maximize2 className="h-4 w-4" aria-hidden /></button>
+        </div>
+      </header>
 
-      {/* Dotted world map with the countries in the news */}
-      <div className="my-2 p-1 bg-stone-50/50 rounded-xl border border-stone-100">
+      {selected && (
+        <p className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 py-1 pl-3 pr-1 text-xs text-stone-800 animate-in fade-in">
+          <span>{selected.flag} Only news about <strong>{selected.name}</strong> ({storyCountText(selected.articleCount)})</span>
+          <button type="button" onClick={() => onSelectCountry?.(null)} aria-label="Show all countries" title="Show all countries" className="btn btn-ghost btn-icon h-7 min-h-7 w-7"><X className="h-3.5 w-3.5" aria-hidden /></button>
+        </p>
+      )}
+      <div className="mt-3 rounded-xl border border-stone-100 bg-stone-50/60 p-1">
         <NewsMap
           countries={activeValidCountries}
-          links={countryLinks}
           liveEventMarkers={liveEventMarkers}
           selectedCode={selectedCountryCode}
           onSelect={onSelectCountry}
           nodes={nodes}
         />
       </div>
+      {count > 0 && <p className="mt-1.5 text-center text-2xs text-stone-500">Stories from each country in the last 24 hours</p>}
+      {children && <div className="mt-3 flex min-h-0 flex-1 flex-col">{children}</div>}
+
+      {onOpenAll && <button type="button" onClick={onOpenAll} className="btn btn-plain mt-3 w-full">Read all news</button>}
+
       {isLarge && (
         <NewsMapWindow
           countries={activeValidCountries}
-          links={countryLinks}
           liveEventMarkers={liveEventMarkers}
           selectedCode={selectedCountryCode}
           onSelect={onSelectCountry}
           onClose={() => setIsLarge(false)}
         />
       )}
-
-      {/* Agent Status Breakdown Footer */}
-      <div className="flex items-center justify-between pt-2 border-t border-stone-100 text-center text-xs">
-        <div>
-          <span className="block text-[10px] text-stone-400 font-medium">Online</span>
-          <span className="font-bold text-emerald-600">{onlineCount}</span>
-        </div>
-        <div>
-          <span className="block text-[10px] text-stone-400 font-medium">Busy</span>
-          <span className="font-bold text-blue-600">{busyCount}</span>
-        </div>
-        <div>
-          <span className="block text-[10px] text-stone-400 font-medium">Idle</span>
-          <span className="font-bold text-amber-500">{idleCount}</span>
-        </div>
-        <div>
-          <span className="block text-[10px] text-stone-400 font-medium">Offline</span>
-          <span className="font-bold text-stone-400">{offlineCount}</span>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }

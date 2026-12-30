@@ -12,11 +12,11 @@ describe('account news retention', () => {
     expect(isNewsArticleActive(at(signup), signup, signup + hour)).toBe(true);
   });
 
-  it('expires a story after 12 hours without extending it on recache', () => {
+  it('expires a story after 24 hours without extending it on recache', () => {
     const story = { ...at(signup), ingestedAtMs: signup + 10 * hour };
-    expect(isNewsArticleActive(story, signup, signup + 12 * hour - 1)).toBe(true);
-    expect(isNewsArticleActive(story, signup, signup + 12 * hour)).toBe(false);
-    expect(isNewsArticleActive(at(signup + 12 * hour), signup, signup + 12 * hour)).toBe(true);
+    expect(isNewsArticleActive(story, signup, signup + 24 * hour - 1)).toBe(true);
+    expect(isNewsArticleActive(story, signup, signup + 24 * hour)).toBe(false);
+    expect(isNewsArticleActive(at(signup + 24 * hour), signup, signup + 24 * hour)).toBe(true);
   });
 
   it('supports compact source timestamps and discards undated articles', () => {

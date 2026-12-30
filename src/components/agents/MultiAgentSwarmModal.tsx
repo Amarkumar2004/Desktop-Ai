@@ -1,32 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import Overlay from '@/components/modals/Overlay';
 import {
-  Sparkles,
-  Shield,
-  FileCode,
-  CheckCircle2,
-  AlertTriangle,
-  Play,
-  Square,
-  Loader2,
-  X,
-  Copy,
-  Check,
-  Terminal,
-  ArrowRight,
-  Folder,
-  FileCheck,
-  RefreshCw,
-  Cpu,
-  Layers,
-  History,
+  AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, CircleDashed, Copy, FileCode, FolderCheck, Loader2, Play, RefreshCw, Shield, Sparkles, Square, Wrench, X,
 } from 'lucide-react';
+import WindowFrame from '@/components/modals/WindowFrame';
+import { TeamAvatar } from '@/components/team/look';
 import { teamAccess } from '@/lib/agentTeam/client';
+import { useInApp } from '@/lib/hooks/useInApp';
 import { getUnifiedModelsList, hydrateSecureCredentials } from '@/lib/ai/providerVault';
 import { fetchWithDesktopAuth } from '@/lib/security/desktopAuthClient';
 import type { AgentMessage, AgentRun } from '@/backend/types/database';
+import type { TaskItem } from '@/types/dashboard';
 import {
   runWorkspaceCheckWithConfirmation,
   NativeWorkspaceCheckAction,
@@ -46,20 +31,6 @@ const SWARM_AGENTS = ['SUSI', 'SPY', 'EURO', 'LEX'] as const;
 function asSelection(picked = 'auto'): AgentModelSelection {
   const at = picked.indexOf(':');
   return at < 0 ? { preferredProvider: 'auto' } : { preferredProvider: picked.slice(0, at), modelOverride: picked.slice(at + 1) };
-}
-
-export interface ExtendedTaskItem {
-  id: string;
-  title: string;
-  description?: string;
-  assignedAgent: 'LEX' | 'SUSI' | 'SPY' | 'EURO' | 'lex' | 'susi' | 'spy' | 'euro';
-  progress: number;
-  priority: 'Critical' | 'High' | 'Medium' | 'Low';
-  category: string;
-  status?: 'Active' | 'Scheduled' | 'Completed';
-  createdAt?: string;
-  eta?: string;
-  completed?: boolean;
 }
 
 export interface SwarmStageInfo {
@@ -89,6 +60,35 @@ interface SavedRuns {
   }>;
 }
 
+const STAGES: SwarmStageInfo[] = [
+  { agent: 'SUSI', stage: 'PLANNING', label: 'Plan', role: 'Divides the task and tells the others what to do', status: 'pending' },
+  { agent: 'SPY', stage: 'RESEARCH', label: 'Research', role: 'Looks up what is needed', status: 'pending' },
+  { agent: 'EURO', stage: 'ANALYSIS', label: 'Analysis', role: 'Compares the ways and their risks', status: 'pending' },
+  { agent: 'LEX', stage: 'EXECUTION', label: 'Build', role: 'Writes the files', status: 'pending' },
+  { agent: 'SUSI', stage: 'VERIFICATION', label: 'Check', role: 'Compares the result with the task', status: 'pending' },
+];
+const STAGE_LOOK: Record<SwarmStageInfo['status'], { word: string; box: string }> = {
+  pending: { word: 'Waiting', box: 'border-stone-200 bg-white' },
+  running: { word: 'Working', box: 'border-amber-400 bg-amber-50' },
+  completed: { word: 'Done', box: 'border-emerald-200 bg-emerald-50/70' },
+  failed: { word: 'Interrupted', box: 'border-rose-300 bg-rose-50' },
+  cancelled: { word: 'Stopped', box: 'border-stone-200 bg-stone-100' },
+};
+const MESSAGE_WORD: Record<AgentMessage['message_type'], string> = { assignment: 'Order', status: 'Status', result: 'Result', handoff: 'Handed over', error: 'Problem', note: 'Note' };
+const FILE_LOOK: Record<FileWriteResult['operation'], { word: string; look: string }> = {
+  created: { word: 'New', look: 'bg-emerald-100 text-emerald-800' },
+  modified: { word: 'Changed', look: 'bg-blue-100 text-blue-800' },
+  rejected: { word: 'Not written', look: 'bg-rose-100 text-rose-800' },
+  failed: { word: 'Failed', look: 'bg-rose-100 text-rose-800' },
+};
+const CHECKS: Record<NativeWorkspaceCheckAction, string> = {
+  typecheck: 'Types (tsc --noEmit)',
+  test: 'Tests (npm test)',
+  build: 'Build (npm run build)',
+  cargo_check: 'Rust (cargo check)',
+  lint: 'Code style (npm run lint)',
+};
+
 const STAGE_OF_STEP: Record<number, SwarmStageInfo['stage']> = { 1: 'PLANNING', 2: 'RESEARCH', 3: 'ANALYSIS', 4: 'EXECUTION', 5: 'VERIFICATION' };
 const STATUS_OF_STEP: Record<string, SwarmStageInfo['status']> = {
   pending: 'pending', running: 'running', completed: 'completed', failed: 'failed', cancelled: 'cancelled', blocked: 'failed', requires_approval: 'pending',
@@ -99,9 +99,9 @@ const verdictText = (verification: { executiveSummary?: string; auditNotes?: str
 
 interface MultiAgentSwarmModalProps {
   isOpen: boolean;
-  task: ExtendedTaskItem | null;
+  task: TaskItem | null;
   onClose: () => void;
-  onTaskUpdated?: (updatedTask: ExtendedTaskItem) => void;
+  onTaskUpdated?: (updatedTask: TaskItem) => void;
 }
 
 export default function MultiAgentSwarmModal({
@@ -110,13 +110,7 @@ export default function MultiAgentSwarmModal({
   onClose,
   onTaskUpdated,
 }: MultiAgentSwarmModalProps) {
-  if (!isOpen || !task) return null;
-
-  return (
-    <Overlay label={`Swarm: ${task.title}`} onClose={onClose}>
-      <SwarmModalContent key={task.id} task={task} onClose={onClose} onTaskUpdated={onTaskUpdated} />
-    </Overlay>
-  );
+  return isOpen && task ? <SwarmModalContent key={task.id} task={task} onClose={onClose} onTaskUpdated={onTaskUpdated} /> : null;
 }
 
 function SwarmModalContent({
@@ -124,22 +118,14 @@ function SwarmModalContent({
   onClose,
   onTaskUpdated,
 }: {
-  task: ExtendedTaskItem;
+  task: TaskItem;
   onClose: () => void;
-  onTaskUpdated?: (updatedTask: ExtendedTaskItem) => void;
+  onTaskUpdated?: (updatedTask: TaskItem) => void;
 }) {
   const [isRunning, setIsRunning] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    'pipeline' | 'messages' | 'artifacts' | 'files' | 'checks' | 'verification'
-  >('pipeline');
-  const [stages, setStages] = useState<SwarmStageInfo[]>([
-    { agent: 'SUSI', stage: 'PLANNING', label: '1. SUSI — Manager', role: 'Decomposes task & issues directives', status: 'pending' },
-    { agent: 'SPY', stage: 'RESEARCH', label: '2. SPY — Research', role: 'Real technical intelligence & evidence', status: 'pending' },
-    { agent: 'EURO', stage: 'ANALYSIS', label: '3. EURO — Analysis', role: 'Risk analysis & architecture blueprint', status: 'pending' },
-    { agent: 'LEX', stage: 'EXECUTION', label: '4. LEX — Execution', role: 'Concrete implementation & code deliverables', status: 'pending' },
-    { agent: 'SUSI', stage: 'VERIFICATION', label: '5. SUSI — Verification', role: 'Audit & final executive sign-off', status: 'pending' },
-  ]);
+  const [picked, setPicked] = useState<'messages' | 'files' | 'checks' | 'result' | null>(null);
+  const [stages, setStages] = useState<SwarmStageInfo[]>(STAGES);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [artifacts, setArtifacts] = useState<{ filename: string; content: string; language?: string }[]>([]);
   const [fileOperations, setFileOperations] = useState<FileWriteResult[]>([]);
@@ -148,6 +134,10 @@ function SwarmModalContent({
   const [selectedVersion, setSelectedVersion] = useState<number>(1);
   const [verificationSummary, setVerificationSummary] = useState<string | null>(null);
   const [isVerified, setIsVerified] = useState<boolean | null>(null);
+  // The messages as long as the agents work, then the result, until the user picks something else.
+  const activeTab = picked ?? (isRunning || isVerified === null ? 'messages' : 'result');
+  /** Only the Windows app reaches the folders of the user. */
+  const inApp = useInApp();
   const [error, setError] = useState<string | null>(null);
   const [copiedArtifact, setCopiedArtifact] = useState<string | null>(null);
 
@@ -167,7 +157,6 @@ function SwarmModalContent({
   // Per-agent model: one of the user's own keys, or Ollama on this computer
   const [ownModels, setOwnModels] = useState(() => getUnifiedModelsList([]));
   const [localModels, setLocalModels] = useState<string[]>([]);
-  const [showModelRouting, setShowModelRouting] = useState<boolean>(false);
   const [pickedModels, setPickedModels] = useState<Record<string, string>>({});
   const agentModels = Object.fromEntries(SWARM_AGENTS.map((agent) => [agent, asSelection(pickedModels[agent])]));
 
@@ -228,7 +217,7 @@ function SwarmModalContent({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => { if (isMounted && data) showSaved(data); })
       .catch((err) => {
-        console.warn('[MultiAgentSwarmModal] Past run fetch failed:', err);
+        console.warn('[Swarm] The last run could not be loaded:', err);
       });
 
     return () => {
@@ -286,7 +275,7 @@ function SwarmModalContent({
         const data = await response.json();
         if (!disposed) showSaved(data);
       } catch (pollError) {
-        console.warn('[MultiAgentSwarmModal] Runtime state sync failed:', pollError);
+        console.warn('[Swarm] The state could not be loaded:', pollError);
       }
     };
 
@@ -301,7 +290,7 @@ function SwarmModalContent({
   // Auto-scroll messages
   useEffect(() => {
     if (activeTab === 'messages') {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
     }
   }, [messages, activeTab]);
 
@@ -321,13 +310,8 @@ function SwarmModalContent({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setStages([
-      { agent: 'SUSI', stage: 'PLANNING', label: '1. SUSI — Manager', role: 'Decomposes task & issues directives', status: 'running' },
-      { agent: 'SPY', stage: 'RESEARCH', label: '2. SPY — Research', role: 'Real technical intelligence & evidence', status: 'pending' },
-      { agent: 'EURO', stage: 'ANALYSIS', label: '3. EURO — Analysis', role: 'Risk analysis & architecture blueprint', status: 'pending' },
-      { agent: 'LEX', stage: 'EXECUTION', label: '4. LEX — Execution', role: 'Concrete implementation & code deliverables', status: 'pending' },
-      { agent: 'SUSI', stage: 'VERIFICATION', label: '5. SUSI — Verification', role: 'Audit & final executive sign-off', status: 'pending' },
-    ]);
+    setPicked(null);
+    setStages(STAGES.map((stage, index) => (index ? stage : { ...stage, status: 'running' })));
 
     try {
       const explicitOverwriteConfirmed = Boolean(applyChanges && userConfirmedOverwrite);
@@ -356,7 +340,7 @@ function SwarmModalContent({
 
       const data: MultiAgentPipelineResult = await res.json();
       // SUSI can reject a result. The work and her reasons are worth reading all the same.
-      if (!data.susiVerification) throw new Error(data.error || 'Pipeline execution failed.');
+      if (!data.susiVerification) throw new Error(data.error || 'The team could not finish the task.');
 
       const verified = data.susiVerification.verified === true;
       setRunId(data.runId);
@@ -392,12 +376,11 @@ function SwarmModalContent({
           ...task,
           progress: 100,
           completed: true,
-          status: 'Completed',
         });
       }
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') {
-        setError('Pipeline execution aborted by user.');
+        setError('You have stopped it.');
         setStages((prev) =>
           prev.map((s) => (s.status === 'running' ? { ...s, status: 'cancelled' } : s))
         );
@@ -440,7 +423,7 @@ function SwarmModalContent({
 
   const handleRunCheck = async () => {
     if (!workspaceRoot.trim()) {
-      setCheckError('Please provide a valid workspace root path before running checks.');
+      setCheckError('Write the folder of the project into the field above first.');
       return;
     }
     setIsChecking(true);
@@ -451,7 +434,7 @@ function SwarmModalContent({
     try {
       const result = await runWorkspaceCheckWithConfirmation(workspaceRoot, checkAction);
       if ('cancelled' in result && result.cancelled) {
-        setCheckError('Workspace check was cancelled by user confirmation.');
+        setCheckError('The check was not started.');
       } else {
         setCheckResult(result as NativeWorkspaceCheckResult);
       }
@@ -496,7 +479,7 @@ function SwarmModalContent({
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'EURO/LEX remediation request failed.');
+        throw new Error(data.error || 'EURO and LEX could not repair it.');
       }
 
       if (Array.isArray(data.artifacts) && data.artifacts.length > 0) {
@@ -527,7 +510,7 @@ function SwarmModalContent({
         data.susiVerification?.auditNotes ||
           data.euroReReview ||
           data.euroDiagnosis ||
-          'EURO & LEX completed check remediation.'
+          'EURO and LEX are done.'
       );
     } catch (err) {
       setCheckError(err instanceof Error ? err.message : String(err));
@@ -541,652 +524,218 @@ function SwarmModalContent({
       ? artifactVersions.find((v) => v.version === selectedVersion)?.artifacts || artifacts
       : artifacts;
 
+  const tabs = [
+    { id: 'messages' as const, label: 'Messages', count: messages.length },
+    { id: 'files' as const, label: 'Files', count: displayedArtifacts.length },
+    ...(inApp ? [{ id: 'checks' as const, label: 'Checks on this PC', count: 0 }] : []),
+    { id: 'result' as const, label: 'Result', count: 0 },
+  ];
+  const empty = 'text-pretty py-12 text-center text-xs text-stone-600';
+
   return (
-    <div className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[92vh]">
-      {/* Header */}
-      <div className="px-6 py-4 bg-stone-900 text-white flex items-center justify-between border-b border-stone-800">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-amber-500 text-stone-950 flex items-center justify-center font-black shadow-sm">
-            <Sparkles className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-bold text-base tracking-tight">SUSI Multi-Agent Autonomous Swarm</h3>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                SUSI → SPY → EURO → LEX → VERIFIED
+    <WindowFrame
+      icon={Sparkles}
+      title={task.title}
+      text="SUSI, SPY, EURO and LEX work on it one after the other."
+      width="max-w-4xl"
+      onClose={onClose}
+      actions={isRunning ? (
+        <button type="button" onClick={handleAbortSwarm} className="btn btn-plain"><Square className="h-3 w-3 fill-current" aria-hidden /> Stop</button>
+      ) : (
+        <button type="button" onClick={handleStartSwarm} className="btn btn-primary"><Play className="h-3 w-3 fill-current" aria-hidden /> {runId ? 'Start again' : 'Start'}</button>
+      )}
+    >
+      <ol aria-label="Steps" className="grid shrink-0 gap-2 sm:grid-cols-5">
+        {stages.map((stage) => (
+          <li key={stage.stage} className={`rounded-xl border p-2.5 transition-colors ${STAGE_LOOK[stage.status].box}`}>
+            <p className="flex items-center gap-2 text-xs font-semibold text-stone-900">
+              <TeamAvatar id={stage.agent} size="xs" /> {stage.label}
+              <span className="ml-auto">
+                {stage.status === 'running' ? <Loader2 className="h-4 w-4 animate-spin text-amber-600" aria-label="Working" />
+                  : stage.status === 'completed' ? <Check className="h-4 w-4 text-emerald-600" aria-label="Done" />
+                    : stage.status === 'failed' ? <AlertTriangle className="h-4 w-4 text-rose-600" aria-label="Interrupted" />
+                      : <CircleDashed className="h-4 w-4 text-stone-400" aria-label={STAGE_LOOK[stage.status].word} />}
               </span>
-            </div>
-            <p className="text-xs text-stone-400 truncate max-w-xl">
-              Task: <span className="text-stone-200 font-semibold">{task.title}</span>
             </p>
-          </div>
-        </div>
+            <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-stone-600" title={stage.summary}>{stage.summary || stage.role}</p>
+          </li>
+        ))}
+      </ol>
 
-        <button
-          onClick={onClose}
-          aria-label="Close"
-          className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Stepper Visualization */}
-      <div className="bg-stone-50 px-6 py-3 border-b border-stone-200">
-        <div className="grid grid-cols-5 gap-2">
-          {stages.map((st, idx) => {
-            const isCurrent = st.status === 'running';
-            const isDone = st.status === 'completed';
-            const isFailed = st.status === 'failed';
-            const isCancelled = st.status === 'cancelled';
-
-            return (
-              <div
-                key={idx}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  isCurrent
-                    ? 'bg-amber-50 border-amber-400 shadow-xs'
-                    : isDone
-                    ? 'bg-emerald-50/70 border-emerald-300'
-                    : isFailed
-                    ? 'bg-rose-50 border-rose-300'
-                    : isCancelled
-                    ? 'bg-stone-100 border-stone-300 opacity-60'
-                    : 'bg-white border-stone-200'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span
-                    className={`${
-                      isCurrent
-                        ? 'text-amber-900'
-                        : isDone
-                        ? 'text-emerald-800'
-                        : isFailed
-                        ? 'text-rose-800'
-                        : 'text-stone-700'
-                    }`}
-                  >
-                    {st.agent}
-                  </span>
-                  {isCurrent ? (
-                    <Loader2 className="w-3.5 h-3.5 text-amber-600 animate-spin" />
-                  ) : isDone ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : isFailed ? (
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                  ) : (
-                    <span className="w-2 h-2 rounded-full bg-stone-300" />
-                  )}
-                </div>
-                <div className="text-[10px] font-semibold text-stone-800 mt-1 truncate">
-                  {st.stage}
-                </div>
-                <div className="text-[9px] text-stone-500 line-clamp-1 mt-0.5">{st.role}</div>
+      <details className="group mt-3 shrink-0 rounded-xl border border-stone-200 bg-stone-50/60">
+        <summary className="flex list-none items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-stone-700 hover:text-stone-900 [&::-webkit-details-marker]:hidden">
+          <ChevronDown className="h-4 w-4 -rotate-90 transition-transform group-open:rotate-0" aria-hidden /> {inApp ? 'Folder and AI models' : 'AI models'}
+          {workspaceRoot.trim() && <span className="ml-auto truncate font-mono text-[12px] text-stone-600">{workspaceRoot}</span>}
+        </summary>
+        <div className="space-y-3 border-t border-stone-200 p-3.5">
+          {inApp && (
+            <div className="space-y-2.5">
+              <label className="block text-xs font-medium text-stone-800">
+                Folder of the project on this PC
+                <input value={workspaceRoot} onChange={(event) => setWorkspaceRoot(event.target.value)} placeholder="For example D:\projects\my-app" className="field mt-1 block w-full font-mono" />
+              </label>
+              <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-stone-800">
+                <label className="flex items-center gap-2"><input type="checkbox" checked={applyChanges} onChange={(event) => setApplyChanges(event.target.checked)} className="h-4 w-4 accent-amber-600" /> Write the files into this folder</label>
+                {applyChanges && <label className="flex items-center gap-2"><input type="checkbox" checked={userConfirmedOverwrite} onChange={(event) => setUserConfirmedOverwrite(event.target.checked)} className="h-4 w-4 accent-amber-600" /> Files that are already there may be replaced</label>}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Workspace & Approval Bar */}
-      <div className="px-6 py-2.5 bg-stone-100/70 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2 flex-1 min-w-[280px]">
-          <Folder className="w-4 h-4 text-stone-500 shrink-0" />
-          <input
-            type="text"
-            aria-label="Workspace folder"
-            value={workspaceRoot}
-            onChange={(e) => setWorkspaceRoot(e.target.value)}
-            placeholder="Workspace Root (e.g. D:\projects\my-app)"
-            className="flex-1 px-2.5 py-1 text-xs font-mono bg-white border border-stone-300 rounded-lg text-stone-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-1.5 cursor-pointer text-stone-700 font-medium">
-            <input
-              type="checkbox"
-              checked={applyChanges}
-              onChange={(e) => setApplyChanges(e.target.checked)}
-              className="rounded border-stone-300 text-amber-600 focus:ring-amber-500"
-            />
-            <span>Apply files to workspace</span>
-          </label>
-
-          {applyChanges && (
-            <label className="flex items-center gap-1.5 cursor-pointer text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200 animate-in fade-in">
-              <input
-                type="checkbox"
-                checked={userConfirmedOverwrite}
-                onChange={(e) => setUserConfirmedOverwrite(e.target.checked)}
-                className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-              />
-              <span>Explicit Overwrite Approval</span>
-            </label>
+            </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => setShowModelRouting((prev) => !prev)}
-            className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 font-semibold flex items-center gap-1 cursor-pointer"
-          >
-            <Layers className="w-3.5 h-3.5 text-amber-600" />
-            <span>Models</span>
-          </button>
-        </div>
-
-        {showModelRouting && (
-          <div className="w-full pt-2 mt-1 border-t border-stone-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {SWARM_AGENTS.map((agent) => (
-              <label key={agent} className="bg-white border border-stone-200 rounded-lg p-2 space-y-1 text-[10px] font-bold text-stone-700">
-                <span className="block">{agent}</span>
-                <select
-                  value={pickedModels[agent] ?? 'auto'}
-                  onChange={(e) => setPickedModels((prev) => ({ ...prev, [agent]: e.target.value }))}
-                  className="w-full px-1.5 py-1 text-[11px] font-normal bg-stone-50 border border-stone-300 rounded text-stone-800"
-                >
+              <label key={agent} className="block text-xs font-medium text-stone-800">
+                {agent}
+                <select value={pickedModels[agent] ?? 'auto'} onChange={(event) => setPickedModels((before) => ({ ...before, [agent]: event.target.value }))} className="field mt-1 block w-full py-1.5">
                   {ownModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
                   {localModels.map((model) => <option key={`ollama:${model}`} value={`ollama:${model}`}>{model} (Ollama on this computer)</option>)}
                 </select>
               </label>
             ))}
           </div>
-        )}
+        </div>
+      </details>
+
+      {error && (
+        <div role="alert" className="mt-3 flex shrink-0 items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+          <AlertTriangle className="mt-px h-4 w-4 shrink-0 text-rose-600" aria-hidden />
+          <p className="min-w-0 [overflow-wrap:anywhere]"><b className="block">{isVerified === false && artifacts.length ? 'SUSI is not satisfied with this result' : 'It did not work'}</b>{error}</p>
+        </div>
+      )}
+
+      <div role="tablist" aria-label="Details" className="mt-4 flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden border-b border-stone-200">
+        {tabs.map(({ id, label, count }) => (
+          <button key={id} type="button" role="tab" id={`swarm-tab-${id}`} aria-selected={activeTab === id} aria-controls="swarm-panel" onClick={() => setPicked(id)}
+            className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors ${activeTab === id ? 'border-amber-500 text-stone-900' : 'border-transparent text-stone-600 hover:border-stone-300 hover:text-stone-900'}`}>
+            {label}{count > 0 && <span className="ml-1.5 rounded-full bg-stone-200 px-1.5 text-2xs tabular-nums text-stone-700">{count}</span>}
+          </button>
+        ))}
       </div>
 
-      {/* Tab Navigation & Controls */}
-      <div className="px-6 pt-2 bg-white border-b border-stone-200 flex items-center justify-between">
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {[
-            { id: 'pipeline' as const, label: 'Stages', icon: ArrowRight },
-            { id: 'messages' as const, label: `Messages (${messages.length})`, icon: Terminal },
-            { id: 'artifacts' as const, label: `Deliverables (${displayedArtifacts.length})`, icon: FileCode },
-            { id: 'files' as const, label: `Workspace Files (${fileOperations.length})`, icon: FileCheck },
-            { id: 'checks' as const, label: 'Native Checks', icon: Cpu },
-            { id: 'verification' as const, label: 'Verification & Reviews', icon: Shield },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-2 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
-                  active
-                    ? 'border-amber-500 text-stone-900'
-                    : 'border-transparent text-stone-500 hover:text-stone-800'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Action Button */}
-        <div className="flex items-center gap-2 pb-2">
-          {isRunning ? (
-            <button
-              onClick={handleAbortSwarm}
-              className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              Abort
-            </button>
-          ) : (
-            <button
-              onClick={handleStartSwarm}
-              className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-95"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {runId ? 'Re-Run Swarm' : 'Launch Swarm'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Body Content */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-stone-50/50">
-        {error && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-bold">{isVerified === false && artifacts.length ? 'SUSI did not approve this result' : 'Execution Error'}</div>
-              <div>{error}</div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 1: PIPELINE STAGES DETAIL */}
-        {activeTab === 'pipeline' && (
-          <div className="space-y-3">
-            {stages.map((st, idx) => (
-              <div
-                key={idx}
-                className="p-4 bg-white rounded-xl border border-stone-200 shadow-2xs space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-xs text-stone-900">{st.label}</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-600 font-semibold">
-                      {st.stage}
-                    </span>
-                  </div>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
-                      st.status === 'completed'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : st.status === 'running'
-                        ? 'bg-amber-100 text-amber-800 animate-pulse'
-                        : st.status === 'failed'
-                        ? 'bg-rose-100 text-rose-800'
-                        : 'bg-stone-100 text-stone-600'
-                    }`}
-                  >
-                    {st.status}
-                  </span>
+      <div role="tabpanel" id="swarm-panel" aria-labelledby={`swarm-tab-${activeTab}`} className="pt-4 text-xs text-stone-800">
+        {activeTab === 'messages' && (messages.length ? (
+          <ol className="space-y-2.5">
+            {messages.map((message) => (
+              <li key={message.id} className="flex items-start gap-2.5">
+                <TeamAvatar id={message.from_agent} size="sm" />
+                <div className="min-w-0 flex-1 rounded-xl border border-stone-200 bg-white p-3">
+                  <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-stone-600">
+                    <b className="text-stone-900">{message.from_agent}</b>
+                    {message.to_agent && <><ArrowRight className="h-3 w-3" aria-label="to" /> {message.to_agent === 'ALL' ? 'everyone' : message.to_agent}</>}
+                    <span className="rounded-full bg-stone-100 px-2 text-2xs leading-5">{MESSAGE_WORD[message.message_type] ?? message.message_type}</span>
+                    {message.created_at && <time dateTime={message.created_at} className="ml-auto text-2xs tabular-nums">{new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
+                  </p>
+                  <p className="mt-1.5 select-text whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{message.content}</p>
                 </div>
-                <div className="text-xs text-stone-600">{st.role}</div>
-                {st.summary && (
-                  <div className="text-xs font-mono text-stone-700 bg-stone-50 p-2 rounded-lg border border-stone-150">
-                    {st.summary}
-                  </div>
-                )}
-              </div>
+              </li>
             ))}
-          </div>
-        )}
+          </ol>
+        ) : <p className={empty}>{isRunning ? 'SUSI is getting ready.' : 'What the agents tell each other stands here after the start.'}</p>)}
+        <div ref={messagesEndRef} />
 
-        {/* TAB 2: INTER-AGENT MESSAGES */}
-        {activeTab === 'messages' && (
-          <div className="space-y-2.5">
-            {messages.length === 0 ? (
-              <div className="text-center py-12 text-stone-400 text-xs">
-                No inter-agent messages recorded yet.
-              </div>
-            ) : (
-              messages.map((msg, idx) => {
-                const timeString = msg.created_at ? new Date(msg.created_at).toLocaleTimeString() : '';
-                return (
-                  <div
-                    key={idx}
-                    className="p-3.5 bg-white rounded-xl border border-stone-200/80 shadow-2xs space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-stone-900">{msg.from_agent}</span>
-                        <ArrowRight className="w-3 h-3 text-stone-400" />
-                        <span className="font-semibold text-stone-600">{msg.to_agent}</span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 uppercase">
-                          {msg.message_type}
-                        </span>
-                      </div>
-                      {timeString && (
-                        <span className="text-[10px] font-mono text-stone-400">{timeString}</span>
-                      )}
-                    </div>
-                    <div className="text-xs text-stone-700 whitespace-pre-wrap font-sans leading-relaxed">
-                      {msg.content}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-        )}
-
-        {/* TAB 3: DELIVERABLES & CODE ARTIFACTS */}
-        {activeTab === 'artifacts' && (
-          <div className="space-y-4">
-            {artifactVersions.length > 1 && (
-              <div className="p-3 bg-white rounded-xl border border-stone-200 flex items-center justify-between text-xs">
-                <span className="font-bold text-stone-700 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-purple-600" />
-                  Artifact Version History:
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {artifactVersions.map((v) => (
-                    <button
-                      key={v.version}
-                      onClick={() => setSelectedVersion(v.version)}
-                      className={`px-2.5 py-1 text-xs font-mono font-bold rounded-lg border transition-all ${
-                        selectedVersion === v.version
-                          ? 'bg-purple-600 text-white border-purple-600'
-                          : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                      }`}
-                    >
-                      v{v.version} ({v.artifacts.length} files)
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {displayedArtifacts.length === 0 ? (
-              <div className="text-center py-12 text-stone-400 text-xs">
-                No implementation deliverables produced yet. Launch LEX execution stage to generate code.
-              </div>
-            ) : (
-              displayedArtifacts.map((art, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-2xs"
-                >
-                  <div className="px-4 py-2.5 bg-stone-100 flex items-center justify-between border-b border-stone-200">
-                    <div className="flex items-center gap-2">
-                      <FileCode className="w-4 h-4 text-purple-600" />
-                      <span className="text-xs font-mono font-bold text-stone-800">{art.filename}</span>
-                      {art.language && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-200 text-stone-600">
-                          {art.language}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => handleCopyCode(art.filename, art.content)}
-                      className="px-2 py-1 text-xs font-medium text-stone-600 hover:text-stone-900 bg-white border border-stone-300 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
-                    >
-                      {copiedArtifact === art.filename ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <pre className="p-4 text-xs font-mono bg-stone-950 text-stone-200 overflow-x-auto max-h-80 leading-relaxed">
-                    <code>{art.content}</code>
-                  </pre>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: WORKSPACE FILES & MODIFICATIONS */}
         {activeTab === 'files' && (
           <div className="space-y-4">
-            <div className="p-3.5 bg-white rounded-xl border border-stone-200 text-xs space-y-1">
-              <div className="font-bold text-stone-800 flex items-center gap-2">
-                <FileCheck className="w-4 h-4 text-emerald-600" />
-                Workspace Target Directory
-              </div>
-              <div className="font-mono text-stone-600">
-                {workspaceRoot.trim() || 'Default project root (process working directory)'}
-              </div>
-            </div>
-
-            {fileOperations.length === 0 ? (
-              <div className="text-center py-12 text-stone-400 text-xs">
-                No workspace file operations recorded. Enable &quot;Apply files to workspace&quot; before running to modify disk files.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {fileOperations.map((file, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 bg-white rounded-xl border border-stone-200 shadow-2xs flex items-center justify-between text-xs"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 font-mono font-bold text-stone-900">
-                        <span>{file.relativePath || file.path}</span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded font-sans uppercase font-bold ${
-                            file.operation === 'created'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : file.operation === 'modified'
-                              ? 'bg-blue-100 text-blue-800'
-                              : file.operation === 'rejected'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-stone-100 text-stone-700'
-                          }`}
-                        >
-                          {file.operation}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-stone-500 font-mono">
-                        {file.bytesWritten} bytes written
-                        {file.error && ` · Error: ${file.error}`}
-                      </div>
-                    </div>
-
-                    <div>
-                      {file.verified ? (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Read-Back Verified
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-1 rounded border border-rose-200">
-                          <AlertTriangle className="w-3.5 h-3.5" /> Unverified / Rejected
-                        </span>
-                      )}
-                    </div>
-                  </div>
+            {fileOperations.length > 0 && (
+              <section aria-labelledby="swarm-written" className="space-y-2">
+                <h3 id="swarm-written" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><FolderCheck className="h-4 w-4 text-emerald-600" aria-hidden /> Written into the folder</h3>
+                <ul className="divide-y divide-stone-100 rounded-xl border border-stone-200 bg-white px-3">
+                  {fileOperations.map((file) => (
+                    <li key={file.path} className="flex flex-wrap items-center gap-2 py-2">
+                      {file.verified ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label="Written and read again" /> : <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" aria-label="Not written" />}
+                      <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere]">{file.relativePath || file.path}</span>
+                      <span className={`rounded-full px-2 text-2xs font-semibold leading-5 ${FILE_LOOK[file.operation].look}`}>{FILE_LOOK[file.operation].word}</span>
+                      <span className="ml-auto text-[12px] tabular-nums text-stone-600">{file.bytesWritten} bytes</span>
+                      {file.error && <span className="basis-full text-[12px] text-rose-700">{file.error}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {artifactVersions.length > 1 && (
+              <div role="group" aria-label="Versions" className="flex flex-wrap items-center gap-1.5">
+                {artifactVersions.map(({ version }) => (
+                  <button key={version} type="button" aria-pressed={selectedVersion === version} onClick={() => setSelectedVersion(version)}
+                    className={`rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${selectedVersion === version ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-stone-200 bg-white text-stone-600 hover:border-amber-300 hover:bg-amber-50'}`}>Version {version}</button>
                 ))}
               </div>
             )}
-          </div>
-        )}
-
-        {/* TAB 5: NATIVE PROJECT CHECKS */}
-        {activeTab === 'checks' && (
-          <div className="space-y-4">
-            <div className="p-4 bg-white rounded-xl border border-stone-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-xs text-stone-900 flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-amber-600" />
-                    Approved Native Project Checks (Tauri IPC)
-                  </h4>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    Executes allowlisted, fixed commands (test, typecheck, build, cargo check) with explicit user approval.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="Check to run"
-                    value={checkAction}
-                    onChange={(e) => setCheckAction(e.target.value as NativeWorkspaceCheckAction)}
-                    className="text-xs font-mono font-medium bg-stone-50 border border-stone-300 rounded-lg px-2.5 py-1 text-stone-800"
-                  >
-                    <option value="typecheck">typecheck (tsc --noEmit)</option>
-                    <option value="test">test (npm test / vitest)</option>
-                    <option value="build">build (npm run build)</option>
-                    <option value="cargo_check">cargo_check (cargo check)</option>
-                    <option value="lint">lint (npm run lint)</option>
-                  </select>
-
-                  <button
-                    onClick={handleRunCheck}
-                    disabled={isChecking}
-                    className="px-3 py-1 bg-amber-500 hover:bg-amber-600 disabled:bg-stone-300 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {isChecking ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    Run Check
+            {displayedArtifacts.map((file) => (
+              <section key={file.filename} aria-label={file.filename} className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+                <header className="flex items-center gap-2 border-b border-stone-700 px-3 py-1.5 text-[12px] text-stone-300">
+                  <FileCode className="h-4 w-4 shrink-0 text-violet-300" aria-hidden />
+                  <span className="truncate font-mono">{file.filename}</span>
+                  <button type="button" onClick={() => handleCopyCode(file.filename, file.content)} className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 font-semibold hover:bg-stone-800">
+                    {copiedArtifact === file.filename ? <><Check className="h-3.5 w-3.5" aria-hidden /> Copied</> : <><Copy className="h-3.5 w-3.5" aria-hidden /> Copy</>}
                   </button>
-                </div>
-              </div>
-
-              {checkError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 font-medium">
-                  {checkError}
-                </div>
-              )}
-
-              {checkResult && (
-                <div className="space-y-2 mt-3 pt-3 border-t border-stone-200">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-stone-800 flex items-center gap-1.5">
-                      {checkResult.success ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 text-rose-600" />
-                      )}
-                      Result: {checkResult.action} (Exit Code: {checkResult.exit_code ?? 'None'}, {checkResult.duration_ms}ms)
-                    </span>
-                    <span
-                      className={`font-bold px-2 py-0.5 rounded uppercase text-[10px] ${
-                        checkResult.success
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-800'
-                      }`}
-                    >
-                      {checkResult.success ? 'PASSED' : 'FAILED'}
-                    </span>
-                  </div>
-
-                  {checkResult.stdout && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-bold text-stone-500 uppercase">Stdout</div>
-                      <pre className="p-3 text-[11px] font-mono bg-stone-900 text-stone-200 rounded-lg overflow-x-auto max-h-48 leading-relaxed">
-                        <code>{checkResult.stdout}</code>
-                      </pre>
-                    </div>
-                  )}
-
-                  {checkResult.stderr && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-bold text-rose-500 uppercase">Stderr</div>
-                      <pre className="p-3 text-[11px] font-mono bg-rose-950/80 text-rose-200 rounded-lg overflow-x-auto max-h-48 leading-relaxed">
-                        <code>{checkResult.stderr}</code>
-                      </pre>
-                    </div>
-                  )}
-
-                  <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSendCheckToEuroAndLex}
-                      disabled={isReviewingCheck}
-                      className="px-3 py-1.5 bg-stone-900 hover:bg-stone-800 disabled:bg-stone-300 text-white font-bold text-xs rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      {isReviewingCheck ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <History className="w-3.5 h-3.5 text-amber-400" />
-                      )}
-                      {checkResult.success
-                        ? 'Send Passing Check to EURO'
-                        : 'Send Failure Output to EURO & LEX for Fix'}
-                    </button>
-
-                    {checkReviewSummary && (
-                      <span className="text-[11px] text-stone-700 font-medium flex-1 text-right">
-                        {checkReviewSummary}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+                </header>
+                <pre tabIndex={0} aria-label={`Contents of ${file.filename}`} className="max-h-80 select-text overflow-auto p-3 font-mono text-[12px] leading-relaxed text-stone-100">{file.content}</pre>
+              </section>
+            ))}
+            {!displayedArtifacts.length && !fileOperations.length && <p className={empty}>LEX has not written any file yet.</p>}
           </div>
         )}
 
-        {/* TAB 6: EXECUTIVE VERIFICATION & REVIEW HISTORY */}
-        {activeTab === 'verification' && (
-          <div className="space-y-4">
-            <div
-              className={`p-4 rounded-xl border flex items-start gap-3 ${
-                isVerified
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  : isVerified === false
-                  ? 'bg-rose-50 border-rose-300 text-rose-900'
-                  : 'bg-stone-100 border-stone-200 text-stone-700'
-              }`}
-            >
-              {isVerified ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-              ) : isVerified === false ? (
-                <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-              ) : (
-                <Shield className="w-5 h-5 text-stone-400 shrink-0 mt-0.5" />
-              )}
-              <div>
-                <div className="font-bold text-sm">
-                  {isVerified
-                    ? 'SUSI Executive Verification Passed'
-                    : isVerified === false
-                    ? 'SUSI Executive Verification Rejected'
-                    : 'Verification Pending'}
-                </div>
-                <p className="text-xs mt-1">
-                  {isVerified
-                    ? 'All research evidence, architectural blueprints, and implementation deliverables were audited and meet project criteria.'
-                    : isVerified === false
-                    ? 'Deliverables failed to satisfy criteria or required security constraints.'
-                    : 'Launch the multi-agent pipeline to generate and verify deliverables.'}
+        {activeTab === 'checks' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1 basis-56 text-xs font-medium text-stone-800">
+                What SUSI checks in the folder of the project
+                <select value={checkAction} onChange={(event) => setCheckAction(event.target.value as NativeWorkspaceCheckAction)} className="field mt-1 block w-full">
+                  {(Object.keys(CHECKS) as NativeWorkspaceCheckAction[]).map((id) => <option key={id} value={id}>{CHECKS[id]}</option>)}
+                </select>
+              </label>
+              <button type="button" onClick={handleRunCheck} disabled={isChecking} className="btn btn-primary">{isChecking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />} Check</button>
+            </div>
+            <p className="text-[12px] text-stone-600">It runs only this one command, and only after you have agreed.</p>
+            {checkError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-900">{checkError}</p>}
+            {checkResult && (
+              <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3.5">
+                <p className="flex flex-wrap items-center gap-2 font-semibold text-stone-900">
+                  {checkResult.success ? <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden /> : <AlertTriangle className="h-4 w-4 text-rose-600" aria-hidden />}
+                  {CHECKS[checkResult.action]}: {checkResult.success ? 'everything is fine' : checkResult.timed_out ? 'it took too long' : 'there are problems'}
+                  <span className="ml-auto text-[12px] font-normal tabular-nums text-stone-600">{(checkResult.duration_ms / 1_000).toFixed(1)} seconds</span>
                 </p>
-              </div>
-            </div>
-
-            {verificationSummary && (
-              <div className="p-5 bg-white rounded-xl border border-stone-200 shadow-2xs space-y-2">
-                <div className="text-xs font-bold uppercase tracking-wider text-stone-700">
-                  Executive Summary & Audit Notes
-                </div>
-                <div className="text-xs text-stone-800 whitespace-pre-wrap font-sans leading-relaxed">
-                  {verificationSummary}
-                </div>
-              </div>
-            )}
-
-            {reviewHistory.length > 0 && (
-              <div className="p-4 bg-white rounded-xl border border-stone-200 space-y-3">
-                <div className="font-bold text-xs text-stone-800 flex items-center gap-2">
-                  <History className="w-4 h-4 text-purple-600" />
-                  Full Multi-Agent Review & Diagnostic History
-                </div>
-                <div className="space-y-2">
-                  {reviewHistory.map((rev, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 bg-stone-50 rounded-lg border border-stone-200 text-xs space-y-1"
-                    >
-                      <div className="flex items-center justify-between font-bold">
-                        <span className="text-stone-800">
-                          [{rev.reviewer}] {rev.stage} (v{rev.version})
-                        </span>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded uppercase ${
-                            rev.status === 'approved'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          {rev.status}
-                        </span>
-                      </div>
-                      <div className="text-stone-600 text-[11px]">{rev.summary}</div>
-                    </div>
-                  ))}
+                {([['Output', checkResult.stdout], ['Problems', checkResult.stderr]] as const).map(([name, output]) => output && (
+                  <div key={name}>
+                    <h4 className="mb-1 text-[12px] font-semibold text-stone-700">{name}</h4>
+                    <pre tabIndex={0} aria-label={name} className="max-h-48 select-text overflow-auto rounded-lg bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">{output}</pre>
+                  </div>
+                ))}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="button" onClick={handleSendCheckToEuroAndLex} disabled={isReviewingCheck} className="btn btn-plain">
+                    {isReviewingCheck ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Wrench className="h-4 w-4" aria-hidden />} {checkResult.success ? 'Show it to EURO' : 'Let EURO and LEX repair it'}
+                  </button>
+                  {checkReviewSummary && <p className="min-w-0 flex-1 text-stone-700 [overflow-wrap:anywhere]">{checkReviewSummary}</p>}
                 </div>
               </div>
             )}
           </div>
         )}
-      </div>
 
-      {/* Footer */}
-      <div className="px-6 py-3 bg-stone-100 border-t border-stone-200 flex items-center justify-between text-xs text-stone-500">
-        <span>Durable Persistence: Supabase agent_runs, task_steps &amp; local .susi store</span>
-        <button
-          onClick={onClose}
-          className="px-4 py-1.5 text-xs font-bold text-stone-700 hover:text-stone-900 bg-white border border-stone-300 rounded-xl hover:bg-stone-50 transition-colors cursor-pointer"
-        >
-          Close
-        </button>
+        {activeTab === 'result' && (isVerified === null ? <p className={empty}>{isRunning ? 'The result appears here when SUSI has checked it.' : 'There is no result yet.'}</p> : (
+          <div className="space-y-3">
+            <p className={`flex items-center gap-2.5 rounded-xl border p-3 text-sm font-semibold ${isVerified ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
+              {isVerified ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden /> : <X className="h-5 w-5 shrink-0 text-rose-600" aria-hidden />}
+              {isVerified ? 'SUSI has checked the result. It does what the task asks for.' : 'SUSI has checked the result. It does not yet do what the task asks for.'}
+            </p>
+            {verificationSummary && <p className="select-text whitespace-pre-wrap rounded-xl border border-stone-200 bg-white p-4 leading-relaxed [overflow-wrap:anywhere]">{verificationSummary}</p>}
+            {reviewHistory.length > 0 && (
+              <section aria-labelledby="swarm-reviews" className="space-y-2">
+                <h3 id="swarm-reviews" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><Shield className="h-4 w-4 text-amber-600" aria-hidden /> All checks</h3>
+                <ul className="space-y-2">
+                  {reviewHistory.map((review, index) => (
+                    <li key={index} className="rounded-xl border border-stone-200 bg-white p-3">
+                      <p className="flex items-center gap-2 font-semibold text-stone-900">
+                        <TeamAvatar id={review.reviewer} size="xs" /> {review.reviewer}, version {review.version}
+                        <span className={`ml-auto rounded-full px-2 text-2xs leading-5 ${review.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>{review.status === 'approved' ? 'Good' : 'Not good yet'}</span>
+                      </p>
+                      <p className="mt-1 text-[12px] text-stone-600 [overflow-wrap:anywhere]">{review.summary}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        ))}
       </div>
-    </div>
+    </WindowFrame>
   );
 }

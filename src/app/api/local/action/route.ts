@@ -195,6 +195,14 @@ const APP_BINARIES_MAP: Record<string, string> = {
   powerpoint: 'powerpnt.exe',
 };
 
+/** A plain program name. Signs like & | * % have a meaning for cmd.exe and taskkill.exe. */
+const isPlainAppName = (name: string) => /^[\p{L}\p{N}][\p{L}\p{N} ._+-]{0,79}$/u.test(name);
+
+const badAppName = () => NextResponse.json(
+  { success: false, error: 'Use the plain name of an app.', code: 'INVALID_APP_NAME' },
+  { status: 400 },
+);
+
 // =============================================================================
 // 4. MAIN ROUTE HANDLER
 // =============================================================================
@@ -454,9 +462,9 @@ export async function POST(req: NextRequest) {
       if (!rawApp) {
         return NextResponse.json({ success: false, error: 'appName is required' }, { status: 400 });
       }
+      if (!isPlainAppName(rawApp)) return badAppName();
 
       let targetBinary = APP_BINARIES_MAP[rawApp] || rawApp;
-      let args: string[] = [];
 
       // Check common Chrome paths if requested
       if (rawApp.includes('chrome') || rawApp.includes('browser') || rawApp.includes('google')) {
@@ -481,7 +489,7 @@ export async function POST(req: NextRequest) {
         if (isProtocol) {
           spawn('cmd.exe', ['/c', 'start', '', targetBinary], { detached: true, stdio: 'ignore' }).unref();
         } else {
-          spawn('cmd.exe', ['/c', 'start', '', targetBinary, ...args], { detached: true, stdio: 'ignore' }).unref();
+          spawn('cmd.exe', ['/c', 'start', '', targetBinary], { detached: true, stdio: 'ignore' }).unref();
         }
       } else {
         const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
@@ -504,6 +512,7 @@ export async function POST(req: NextRequest) {
       if (!rawApp) {
         return NextResponse.json({ success: false, error: 'appName is required to close app' }, { status: 400 });
       }
+      if (!isPlainAppName(rawApp)) return badAppName();
 
       let processName = rawApp;
       if (APP_BINARIES_MAP[rawApp] && APP_BINARIES_MAP[rawApp].endsWith('.exe')) {
@@ -571,7 +580,8 @@ export async function POST(req: NextRequest) {
       }
 
       if (process.platform === 'win32') {
-        spawn('cmd.exe', ['/c', 'start', '', parsedUrl.toString()], { detached: true, stdio: 'ignore' }).unref();
+        // Not through cmd.exe: an & in the address would start a second command there.
+        spawn('rundll32.exe', ['url.dll,FileProtocolHandler', parsedUrl.toString()], { detached: true, stdio: 'ignore' }).unref();
       } else {
         const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
         spawn(cmd, [parsedUrl.toString()], { detached: true, stdio: 'ignore' }).unref();

@@ -41,7 +41,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
       <GlobalOverviewCard highlightedCountries={highlights} />
     );
     expect(html).toContain('country-spot-IN');
-    expect(html).toContain('1 Hotspots');
+    expect(html).toContain('1 country');
     // India primary colour fill
     expect(html).toContain('fill="#F97316"');
   });
@@ -76,7 +76,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
       <GlobalOverviewCard highlightedCountries={highlights} />
     );
     expect(html).toContain('country-spot-US');
-    expect(html).toContain('1 Hotspots');
+    expect(html).toContain('1 country');
     // US electric blue colour fill
     expect(html).toContain('fill="#0284C7"');
   });
@@ -121,7 +121,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
     expect(html).not.toContain('country-spot-KE');
     expect(html).not.toContain('country-spot-AU');
     expect(html).not.toContain('country-spot-CN');
-    expect(html).toContain('2 Hotspots');
+    expect(html).toContain('2 countries');
   });
 
   it('4. Datacenter nodes / demo dots are removed by default and not counted as news hotspots', () => {
@@ -131,7 +131,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
     );
 
     // No hardcoded demo nodes or demo dots exist
-    expect(htmlEmpty).toContain('0 Hotspots');
+    expect(htmlEmpty).toContain('0 countries');
     expect(htmlEmpty).not.toContain('Nodes');
     expect(htmlEmpty).not.toContain('node-us-west');
     expect(htmlEmpty).not.toContain('country-spot-');
@@ -156,7 +156,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
     );
 
     // Hotspots count is strictly 1
-    expect(htmlSingle).toContain('1 Hotspots');
+    expect(htmlSingle).toContain('1 country');
     expect(htmlSingle).toContain('country-spot-IN');
     expect(htmlSingle).not.toContain('country-spot-us-west');
     expect(htmlSingle).not.toContain('node-us-west');
@@ -193,7 +193,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
       />
     );
     expect(htmlWithCustomNodes).toContain('1 Nodes');
-    expect(htmlWithCustomNodes).toContain('1 Hotspots');
+    expect(htmlWithCustomNodes).toContain('1 country');
     expect(htmlWithCustomNodes).toContain('country-spot-IN');
     expect(htmlWithCustomNodes).toContain('node-node-edge-1');
   });
@@ -210,7 +210,7 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
       <GlobalOverviewCard highlightedCountries={[]} />
     );
 
-    expect(html).toContain('0 Hotspots');
+    expect(html).toContain('0 countries');
     // No country-spot elements in the rendered SVG
     expect(html).not.toContain('country-spot-');
   });
@@ -239,9 +239,9 @@ describe('Country News Hotspots - Strict Derivation from Actual News (Requiremen
 
     // Displays the hotspots from cached articles
     expect(html).toContain('country-spot-IN');
-    expect(html).toContain('1 Hotspots');
-    // Displays the explicit "Cached" indicator during outage
-    expect(html).toContain('Cached');
+    expect(html).toContain('1 country');
+    // Says during the outage that the news is not fresh
+    expect(html).toContain('Older news');
   });
 
   it('7. Does not infer a country hotspot from publisher location alone', () => {

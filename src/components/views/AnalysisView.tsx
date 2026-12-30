@@ -1,168 +1,116 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, CheckCircle2, Clock3, Layers, Users } from 'lucide-react';
-import { useAuth } from '@/lib/auth/AuthContext';
-import { getStoredTasks, getTasks } from '@/backend/services/taskService';
-import { getAgents, getStoredAgents } from '@/backend/services/agentService';
-import type { TaskItem, Agent } from '@/types/dashboard';
+import React from 'react';
+import Link from 'next/link';
+import { BarChart3, CircleCheckBig, ListChecks, Sparkles, Users, type LucideIcon } from 'lucide-react';
+import { pageAddress } from '@/components/nav/pages';
+import PageTitle from '@/components/common/PageTitle';
+import { AGENT_LOOK, Duration, StatusPill, TeamAvatar } from '@/components/team/look';
+import { isDone } from '@/components/team/TaskRow';
 import { openTeamTask, useTeam } from '@/lib/agentTeam/client';
-import { Duration, StatusPill } from '@/components/team/look';
+import { isFinished, TEAM_AGENT_IDS, TEAM_AGENTS, type TeamRunSummary } from '@/lib/agentTeam/types';
+import type { TaskItem } from '@/types/dashboard';
 
-/** How long the last tasks of the team took, how they ended and how often the AI was asked. */
-function TeamResults() {
-  const { runs, ready, locked } = useTeam();
-  const done = runs.filter((run) => run.status === 'completed');
-  const passed = done.filter((run) => run.verdict !== 'issues').length;
+/** So many of the last tasks are listed. */
+const LISTED = 6;
 
+const counted = (amount: number, one: string, more = `${one}s`) => `${amount.toLocaleString('en-IN')} ${amount === 1 ? one : more}`;
+
+function Tile({ icon: Icon, label, value, detail, href }: { icon: LucideIcon; label: string; value: number; detail: string; href: string }) {
   return (
-    <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
-      <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2"><Clock3 className="w-4 h-4" /> Last work of the team</h2>
-      {locked ? <p className="text-xs text-stone-500">Sign in to see the work of the agent team.</p>
-        : !ready ? <p className="text-xs text-stone-500">Loading…</p>
-        : !runs.length ? <p className="text-xs text-stone-500">The team has not worked on a task yet. Give it one on the Code page.</p>
-        : (
-          <>
-            <ul className="divide-y divide-stone-100">
-              {runs.slice(0, 6).map((run) => (
-                <li key={run.taskId}>
-                  <button onClick={() => openTeamTask(run.taskId)} className="group flex w-full items-center justify-between gap-3 py-2.5 text-left text-xs">
-                    <span className="min-w-0">
-                      <strong className="block truncate group-hover:underline">{run.title}</strong>
-                      <span className="text-stone-500">
-                        <Duration from={run.startedAt} to={run.finishedAt} />, {run.aiCalls} {run.aiCalls === 1 ? 'AI answer' : 'AI answers'}
-                      </span>
-                    </span>
-                    <StatusPill run={run} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {done.length > 0 && <p className="border-t border-stone-100 pt-2 text-[11px] text-stone-500">{passed} of {done.length} finished {done.length === 1 ? 'task has' : 'tasks have'} no failed check.</p>}
-          </>
-        )}
-    </section>
+    <Link href={href} className="card-link block p-4">
+      <span className="flex items-center gap-2 text-xs font-medium text-stone-600"><Icon className="h-4 w-4 text-amber-500" aria-hidden /> {label}</span>
+      <span className="mt-1.5 block font-sans text-3xl font-semibold tracking-tight text-stone-900">{value.toLocaleString('en-IN')}</span>
+      <span className="mt-0.5 block text-[12px] text-stone-600">{detail}</span>
+    </Link>
   );
 }
 
-interface AnalysisViewProps {
-  onNavigateToDashboard?: () => void;
-  onNavigateToTasks?: () => void;
-  onNavigateToAgents?: () => void;
+/** One bar for each agent. Its colour is the one the agent has everywhere in the app. */
+function WorkOfAgents({ runs }: { runs: TeamRunSummary[] }) {
+  const rows = TEAM_AGENT_IDS.map((id) => ({
+    id,
+    tasks: runs.filter((run) => run.agents[id].status !== 'idle').length,
+    helpers: runs.reduce((sum, run) => sum + run.helpers.filter(({ agent }) => agent === id).length, 0),
+  }));
+  const most = Math.max(1, ...rows.map(({ tasks }) => tasks));
+  return (
+    <ul className="space-y-1">
+      {rows.map(({ id, tasks, helpers }) => (
+        <li key={id} title={`${id} worked on ${counted(tasks, 'task')} and called ${counted(helpers, 'specialist')}`} className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-stone-50">
+          <TeamAvatar id={id} size="sm" />
+          <span className="w-32 shrink-0">
+            <span className="block text-xs font-semibold leading-tight text-stone-900">{id}</span>
+            <span className="block text-2xs text-stone-600">{TEAM_AGENTS[id].role}</span>
+          </span>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            {/* The full width is left for the longest bar and its number. */}
+            <span className={`h-3 rounded-r ${AGENT_LOOK[id].bar} transition-[width] duration-700`} style={{ width: `calc((100% - 2.5rem) * ${tasks / most})`, minWidth: tasks ? 4 : 0 }} />
+            <span className="text-xs font-semibold tabular-nums text-stone-800">{tasks}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
-export default function AnalysisView({
-  onNavigateToDashboard,
-  onNavigateToTasks,
-  onNavigateToAgents,
-}: AnalysisViewProps) {
-  const { user, isLoading: authLoading } = useAuth();
-  const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+/** What the team did last: how long it took and how it ended. */
+function LastWork({ runs }: { runs: TeamRunSummary[] }) {
+  const done = runs.filter((run) => run.status === 'completed');
+  const passed = done.filter((run) => run.verdict !== 'issues').length;
+  return (
+    <>
+      <ul className="divide-y divide-stone-100">
+        {runs.slice(0, LISTED).map((run) => (
+          <li key={run.taskId}>
+            <button type="button" onClick={() => openTeamTask(run.taskId)} className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-stone-50">
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-stone-900">{run.title}</span>
+                <span className="text-[12px] text-stone-600"><Duration from={run.startedAt} to={run.finishedAt} />, {counted(run.aiCalls, 'AI answer')}</span>
+              </span>
+              <StatusPill run={run} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {done.length > 0 && <p className="mt-1 border-t border-stone-100 pt-3 text-[12px] text-stone-600">{passed} of {counted(done.length, 'finished task')} {passed === 1 ? 'has' : 'have'} no failed check.</p>}
+    </>
+  );
+}
 
-  useEffect(() => {
-    if (authLoading) return;
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [taskRows, agentRows] = await Promise.all([getTasks(), getAgents()]);
-        if (cancelled) return;
-        setTasks(taskRows);
-        setAgents(agentRows);
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to load analytics data.');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void load();
-    const syncTasks = () => setTasks(getStoredTasks());
-    const syncAgents = () => setAgents(getStoredAgents());
-    window.addEventListener('susi-tasks-updated', syncTasks);
-    window.addEventListener('susi-agents-updated', syncAgents);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('susi-tasks-updated', syncTasks);
-      window.removeEventListener('susi-agents-updated', syncAgents);
-    };
-  }, [authLoading, user?.id]);
-
-  const completedTasks = useMemo(() => tasks.filter((task) => task.completed || task.progress >= 100).length, [tasks]);
-  const activeTasks = Math.max(0, tasks.length - completedTasks);
-  const completionRate = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : null;
-  const agentRows = useMemo(() => agents.map((agent) => ({
-    id: agent.id,
-    name: agent.name,
-    role: agent.role,
-    assigned: tasks.filter((task) => task.assignedAgent.toLowerCase() === agent.id.toLowerCase()).length,
-    completed: tasks.filter((task) => task.assignedAgent.toLowerCase() === agent.id.toLowerCase() && (task.completed || task.progress >= 100)).length,
-  })), [agents, tasks]);
-
-  const value = (n: number | null) => n === null ? '—' : n.toLocaleString();
+/** How much the team has done, and who did it. */
+export default function AnalysisView({ tasks }: { tasks: TaskItem[] }) {
+  const { runs, ready, locked } = useTeam();
+  const finished = tasks.filter(isDone).length;
+  const running = runs.filter((run) => !isFinished(run.status)).length;
+  const nothing = locked ? 'Sign in to see the work of your team.' : ready ? 'The team has not worked on a task yet.' : 'Loading…';
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto space-y-5 animate-in fade-in duration-200">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-stone-200/80 rounded-2xl p-5 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center"><BarChart3 className="w-5 h-5" /></div>
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">Workforce Analysis & Telemetry</h1>
-            <p className="text-xs text-stone-500">Counted from your saved tasks and the four agents.</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] rounded-lg border border-stone-200 px-2 py-1 text-stone-500">
-            {loading ? 'Loading data…' : (tasks.length > 0 || agents.length > 0) ? 'Records available' : 'No analytics data'}
-          </span>
-          {onNavigateToDashboard && <button onClick={onNavigateToDashboard} className="px-3 py-1.5 text-xs font-semibold text-stone-600 bg-stone-50 border border-stone-200 rounded-xl">Back to Dashboard</button>}
-        </div>
+    <div className="space-y-5 animate-in fade-in">
+      <PageTitle icon={BarChart3} title="Analysis" text="What your team has done so far, counted from your own tasks." />
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Tile icon={ListChecks} label="Open tasks" value={tasks.length - finished} detail={running ? `${running} in progress now` : 'Nothing is running'} href={pageAddress('tasks')} />
+        <Tile icon={CircleCheckBig} label="Finished tasks" value={finished} detail={tasks.length ? `${Math.round((finished / tasks.length) * 100)}% of ${counted(tasks.length, 'task')}` : 'No tasks yet'} href={pageAddress('tasks')} />
+        <Tile icon={Users} label="Specialists called" value={runs.reduce((sum, run) => sum + run.helpers.length, 0)} detail="For all tasks together" href={`${pageAddress('agents')}#specialists`} />
+        <Tile icon={Sparkles} label="AI answers" value={runs.reduce((sum, run) => sum + run.aiCalls, 0)} detail="Asked for by the team" href="/settings/ai-providers" />
       </div>
 
-      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button onClick={onNavigateToTasks} className="text-left bg-white border border-stone-200 rounded-2xl p-4">
-          <span className="text-xs text-stone-500 flex items-center gap-2"><Layers className="w-4 h-4" /> Total tasks</span>
-          <strong className="block text-2xl mt-2">{loading ? '…' : value(tasks.length)}</strong>
-          <span className="text-[11px] text-stone-400">Available task records</span>
-        </button>
-        <button onClick={onNavigateToTasks} className="text-left bg-white border border-stone-200 rounded-2xl p-4">
-          <span className="text-xs text-stone-500 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> Completed tasks</span>
-          <strong className="block text-2xl mt-2">{loading ? '…' : value(completedTasks)}</strong>
-          <span className="text-[11px] text-stone-400">{completionRate === null ? 'Insufficient data' : `${completionRate}% completion rate`}</span>
-        </button>
-        <button onClick={onNavigateToTasks} className="text-left bg-white border border-stone-200 rounded-2xl p-4">
-          <span className="text-xs text-stone-500 flex items-center gap-2"><Activity className="w-4 h-4" /> Active tasks</span>
-          <strong className="block text-2xl mt-2">{loading ? '…' : value(activeTasks)}</strong>
-          <span className="text-[11px] text-stone-400">Not completed</span>
-        </button>
-        <button onClick={onNavigateToAgents} className="text-left bg-white border border-stone-200 rounded-2xl p-4">
-          <span className="text-xs text-stone-500 flex items-center gap-2"><Users className="w-4 h-4" /> Registered agents</span>
-          <strong className="block text-2xl mt-2">{loading ? '…' : value(agents.length)}</strong>
-          <span className="text-[11px] text-stone-400">Returned by agent service</span>
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <section className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider flex items-center gap-2"><Users className="w-4 h-4" /> Agent task summary</h2>
-          {loading ? <p className="text-xs text-stone-400">Loading…</p> : agentRows.length ? (
-            <div className="divide-y divide-stone-100">
-              {agentRows.map((agent) => <div key={agent.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                <div><strong>{agent.name}</strong><p className="text-stone-400">{agent.role}</p></div>
-                <div className="text-right"><strong>{agent.completed} / {agent.assigned}</strong><p className="text-stone-400">completed / assigned</p></div>
-              </div>)}
-            </div>
-          ) : <p className="text-xs text-stone-500">No agent records are available from the configured data source.</p>}
+      <div className="grid items-start gap-4 lg:grid-cols-2 lg:gap-5">
+        <section aria-labelledby="work-of-agents" className="card p-4 sm:p-5">
+          <h2 id="work-of-agents" className="card-title">Tasks of each agent</h2>
+          <p className="mb-3 text-[12px] text-stone-600">One task usually needs more than one agent.</p>
+          {runs.length ? <WorkOfAgents runs={runs} /> : <p className="py-6 text-center text-xs text-stone-600">{nothing}</p>}
         </section>
-
-        <TeamResults />
+        <section aria-labelledby="last-work" className="card p-4 sm:p-5">
+          <h2 id="last-work" className="card-title mb-2">Last work of the team</h2>
+          {runs.length ? <LastWork runs={runs} /> : (
+            <div className="space-y-3 py-6 text-center">
+              <p className="text-xs text-stone-600">{nothing}</p>
+              {ready && !locked && <Link href={pageAddress('code')} className="btn btn-soft">Build something</Link>}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

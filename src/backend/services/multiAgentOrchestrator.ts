@@ -543,7 +543,7 @@ Respond in structured format with clear directives for each agent.`;
         retrievalEvidence = {
           query: objective || title,
           sources: storedSources.map((u) => ({ title: u, url: u, snippet: '', sourceType: 'web' as const })),
-          toolStatus: ((checkpoint2.result as Record<string, unknown>).retrievalStatus as any) || 'retrieved',
+          toolStatus: ((checkpoint2.result as Record<string, unknown>).retrievalStatus as ResearchRetrievalResult['toolStatus'] | undefined) || 'retrieved',
           retrievedAt: new Date().toISOString(),
         };
         spyResult = {

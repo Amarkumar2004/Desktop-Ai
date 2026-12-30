@@ -54,6 +54,14 @@ describe('Supabase Production Authentication & User Services', () => {
     });
   });
 
+  it('gives an account without a profile no made-up name', async () => {
+    const rows = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) };
+    vi.spyOn(clientModule, 'isSupabaseConfigured').mockReturnValue(true);
+    vi.spyOn(clientModule, 'createClient').mockReturnValue({ from: () => rows } as never);
+    expect(await getProfileById('user-without-profile')).toBeNull();
+    expect(rows.eq).toHaveBeenCalledWith('id', 'user-without-profile');
+  });
+
   describe('Workspace Provisioning & RLS User Isolation', () => {
     it('creates workspace and owner membership record with correct user_id', async () => {
       const fakeWorkspace = {

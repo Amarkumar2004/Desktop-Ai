@@ -58,7 +58,7 @@ export default function ModelsDialog({ connection, onSave, onClose }: {
           <p role="status" className="flex items-center gap-2 py-6 text-xs text-stone-600"><Loader2 className="h-4 w-4 animate-spin text-amber-600 motion-reduce:animate-none" aria-hidden /> Reading the list with your key</p>
         )}
         {problem && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-relaxed text-rose-900">{problem}</p>}
-        <p className="text-[11px] text-stone-600">With Auto, SUSI takes this model first when it uses this key.</p>
+        <p className="text-[12px] text-stone-600">With Auto, SUSI takes this model first when it uses this key.</p>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded-xl px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>
           <button type="button" onClick={() => void save()} disabled={!found || saving} className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-600 disabled:opacity-60">

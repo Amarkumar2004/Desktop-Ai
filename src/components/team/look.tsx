@@ -54,7 +54,7 @@ const TONES: Record<Tone, string> = {
 export function StatusPill({ run }: { run: Parameters<typeof runStatus>[0] }) {
   const { text, tone } = runStatus(run);
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-2xs font-semibold leading-5 ${TONES[tone]}`}>
       {tone === 'busy' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-500 motion-reduce:animate-none" />}
       {text}
     </span>
@@ -81,5 +81,5 @@ export function Duration({ from, to }: { from: string; to: string | null }) {
   }, [to]);
   const seconds = Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1_000));
   const minutes = Math.floor(seconds / 60);
-  return <span className="font-mono tabular-nums">{minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : minutes ? `${minutes} min ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`}</span>;
+  return <span className="tabular-nums">{minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : minutes ? `${minutes} min ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`}</span>;
 }

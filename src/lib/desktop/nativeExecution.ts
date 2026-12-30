@@ -25,7 +25,7 @@ export async function runWorkspaceCheckWithConfirmation(
   if (!root) throw new Error('Select a workspace folder before running checks.');
 
   const approved = window.confirm(
-    `Allow SUSI AI to run the ${action} check in this workspace?\\n\\n${root}\\n\\nOnly the built-in allowlisted command will run. No shell command or custom arguments are accepted.`,
+    `May SUSI run the check "${action}" in this folder?\n\n${root}\n\nOnly this one built-in command runs.`,
   );
   if (!approved) return { cancelled: true };
 

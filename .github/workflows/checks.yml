@@ -1,0 +1,43 @@
+name: Checks
+
+on:
+  push:
+    # The branch "download" only holds the finished setup files.
+    branches-ignore: [download]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint -- src server.ts scripts
+      - run: npm test
+      - run: npm run build
+
+  windows-program:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # The real runtime is staged by "npm run desktop:build". Tauri only wants to find a file there.
+      - run: |
+          mkdir src-tauri/desktop-runtime
+          "test" > src-tauri/desktop-runtime/placeholder.txt
+      - run: cargo test --locked
+        working-directory: src-tauri

@@ -20,6 +20,8 @@ const log = createLogger("Server");
 
 const dev = process.env.NODE_ENV !== "production";
 const port = parseInt(process.env.PORT ?? "3000", 10);
+// Only this computer. Set HOST=0.0.0.0 to reach the server from other devices.
+const host = process.env.HOST ?? "127.0.0.1";
 const GATEWAY_URL = process.env.GATEWAY_URL ?? "ws://127.0.0.1:18789/";
 const AGENT_PROVIDER = process.env.AGENT_PROVIDER ?? "openclaw";
 // Expose provider to Next.js client code (compiled on-demand in dev)
@@ -144,7 +146,7 @@ app
       log.info(`Gateway proxy: ws://localhost:${port}/api/gateway → ${GATEWAY_URL}`);
     }
 
-    server.on("error", (err: any) => {
+    server.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "EADDRINUSE") {
         log.error(`Port ${port} is already in use. Please terminate any process on port ${port} or set PORT=<number>.`);
       } else {
@@ -153,7 +155,7 @@ app
       process.exit(1);
     });
 
-    server.listen(port);
+    server.listen(port, host);
   })
   .catch((err) => {
     log.error("Failed to prepare Next.js:", err);

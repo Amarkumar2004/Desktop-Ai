@@ -53,3 +53,10 @@ next-env.d.ts
 
 /.next-desktop/
 /src-tauri/desktop-runtime/
+
+# built programs and installers, too large for GitHub
+/*.exe
+/*.msi
+
+# local state of the Supabase command line
+/supabase/.temp/

@@ -122,9 +122,9 @@ export default function TesterWindow() {
         <TeamAvatar id="SUSI" size="xs" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-xs font-bold text-stone-900">SUSI is testing {session.title}</h2>
-          <p className="truncate text-[11px] text-stone-500" title={progress.label}>{progress.label}</p>
+          <p className="truncate text-[12px] text-stone-500" title={progress.label}>{progress.label}</p>
         </div>
-        <button type="button" onClick={() => openTeamTask(session.taskId)} className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-600 hover:bg-stone-100 hover:text-stone-900">Open task</button>
+        <button type="button" onClick={() => openTeamTask(session.taskId)} className="shrink-0 rounded-lg px-2 py-1 text-[12px] font-semibold text-stone-600 hover:bg-stone-100 hover:text-stone-900">Open task</button>
         <button type="button" onClick={() => setLarge(!large)} aria-label={large ? 'Make the test window smaller' : 'Make the test window larger'} className="shrink-0 rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900">
           {large ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>

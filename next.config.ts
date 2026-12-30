@@ -51,6 +51,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  poweredByHeader: false,
   // The version that people see in the header. Next.js always runs from the project folder.
   env: { NEXT_PUBLIC_APP_VERSION: JSON.parse(readFileSync('package.json', 'utf8')).version },
   ...(isDesktopBuild ? { distDir: '.next-desktop' } : {}),
@@ -58,7 +59,7 @@ const nextConfig: NextConfig = {
   // A release is built without a cache too, so that nothing of an older build can get into it.
   experimental: { turbopackFileSystemCacheForDev: false, turbopackFileSystemCacheForBuild: false },
   outputFileTracingExcludes: {
-    '/*': ['./.git/**/*', './.cache/**/*', './scratch/**/*', './src-tauri/**/*', './agent-town/**/*', './*.msi', './*.exe'],
+    '/*': ['./.git/**/*', './.cache/**/*', './scratch/**/*', './src-tauri/**/*', './agent-town/**/*', './docs/**/*', './*.msi', './*.exe'],
   },
   async headers() {
     return [

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  computeCountryLinks,
   extractCountriesFromText,
   normalizeCountryCode,
   COUNTRY_REGISTRY,
@@ -121,13 +120,4 @@ describe('Country Detection & Geographic Normalization', () => {
     expect(Object.keys(COUNTRY_REGISTRY).length).toBeGreaterThan(190);
   });
 
-  it('links the first country of a story with the others and counts the stories', () => {
-    const story = (title: string, ...codes: string[]) => ({ title, countries: codes.map((code) => ({ code })) });
-    const links = computeCountryLinks([
-      story('Russia strikes Ukraine', 'RU', 'UA'), story('Ukraine answers Russia', 'UA', 'RU'),
-      story('US and Iran meet in Oman', 'US', 'IR', 'OM'), story('India votes', 'IN'), story('Nobody'), story('An unknown land and India', 'ZZ', 'IN'),
-    ]);
-    expect(links.map(({ from, to, storyCount }) => `${from}-${to} ${storyCount}`)).toEqual(['RU-UA 2', 'IR-US 1', 'OM-US 1']);
-    expect(links[0].headlines).toEqual(['Russia strikes Ukraine', 'Ukraine answers Russia']);
-  });
 });

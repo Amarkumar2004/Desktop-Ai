@@ -82,13 +82,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={toast.id}
               role="alert"
-              className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-xl backdrop-blur-md transition-all duration-300 animate-in fade-in slide-in-from-bottom-4 ${bgClass}`}
+              className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-xl backdrop-blur-md transition duration-300 animate-in fade-in slide-in-from-bottom-4 ${bgClass}`}
             >
               {icon}
               <div className="flex-1 min-w-0 pr-1">
                 <p className="text-xs font-bold leading-tight tracking-tight text-white">{toast.title}</p>
                 {toast.message && (
-                  <p className="text-[11px] text-stone-300 mt-1 leading-snug">{toast.message}</p>
+                  <p className="text-[12px] text-stone-300 mt-1 leading-snug">{toast.message}</p>
                 )}
               </div>
               <button

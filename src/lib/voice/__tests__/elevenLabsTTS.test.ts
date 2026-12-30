@@ -22,7 +22,7 @@ describe('ElevenLabs Server Route & Voice ID Propagation', () => {
       method: 'POST',
       body: JSON.stringify({
         text: 'Namaste! Testing ElevenLabs voice propagation.',
-        voiceId: 'sTuFDs5r9KT8f6JSiJbq',
+        voiceId: 'exampleVoice00000001',
       }),
     });
 

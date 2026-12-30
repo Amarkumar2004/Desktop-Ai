@@ -12,9 +12,9 @@
  *   - All:       Every active, non-deleted article, whether read or unread.
  *   - Unread:    Active articles not marked as read.
  *   - Read:      Active articles marked as read.
- *   - Deleted:   Articles the user dismissed, retained ONLY until the 12-hour deadline.
+ *   - Deleted:   Articles the user dismissed, retained ONLY until the 24-hour deadline.
  *   - Saved:     Articles bookmarked by the user. Retains minimum display metadata even after
- *                the server's 12-hour retention window expires (clearly marked as archived/expired).
+ *                the server's 24-hour retention window expires (clearly marked as archived/expired).
  *                Bookmarks NEVER extend server retention or re-inject into shared news cache.
  *
  * Multi-Tab Synchronization:
@@ -24,7 +24,7 @@
  *
  * Moving an article between read and unread NEVER deletes it.
  * Deleting an article removes it from the active feed (All, Unread, Read) and places it
- * in Deleted until permanent expiry at 12 hours.
+ * in Deleted until permanent expiry at 24 hours.
  */
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
@@ -34,8 +34,8 @@ export const LS_DELETED_IDS        = 'susi_news_deleted_ids';
 export const LS_DELETED_RECORDS    = 'susi_news_deleted_records';
 export const LS_BOOKMARKED_RECORDS = 'susi_news_bookmarked_records';
 
-/** Permanent deletion deadline: 12 hours (matching server retention policy) */
-export const PERMANENT_DELETION_DEADLINE_MS = 12 * 60 * 60 * 1000;
+/** Permanent deletion deadline: 24 hours (matching server retention policy) */
+export const PERMANENT_DELETION_DEADLINE_MS = 24 * 60 * 60 * 1000;
 
 export interface DeletedRecord {
   id: string;
@@ -89,7 +89,7 @@ export function lsLoadDeletedRecords(storage?: NewsStorage, now = Date.now()): M
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item?.id && typeof item.deletedAt === 'number') {
-            // Retained only until the 12-hour permanent deletion deadline
+            // Retained only until the 24-hour permanent deletion deadline
             if (now - item.deletedAt < PERMANENT_DELETION_DEADLINE_MS) {
               recordMap.set(item.id, item.deletedAt);
             }
@@ -158,7 +158,7 @@ export function lsSaveBookmarkedRecords(records: Map<string, BookmarkRecord>, st
 export interface UseNewsUserPrefsReturn {
   /** Set of article IDs the user has marked as read. */
   readIds: Set<string>;
-  /** Set of article IDs the user has dismissed (within the 12-hour window). */
+  /** Set of article IDs the user has dismissed (within the 24-hour window). */
   deletedIds: Set<string>;
   /** Currently bookmarked records keyed by article ID. */
   bookmarkedRecords: Map<string, BookmarkRecord>;
@@ -242,7 +242,7 @@ export function useNewsUserPrefs(accountId?: string): UseNewsUserPrefsReturn {
     return () => window.removeEventListener('storage', handleStorage);
   }, [namespace, storage]);
 
-  // Periodic deadline cleanup: remove records older than 12 hours
+  // Periodic deadline cleanup: remove records older than 24 hours
   useEffect(() => {
     const cleanupExpiredDeletions = () => {
       const now = Date.now();

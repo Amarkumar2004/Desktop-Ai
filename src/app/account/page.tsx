@@ -12,7 +12,7 @@ import Badge from '@/components/account/ui/Badge';
 import Button from '@/components/account/ui/Button';
 import Card from '@/components/account/ui/Card';
 import Input from '@/components/account/ui/Input';
-import PasswordField from '@/components/account/ui/PasswordField';
+import PasswordField, { passwordProblem } from '@/components/account/ui/PasswordField';
 import Tabs, { type TabItem } from '@/components/account/ui/Tabs';
 import { getUserWorkspaces, renameWorkspace } from '@/backend/services/workspaceService';
 import { createClient } from '@/backend/supabase/client';
@@ -20,9 +20,9 @@ import { useAuth } from '@/lib/auth/AuthContext';
 import { useToast } from '@/lib/toast/ToastContext';
 
 const TABS: TabItem[] = [
-  { id: 'profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
-  { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
-  { id: 'security', label: 'Security', icon: <Shield className="w-4 h-4" /> },
+  { id: 'profile', label: 'Profile', icon: User },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'security', label: 'Security', icon: Shield },
 ];
 
 const onDay = (iso?: string) => iso
@@ -32,7 +32,7 @@ const onDay = (iso?: string) => iso
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0 p-3.5 bg-stone-50 rounded-xl border border-stone-200/70">
-      <dt className="text-[10.5px] font-bold text-stone-500 uppercase tracking-wider">{label}</dt>
+      <dt className="text-2xs font-bold text-stone-500 uppercase tracking-wider">{label}</dt>
       <dd className="mt-1 break-words text-xs font-bold text-stone-900">{children}</dd>
     </div>
   );
@@ -119,8 +119,9 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (next.length < 8 || !/[A-Z]/.test(next) || !/[0-9]/.test(next)) {
-      error('Choose a stronger password', 'Use at least 8 characters with one capital letter and one number.');
+    const problem = passwordProblem(next);
+    if (problem) {
+      error('Choose a stronger password', problem);
       return;
     }
     if (next !== again) {
@@ -148,7 +149,7 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
         </h3>
         <form onSubmit={save} className="space-y-3">
           <PasswordField label="Current password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} disabled={saving} required />
-          <PasswordField label="New password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} disabled={saving} showStrength required />
+          <PasswordField label="New password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} disabled={saving} rules required />
           <PasswordField label="New password again" autoComplete="new-password" value={again} onChange={(event) => setAgain(event.target.value)} disabled={saving} required />
           <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
             <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose}>Cancel</Button>
@@ -247,12 +248,9 @@ function AccountSettings() {
           {user && <Badge variant="amber" dot>{user.fullName}</Badge>}
         </div>
 
-        <div className="lg:hidden">
-          <Tabs tabs={TABS} activeTab={activeTab} onChange={setActiveTab} orientation="horizontal" />
-        </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <aside className="hidden lg:block lg:col-span-3 sticky top-24 bg-white border border-stone-200/80 rounded-2xl shadow-2xs p-2">
-            <Tabs tabs={TABS} activeTab={activeTab} onChange={setActiveTab} orientation="vertical" />
+          <aside className="lg:col-span-3 lg:sticky lg:top-24">
+            <Tabs label="Account settings" tabs={TABS} activeTab={activeTab} onChange={setActiveTab} />
           </aside>
           <div className="lg:col-span-9 pb-12">
             {/* A new account starts with fresh fields. */}

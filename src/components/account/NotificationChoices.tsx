@@ -23,7 +23,7 @@ export default function NotificationChoices() {
     return () => { active = false; };
   }, [owner]);
 
-  if (!owner) return <p className="text-xs text-stone-500">Sign in to choose what SUSI tells you about.</p>;
+  if (!owner) return <p className="py-3 text-xs text-stone-600">Sign in to choose what SUSI tells you about.</p>;
 
   const change = async (kind: NotificationKind, on: boolean) => {
     const before = muted ?? [];
@@ -38,7 +38,7 @@ export default function NotificationChoices() {
   };
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col divide-y divide-stone-100 *:grow">
       {(Object.keys(NOTIFICATION_KINDS) as NotificationKind[]).map((kind) => (
         <Toggle
           key={kind}

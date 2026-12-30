@@ -17,7 +17,7 @@ import { DEFAULT_LIVE_VOICE, isLiveVoice, type LiveVoiceName } from './live/shar
 import type { OwnVoice } from './ownVoice';
 import { takeDue } from './reminders';
 import { setTalking } from './talking';
-import { chooseOwnVoice, LANGUAGE_KEY, savedLanguage, useOwnVoice } from './voiceChoice';
+import { chooseLanguage, chooseOwnVoice, useLanguage, useOwnVoice } from './voiceChoice';
 
 const VOICE_KEY = 'susi-live-voice';
 const MICROPHONE_KEY = 'susi-voice-microphone';
@@ -67,7 +67,7 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
   const [kind, setKind] = useState<VoiceKind>('live');
   const [heard, setHeard] = useState('');
   const [caption, setCaption] = useState('');
-  const [language, setLanguage] = useState<VoiceLang>('hi-IN');
+  const language = useLanguage();
   const [voice, setVoice] = useState<LiveVoiceName>(DEFAULT_LIVE_VOICE);
   const { own, inUse: speaksOwn } = useOwnVoice();
   const [handsFree, setHandsFree] = useState(true);
@@ -148,7 +148,6 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
     // Kept in this browser. They are read here because the server does not know them.
     const savedVoice = localStorage.getItem(VOICE_KEY);
     queueMicrotask(() => {
-      setLanguage(savedLanguage());
       if (isLiveVoice(savedVoice)) setVoice(savedVoice);
       setMicrophoneId(localStorage.getItem(MICROPHONE_KEY) ?? '');
     });
@@ -216,15 +215,12 @@ export function useVoiceAssistant(host: VoiceHost): VoiceAssistant {
     const engine = engineRef.current;
     const goOn = isTalking({ state });
     void engine?.restoreConversation([]).then(() => { if (goOn) void engine.startListening(); });
-    info('Conversation Cleared', 'Voice memory reset.');
+    info('SUSI has forgotten this talk', 'Your next words start a new one.');
   }, [state, info]);
 
   return {
     state, live, mode, heard, caption, language, voice: speaksOwn ? 'own' : voice, ownVoice: own, handsFree, setHandsFree, microphones, microphoneId, press, forget,
-    setLanguage: useCallback((next: VoiceLang) => {
-      localStorage.setItem(LANGUAGE_KEY, next);
-      setLanguage(next);
-    }, []),
+    setLanguage: chooseLanguage,
     setVoice: useCallback((next: LiveVoiceName | 'own') => {
       chooseOwnVoice(next === 'own');
       if (next === 'own') return;

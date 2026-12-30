@@ -48,7 +48,7 @@ function Frame({ children }: { children: ReactNode }) {
           <h1 className="text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">AI Providers & API Keys</h1>
           <p className="text-xs text-stone-600 sm:text-sm">Paste a key from any AI service. SUSI recognises whose it is and shows the models you can use with it.</p>
         </div>
-        <p className="flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-3 text-[11.5px] leading-relaxed text-amber-950 shadow-2xs">
+        <p className="flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-3 text-[12px] leading-relaxed text-amber-950 shadow-2xs">
           <ShieldCheck className="h-4 w-4 shrink-0 text-amber-700" aria-hidden /> Your keys are stored encrypted in your SUSI account and sent only to the service they belong to.
         </p>
         {children}
@@ -172,7 +172,7 @@ function Connections({ owner }: { owner: string }) {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-stone-900">Your keys</h2>
-              {connections.length > 1 && <p className="text-[11px] text-stone-600">With Auto, SUSI tries them from top to bottom.</p>}
+              {connections.length > 1 && <p className="text-[12px] text-stone-600">With Auto, SUSI tries them from top to bottom.</p>}
             </div>
             <button type="button" onClick={() => setAdding(true)} className={primary}><Plus className="h-3.5 w-3.5" aria-hidden /> Add a key</button>
           </div>

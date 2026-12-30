@@ -112,7 +112,7 @@ describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
     const markupEmpty = renderToStaticMarkup(<GlobalOverviewCard highlightedCountries={[]} />);
     const teardropsEmpty = markupEmpty.match(/M 0 10 C -4 5, -6.5 2.5, -6.5 -1.5 C -6.5 -5.8, -3.6 -9, 0 -9 C 3.6 -9, 6.5 -5.8, 6.5 -1.5 C 6.5 2.5, 4 5, 0 10 Z/g);
     expect(teardropsEmpty).toBeNull();
-    expect(markupEmpty).toContain('0 Hotspots');
+    expect(markupEmpty).toContain('0 countries');
     expect(markupEmpty).not.toContain('Nodes');
     expect(markupEmpty).not.toContain('country-spot-');
 
@@ -161,7 +161,7 @@ describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
     );
 
     // Active filter banner is displayed
-    expect(markup).toContain('Filtering map &amp; feed for');
+    expect(markup).toContain('Only news about');
     expect(markup).toContain('Japan');
 
     // Selection dashed halo on the selected hotspot
@@ -175,18 +175,14 @@ describe('GlobalOverviewCard - Country Hotspot Reused Map Pin Symbols', () => {
   };
   const EUROPE_AND_ASIA = ['UA', 'RU', 'DE', 'FR', 'GB', 'IT', 'PL', 'CH', 'IL', 'PS', 'LB', 'SY', 'IR', 'SA', 'AE', 'IN', 'PK', 'BD', 'CN', 'JP'];
 
-  it('joins only countries that share a story, from pin to pin', () => {
-    const link = (from: string, to: string) => ({ from, to, storyCount: 2, headlines: ['One story about both'] });
-    const markup = renderToStaticMarkup(
-      <GlobalOverviewCard highlightedCountries={[spot('IN', 9), spot('US', 7), spot('RU', 5), spot('UA', 4)]} countryLinks={[link('RU', 'UA'), link('CU', 'US')]} />
-    );
-    // India and the United States have the most stories, but none together. Cuba has no pin.
-    expect([...markup.matchAll(/data-news-link="([^"]+)"/g)].map(([, pair]) => pair)).toEqual(['RU-UA']);
-    const [, startX, startY, endX, endY] = markup.match(/<path d="M ([\d.]+) ([\d.]+) Q \S+ \S+ ([\d.]+) ([\d.]+)"/)!;
-    for (const [code, x, y] of [['RU', startX, startY], ['UA', endX, endY]]) {
-      const pin = markup.slice(markup.indexOf(`id="country-spot-${code}"`));
-      expect(pin).toContain(`translate(${x} ${y})`);
-    }
+  it('draws no lines between countries and shows a number on the small marks too', () => {
+    // Ten countries get a pin in the card, the next ones a dot.
+    const codes = ['US', 'IN', 'RU', 'CN', 'BR', 'AU', 'ZA', 'CA', 'NG', 'DE', 'AR', 'MX'];
+    const markup = renderToStaticMarkup(<GlobalOverviewCard highlightedCountries={codes.map((code, index) => spot(code, 40 - index))} />);
+    expect(markup).not.toMatch(/data-news-link|linearGradient/);
+    const small = markup.slice(markup.indexOf('id="country-spot-AR"'));
+    expect(small).toMatch(/text-anchor="middle">30<\/text>/);
+    expect(small).not.toContain('>AR</text>');
   });
 
   it.each([['the card', 278, false], ['a phone', 340, false], ['the large window', 1040, true]] as const)('keeps pins and labels apart in %s', (_, width, large) => {

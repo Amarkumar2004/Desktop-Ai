@@ -4,8 +4,8 @@ import { Loader2, Mic, MicOff, Square } from 'lucide-react';
 import { isTalking, type VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
 
 const LOOK = {
-  idle: { label: 'Talk to SUSI', className: 'border-stone-200 bg-stone-100 text-stone-700 hover:bg-stone-200', Icon: Mic },
-  error: { label: 'Talk to SUSI', className: 'border-stone-200 bg-stone-100 text-stone-700 hover:bg-stone-200', Icon: Mic },
+  idle: { label: 'Talk to SUSI', className: 'btn-plain', Icon: Mic },
+  error: { label: 'Talk to SUSI', className: 'btn-plain', Icon: Mic },
   listening: { label: 'SUSI is listening. Turn the microphone off', className: 'border-rose-300 bg-rose-600 text-white hover:bg-rose-700', Icon: MicOff },
   thinking: { label: 'SUSI is working on it. Turn the microphone off', className: 'border-amber-300 bg-amber-600 text-white hover:bg-amber-700', Icon: Loader2 },
   speaking: { label: 'SUSI is talking. Interrupt her', className: 'border-purple-300 bg-purple-600 text-white hover:bg-purple-700', Icon: Square },
@@ -25,7 +25,7 @@ export function VoiceButton({ voice }: { voice: VoiceAssistant }) {
         onClick={voice.press}
         aria-label={label}
         title={label}
-        className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${className}`}
+        className={`btn h-10 w-10 px-0 ${className}`}
       >
         <Icon className={`h-4 w-4 ${voice.state === 'thinking' ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden />
       </button>

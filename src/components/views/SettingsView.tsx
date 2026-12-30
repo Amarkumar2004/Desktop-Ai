@@ -1,168 +1,199 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
-import { desktopSetupEnabled, isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { Bell, KeyRound, Monitor, Settings, Sparkles, User, Volume2, type LucideIcon } from 'lucide-react';
+import NotificationChoices from '@/components/account/NotificationChoices';
+import Toggle from '@/components/account/ui/Toggle';
+import PageTitle from '@/components/common/PageTitle';
+import { AI_MODES } from '@/components/nav/AiModeMenu';
+import { connectionStatus } from '@/components/providers/ConnectionCard';
+import MicrophoneSelect from '@/components/voice/MicrophoneSelect';
+import VoiceSelect from '@/components/voice/VoiceSelect';
+import { getStoredProviderConnections, hydrateSecureCredentials } from '@/lib/ai/providerVault';
+import { useAuth } from '@/lib/auth/AuthContext';
+import { desktopSetupEnabled } from '@/lib/desktop/DesktopSetupGate';
 import { LOOK_FOR_UPDATE } from '@/lib/desktop/update';
-import {
-  Settings,
-  User,
-  Sliders,
-  KeyRound,
-  ChevronRight,
-  Shield,
-} from 'lucide-react';
+import { useInApp } from '@/lib/hooks/useInApp';
+import { STATUS_SECONDS } from '@/lib/hooks/usePcMetrics';
+import type { VoiceAssistant } from '@/lib/voice/useVoiceAssistant';
+import type { ProviderConnectionMetadata } from '@/types/aiProviders';
+import { VOICE_LANGUAGES, type VoiceLang, type VoiceMode } from '@/types/realtimeVoice';
 
-interface SettingsViewProps {
-  onOpenSystemPreferences?: () => void;
-  onNavigateToAiProviders?: () => void;
-  onNavigateToAccount?: () => void;
-  onNavigateToDashboard?: () => void;
+const SELECT = 'field w-full py-1.5 @md:w-56 @md:max-w-[60%]';
+const SMALL = 'btn btn-plain btn-small';
+/** Groups below each other. Their rows share the height that is left, so that all columns end on one line. */
+const COLUMN = 'flex min-w-0 flex-col gap-4 *:grow';
+
+function Group({ icon: Icon, title, text, children }: { icon: LucideIcon; title: string; text: string; children: React.ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="card @container flex flex-col p-4 sm:p-5 wide:p-4">
+      <header className="mb-1.5 flex items-center gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-600"><Icon className="h-4.5 w-4.5" aria-hidden /></span>
+        <div className="min-w-0">
+          <h2 id={id} className="card-title">{title}</h2>
+          <p className="text-[12px] text-stone-600">{text}</p>
+        </div>
+      </header>
+      <div className="flex grow flex-col divide-y divide-stone-100 *:grow">{children}</div>
+    </section>
+  );
 }
 
-export default function SettingsView({
-  onOpenSystemPreferences,
-  onNavigateToAiProviders,
-  onNavigateToAccount,
-  onNavigateToDashboard,
-}: SettingsViewProps) {
-  const [isDesktop, setIsDesktop] = useState(false);
-  useEffect(() => setIsDesktop(isNativeDesktop()), []);
-  const settingsSections = [
-    ...(isDesktop && desktopSetupEnabled ? [{
-      id: 'desktop-setup',
-      title: 'Desktop Setup',
-      description: 'Set up local AI, change PC permissions, or test your microphone.',
-      icon: Shield,
-      badge: 'Windows',
-      href: '/setup',
-      onClick: undefined,
-      accentColor: 'text-stone-600 bg-stone-100 border-stone-200',
-    }] : []),
-    {
-      id: 'ai-providers',
-      title: 'AI Providers & API Keys',
-      description: 'Paste a key from Gemini, ChatGPT, Groq, FreeLLMAPI or another service and choose its model.',
-      icon: KeyRound,
-      badge: 'Your own keys',
-      href: '/settings/ai-providers',
-      onClick: onNavigateToAiProviders,
-      accentColor: 'text-amber-600 bg-amber-100/80 border-amber-200/80',
-    },
-    {
-      id: 'account',
-      title: 'Account & Security',
-      description: 'Change your name or password, add a second sign-in step, or sign out everywhere.',
-      icon: User,
-      badge: 'Profile & Security',
-      href: '/account',
-      onClick: onNavigateToAccount,
-      accentColor: 'text-blue-600 bg-blue-100/80 border-blue-200/80',
-    },
-    {
-      id: 'system-preferences',
-      title: 'System & Audio Preferences',
-      description: 'Choose the voice of SUSI, your microphone, and what SUSI tells you about.',
-      icon: Sliders,
-      badge: 'Voice & Alerts',
-      onClick: onOpenSystemPreferences,
-      accentColor: 'text-emerald-600 bg-emerald-100/80 border-emerald-200/80',
-    },
-  ];
+/** What is chosen at the left, the choice at the right. */
+function Row({ label, text, children }: { label: string; text?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-3">
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-stone-900">{label}</p>
+        {text && <p className="text-pretty text-[12px] leading-snug text-stone-600">{text}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** A list to choose from. In a narrow group it gets a line of its own, because the names of microphones are long. */
+function ListRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col justify-center gap-1.5 py-3 @md:flex-row @md:items-center @md:justify-between @md:gap-4">
+      <p className="text-xs font-semibold text-stone-900">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+/** The AI services that the user has connected, and whether they work. */
+function Services() {
+  const { user } = useAuth();
+  const [services, setServices] = useState<ProviderConnectionMetadata[] | null>(null);
+  useEffect(() => {
+    const show = () => setServices(getStoredProviderConnections());
+    window.addEventListener('susi-providers-updated', show);
+    void hydrateSecureCredentials().then(show, show);
+    return () => window.removeEventListener('susi-providers-updated', show);
+  }, []);
+
+  if (!user) return <Row label="AI services" text="Sign in to add a key. It is then ready on every computer where you use SUSI."><Link href="/login" className={SMALL}>Sign in</Link></Row>;
+  if (!services) return <Row label="Your AI keys" text="Loading…"><Link href="/settings/ai-providers" className={SMALL}><KeyRound className="h-3.5 w-3.5" aria-hidden /> Open</Link></Row>;
+  return (
+    <>
+      {/* A long list gets the height that is left on the screen. */}
+      {services.length > 0 && (
+        <ul aria-label="Your AI services" className="flex flex-col divide-y divide-stone-100 *:shrink-0 *:grow wide:max-h-[max(5rem,calc(100dvh-41rem))] wide:overflow-y-auto">
+          {services.map((service) => {
+            const { text, look } = connectionStatus(service);
+            return (
+              <li key={service.id} className="flex items-center gap-3 py-2">
+                <span className="max-w-[45%] shrink-0 truncate text-xs font-semibold text-stone-900">{service.displayName || service.providerLabel}</span>
+                <span className="min-w-0 flex-1 truncate text-[12px] text-stone-600" title={service.selectedModel}>{service.selectedModel}</span>
+                <span className={`shrink-0 rounded-full border px-2 text-2xs font-semibold leading-5 ${look}`}>{text}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <Row
+        label={services.length ? 'Your AI keys' : 'No AI service is connected yet'}
+        text={services.length ? 'Add a key, choose its model or test it.' : 'Paste a key from Gemini, ChatGPT, Groq, FreeLLMAPI or another service. SUSI finds out whose it is.'}
+      >
+        <Link href="/settings/ai-providers" className={services.length ? SMALL : 'btn btn-primary btn-small'}><KeyRound className="h-3.5 w-3.5" aria-hidden /> {services.length ? 'Open' : 'Add a key'}</Link>
+      </Row>
+    </>
+  );
+}
+
+interface SettingsViewProps {
+  voice: VoiceAssistant;
+  mode: VoiceMode;
+  onMode: (mode: VoiceMode) => void;
+  /** How often the load of this PC is measured. Only the Windows app can do that. */
+  statusSeconds: number;
+  onStatusSeconds: (seconds: number) => void;
+}
+
+/**
+ * Everything that can be changed. A change takes effect at once.
+ * In the Windows app all of it is on one screen, in three columns. A browser has no group for this PC, so two are enough.
+ */
+export default function SettingsView({ voice, mode, onMode, statusSeconds, onStatusSeconds }: SettingsViewProps) {
+  const { user } = useAuth();
+  const inApp = useInApp();
+  const news = <Group icon={Bell} title="Tell me when" text="SUSI tells you in the app, never by e-mail"><NotificationChoices /></Group>;
 
   return (
-    <div className="w-full max-w-[1200px] mx-auto space-y-6 animate-in fade-in duration-200">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-stone-200/80 rounded-2xl p-5 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold shadow-xs">
-            <Settings className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight">
-              Settings & Configurations
-            </h1>
-            <p className="text-xs text-stone-500">
-              Manage your AI workforce providers, personal profile, and system preferences.
-            </p>
-          </div>
+    <div className={`mx-auto space-y-4 animate-in fade-in ${inApp ? '' : 'max-w-6xl'}`}>
+      <PageTitle icon={Settings} title="Settings" text="A change takes effect at once." />
+      {/* Three columns reach down to the end of the window, but on a very high screen the rows do not drift apart. */}
+      <div className={`grid gap-4 lg:grid-cols-2 ${inApp ? 'wide:min-h-[min(100dvh-11.25rem,52rem)] wide:grid-cols-[1.15fr_1fr_1fr]' : ''}`}>
+        <div className={COLUMN}>
+          <Group icon={Sparkles} title="AI" text="Which AI answers you and your team">
+            <fieldset className="grid gap-2 py-3 sm:grid-cols-3">
+              <legend className="sr-only">Which AI answers</legend>
+              {(Object.keys(AI_MODES) as VoiceMode[]).map((id) => {
+                const { label, text, icon: Icon } = AI_MODES[id];
+                const chosen = id === mode;
+                return (
+                  <label
+                    key={id}
+                    className={`cursor-pointer rounded-xl border p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-amber-500 ${chosen ? 'border-amber-400 bg-amber-50' : 'border-stone-200 hover:border-amber-300'}`}
+                  >
+                    <input type="radio" name="ai-mode" value={id} checked={chosen} onChange={() => onMode(id)} className="sr-only" />
+                    <span className="flex items-center gap-2 text-xs font-semibold text-stone-900"><Icon className={`h-4 w-4 ${chosen ? 'text-amber-600' : 'text-stone-500'}`} aria-hidden /> {label}</span>
+                    <span className="mt-1 block text-[12px] leading-snug text-stone-600">{text}</span>
+                  </label>
+                );
+              })}
+            </fieldset>
+            <Services />
+          </Group>
+
+          <Group icon={User} title="Account" text={user ? 'Your name, and how you sign in' : 'You use SUSI as a guest'}>
+            {user ? (
+              <>
+                <Row label={user.fullName} text={user.email}><Link href="/account" className={SMALL}>Change</Link></Row>
+                <Row label="Password and security" text="A second step for signing in, and signing out on all devices"><Link href="/account?tab=security" className={SMALL}>Open</Link></Row>
+              </>
+            ) : (
+              <Row label="Sign in" text="Your tasks, keys and chats then belong to your account."><Link href="/login" className="btn btn-primary btn-small">Sign in</Link></Row>
+            )}
+          </Group>
         </div>
 
-        {onNavigateToDashboard && (
-          <button
-            onClick={onNavigateToDashboard}
-            className="self-start sm:self-center px-3 py-1.5 text-xs font-semibold text-stone-600 hover:text-stone-900 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-xl transition-colors"
-          >
-            ← Back to Dashboard
-          </button>
+        <div className={COLUMN}>
+          <Group icon={Volume2} title="Voice" text="How SUSI hears you and speaks">
+            <ListRow label="Language">
+              <select aria-label="Language" className={SELECT} value={voice.language} onChange={(event) => voice.setLanguage(event.target.value as VoiceLang)}>
+                {Object.entries(VOICE_LANGUAGES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </ListRow>
+            <ListRow label="Voice of SUSI"><VoiceSelect voice={voice} className={SELECT} /></ListRow>
+            <ListRow label="Microphone"><MicrophoneSelect voice={voice} className={SELECT} /></ListRow>
+            <Toggle checked={voice.handsFree} onChange={voice.setHandsFree} label="Hands-free" description="SUSI keeps listening after an answer. Otherwise the microphone turns off." />
+            <Row label="This talk" text="SUSI forgets what you said and starts a new talk"><button type="button" onClick={voice.forget} className={SMALL}>Forget</button></Row>
+          </Group>
+
+          {!inApp && news}
+        </div>
+
+        {inApp && (
+          <div className={`${COLUMN} lg:max-wide:col-span-2 lg:max-wide:flex-row lg:max-wide:*:basis-0`}>
+            {news}
+            <Group icon={Monitor} title="This PC" text="Only for the Windows app">
+              {desktopSetupEnabled && <Row label="Setup" text="The AI on this PC, what SUSI may do here, and a test of the microphone"><Link href="/setup" className={SMALL}>Open</Link></Row>}
+              <Row label="Measure this PC" text="CPU, memory and graphics card on the dashboard">
+                <select aria-label="Measure this PC" className="field py-1.5" value={statusSeconds} onChange={(event) => onStatusSeconds(Number(event.target.value))}>
+                  {STATUS_SECONDS.map((seconds) => <option key={seconds} value={seconds}>{`Every ${seconds} seconds`}</option>)}
+                </select>
+              </Row>
+              <Row label={`Version ${process.env.NEXT_PUBLIC_APP_VERSION}`} text="SUSI tells you by itself when there is a new one.">
+                <button type="button" onClick={() => window.dispatchEvent(new Event(LOOK_FOR_UPDATE))} className={SMALL}>Look now</button>
+              </Row>
+            </Group>
+          </div>
         )}
       </div>
-
-      {/* Settings Options Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {settingsSections.map((section) => {
-          const Icon = section.icon;
-
-          const content = (
-            <div className="bg-white border border-stone-200/80 hover:border-amber-300 rounded-2xl p-5 shadow-2xs hover:shadow-sm transition-all flex flex-col justify-between h-full group cursor-pointer space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div
-                    className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold shadow-xs ${section.accentColor}`}
-                  >
-                    <Icon className="w-5 h-5 group-hover:scale-105 transition-transform" />
-                  </div>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 border border-stone-200/60">
-                    {section.badge}
-                  </span>
-                </div>
-
-                <div>
-                  <h3 className="font-bold text-stone-900 text-sm group-hover:text-amber-700 transition-colors">
-                    {section.title}
-                  </h3>
-                  <p className="text-xs text-stone-500 mt-1 leading-relaxed">
-                    {section.description}
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-stone-100 flex items-center justify-between text-xs font-semibold text-stone-600 group-hover:text-amber-700">
-                <span>Configure</span>
-                <ChevronRight className="w-4 h-4 text-stone-400 group-hover:translate-x-1 group-hover:text-amber-700 transition-all" />
-              </div>
-            </div>
-          );
-
-          if (section.href && !section.onClick) {
-            return (
-              <Link key={section.id} href={section.href} className="block h-full">
-                {content}
-              </Link>
-            );
-          }
-
-          return (
-            <button
-              type="button"
-              key={section.id}
-              onClick={section.onClick}
-              className="block h-full w-full text-left"
-            >
-              {content}
-            </button>
-          );
-        })}
-      </div>
-
-      {isDesktop && (
-        <p className="text-center text-xs text-stone-500">
-          SUSI {process.env.NEXT_PUBLIC_APP_VERSION} for Windows ·{' '}
-          <button type="button" onClick={() => window.dispatchEvent(new Event(LOOK_FOR_UPDATE))} className="font-semibold text-stone-700 underline underline-offset-2 hover:text-amber-700">
-            Look for a new version
-          </button>
-        </p>
-      )}
     </div>
   );
 }

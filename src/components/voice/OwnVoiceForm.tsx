@@ -138,7 +138,7 @@ export default function OwnVoiceForm({ language, startKey = '', onSaved, onCance
           onPaste={pasteKey} onChange={(event) => change(setKeyText, event.target.value)} className={`${field} ${keyText ? 'font-mono' : ''}`} />
         {read && 'problem' in read
           ? <p role="alert" className="mt-1.5 text-xs text-rose-800">{read.problem}</p>
-          : <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600"><Page href={KEYS_PAGE}>Create a key</Page> and allow it Text to Speech and Voices (Read). Without that a new key can do nothing.</p>}
+          : <p className="mt-1.5 text-[12px] leading-relaxed text-stone-600"><Page href={KEYS_PAGE}>Create a key</Page> and allow it Text to Speech and Voices (Read). Without that a new key can do nothing.</p>}
       </div>
       <div>
         <label htmlFor={idId} className="mb-1.5 block text-xs font-bold text-stone-800">Voice ID or Agent ID</label>
@@ -147,7 +147,7 @@ export default function OwnVoiceForm({ language, startKey = '', onSaved, onCance
           onPaste={pasteId} onChange={(event) => change(setIdText, event.target.value)} className={`${field} ${idText ? 'font-mono' : ''}`} />
         {idText.trim() && !id
           ? <p role="alert" className="mt-1.5 text-xs text-rose-800">This is not a complete ID. A voice has 20 letters and digits, an agent begins with &quot;agent_&quot;.</p>
-          : <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">In <Page href={VOICES_PAGE}>My Voices</Page> open the three dots of a voice and choose Copy voice ID. From an agent SUSI takes only the voice.</p>}
+          : <p className="mt-1.5 text-[12px] leading-relaxed text-stone-600">In <Page href={VOICES_PAGE}>My Voices</Page> open the three dots of a voice and choose Copy voice ID. From an agent SUSI takes only the voice.</p>}
       </div>
 
       <div aria-live="polite" className="space-y-3 empty:hidden">
@@ -188,7 +188,7 @@ export default function OwnVoiceForm({ language, startKey = '', onSaved, onCance
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs leading-relaxed text-rose-900">{error}</p>}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="mr-auto max-w-[17rem] text-[11px] leading-relaxed text-stone-600">What SUSI says goes to ElevenLabs and uses the credits of your account there.</p>
+        <p className="mr-auto max-w-[17rem] text-[12px] leading-relaxed text-stone-600">What SUSI says goes to ElevenLabs and uses the credits of your account there.</p>
         {onCancel && <button type="button" onClick={onCancel} className="rounded-xl px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100">Cancel</button>}
         <button type="submit" disabled={!voice || saving || full} className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-600 disabled:opacity-50">
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}{saving ? 'Saving' : 'Use this voice'}

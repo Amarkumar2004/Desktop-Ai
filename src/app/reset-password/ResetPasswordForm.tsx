@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, ArrowRight, ShieldCheck, Monitor } from 'lucide-react';
+import { CheckCircle2, ArrowRight, Monitor } from 'lucide-react';
 import AuthCardLayout from '@/components/account/AuthCardLayout';
 import Input from '@/components/account/ui/Input';
 import PasswordField from '@/components/account/ui/PasswordField';
@@ -110,7 +110,7 @@ export default function ResetPasswordForm({ recoveryVerified }: { recoveryVerifi
     return (
       <AuthCardLayout title="Verify your recovery code"
         subtitle="Enter your email and the password reset code from your inbox."
-        backHref="/forgot-password" backLabel="Request a recovery code">
+        back={{ href: '/forgot-password', label: 'Request a code' }}>
         <form onSubmit={verifyRecovery} className="space-y-4">
           {generalError && <Alert variant="error" title="Verification failed">{generalError}</Alert>}
           <Input label="Email address" type="email" autoComplete="email" required
@@ -130,8 +130,7 @@ export default function ResetPasswordForm({ recoveryVerified }: { recoveryVerifi
       <AuthCardLayout
         title="Password updated"
         subtitle="Your new credentials have been saved."
-        backHref="/login"
-        backLabel="← Back to Sign In"
+        back={{ href: '/login', label: 'Sign in' }}
       >
         <div className="space-y-5 text-center sm:text-left animate-in fade-in duration-200">
           <div className="flex items-center justify-center sm:justify-start">
@@ -167,15 +166,14 @@ export default function ResetPasswordForm({ recoveryVerified }: { recoveryVerifi
     <AuthCardLayout
       title="Set a new password"
       subtitle="Create a strong, unique password for your account."
-      backHref="/login"
-      backLabel="← Back to Sign In"
+      back={{ href: '/login', label: 'Sign in' }}
     >
       {!isConfigured && (
         <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
           <Monitor className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
             <p className="font-semibold text-amber-950">Offline Desktop Mode Active</p>
-            <p className="text-[11.5px] text-amber-800 leading-relaxed">
+            <p className="text-[12px] text-amber-800 leading-relaxed">
               Supabase authentication credentials are not configured. Password resets apply to cloud-hosted accounts.
             </p>
           </div>
@@ -202,7 +200,7 @@ export default function ResetPasswordForm({ recoveryVerified }: { recoveryVerifi
           onChange={(e) => setNewPassword(e.target.value)}
           error={passwordError}
           disabled={isLoading}
-          showStrength
+          rules
           required
         />
 
@@ -216,14 +214,6 @@ export default function ResetPasswordForm({ recoveryVerified }: { recoveryVerifi
           disabled={isLoading}
           required
         />
-
-        {/* Helper Note */}
-        <div className="p-3 bg-stone-50 border border-stone-200/80 rounded-xl text-[11px] text-stone-600 flex items-start gap-2 select-none">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-          <span>
-            Must contain at least 8 characters, including one uppercase letter and one numeric digit.
-          </span>
-        </div>
 
         {/* Submit */}
         <Button

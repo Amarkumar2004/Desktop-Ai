@@ -444,33 +444,6 @@ export function computeCountryHighlights(articles: ArticleWithCountries[]): Coun
   return highlights;
 }
 
-/** Two countries that the same story is about. */
-export interface CountryLink {
-  from: string;
-  to: string;
-  storyCount: number;
-  headlines: string[];
-}
-
-/**
- * Finds which countries belong together: a story about several countries links the first one it names
- * with each of the others. The pairs with the most stories come first.
- */
-export function computeCountryLinks(articles: ArticleWithCountries[]): CountryLink[] {
-  const links = new Map<string, CountryLink>();
-  for (const { title, countries } of articles) {
-    const [first, ...others] = [...new Set((countries ?? []).map(({ code }) => code?.toUpperCase()))].filter((code) => COUNTRY_REGISTRY[code]);
-    for (const other of others) {
-      const [from, to] = [first, other].sort();
-      const link = links.get(`${from}-${to}`) ?? { from, to, storyCount: 0, headlines: [] };
-      link.storyCount += 1;
-      if (title && link.headlines.length < 3) link.headlines.push(title);
-      links.set(`${from}-${to}`, link);
-    }
-  }
-  return [...links.values()].sort((a, b) => b.storyCount - a.storyCount);
-}
-
 export interface PositionedCountryHighlight extends CountryHighlight {
   dx: number;
   dy: number;

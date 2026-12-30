@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Hammer, Key, Loader2, Sparkles } from 'lucide-react';
+import { ArrowRight, CakeSlice, ChevronDown, Gamepad2, KeyRound, ListChecks, Loader2, ReceiptText, Sparkles } from 'lucide-react';
 import { SPECIALISTS } from '@/data/specialists';
 import { startTeamTask, useTeam } from '@/lib/agentTeam/client';
 import { isFinished, TEAM_AGENTS, type CrewSize, type TeamAgentId, type TeamRunSummary } from '@/lib/agentTeam/types';
@@ -15,10 +15,10 @@ const MAX_PROMPT = 24_000;
 /** A project that began a moment ago is what the user wants to see now. */
 const hasJustBegun = (run: TeamRunSummary) => Date.now() - Date.parse(run.createdAt) < 10_000;
 const EXAMPLES = [
-  { label: 'Home bakery website', prompt: 'A website for a home bakery that sells custom cakes. Show the cakes with prices, let a visitor put together a cake (size, flavour, message), and send the order as a WhatsApp message. It should feel warm and home made, and work well on a phone.' },
-  { label: 'Habit tracker', prompt: 'A habit tracker that works without an account. Add a habit, tick it off for today, see the current streak and the last 30 days, and keep everything after the browser is closed.' },
-  { label: 'GST invoice maker', prompt: 'A tool for small shops in India to make a GST invoice. Add items with quantity, price and GST rate, see CGST, SGST and the total at once, and print the invoice on one A4 page.' },
-  { label: 'Quiz game', prompt: 'A quiz game about space for children of about 10 years. Ten questions, a friendly answer after each one, a score at the end and a button to play again.' },
+  { label: 'Home bakery website', icon: CakeSlice, prompt: 'A website for a home bakery that sells custom cakes. Show the cakes with prices, let a visitor put together a cake (size, flavour, message), and send the order as a WhatsApp message. It should feel warm and home made, and work well on a phone.' },
+  { label: 'Habit tracker', icon: ListChecks, prompt: 'A habit tracker that works without an account. Add a habit, tick it off for today, see the current streak and the last 30 days, and keep everything after the browser is closed.' },
+  { label: 'GST invoice maker', icon: ReceiptText, prompt: 'A tool for small shops in India to make a GST invoice. Add items with quantity, price and GST rate, see CGST, SGST and the total at once, and print the invoice on one A4 page.' },
+  { label: 'Quiz game', icon: Gamepad2, prompt: 'A quiz game about space for children of about 10 years. Ten questions, a friendly answer after each one, a score at the end and a button to play again.' },
 ];
 
 function subscribeModels(changed: () => void): () => void {
@@ -36,14 +36,14 @@ const modelsOnServer = () => '{"selected":"auto","options":[["auto","Auto"]]}';
 export function ModelPicker() {
   const { selected, options } = JSON.parse(useSyncExternalStore(subscribeModels, modelsNow, modelsOnServer)) as { selected: string; options: Array<[string, string]> };
   return (
-    <div className="flex items-center gap-1.5">
-      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600">
+    <div className="flex items-end gap-1.5">
+      <label className="text-[12px] font-medium text-stone-600">
         AI
-        <select value={options.some(([id]) => id === selected) ? selected : 'auto'} onChange={(event) => saveStoredSelectedModel(event.target.value)} className="max-w-56 truncate rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-800">
+        <select value={options.some(([id]) => id === selected) ? selected : 'auto'} onChange={(event) => saveStoredSelectedModel(event.target.value)} className="field mt-1 block max-w-56 truncate py-1.5">
           {options.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
-      <Link href="/settings/ai-providers" title="AI keys" aria-label="AI keys" className="rounded-lg border border-stone-200 bg-white p-1.5 text-stone-500 hover:text-stone-900"><Key className="h-3.5 w-3.5" /></Link>
+      <Link href="/settings/ai-providers" title="Your AI keys" aria-label="Your AI keys" className="btn btn-plain btn-icon"><KeyRound className="h-4 w-4" aria-hidden /></Link>
     </div>
   );
 }
@@ -64,23 +64,24 @@ const CREWS: Record<'auto' | CrewSize, { label: string; text: string }> = {
 
 function HowItWorks() {
   return (
-    <section aria-label="How a project is divided" className="space-y-3">
+    <section aria-labelledby="how-it-works" className="space-y-3">
+      <h2 id="how-it-works" className="card-title">How the team works</h2>
       <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {STEPS.map(({ agent, title, text }, index) => (
-          <li key={title} className={`rounded-2xl border p-4 ${AGENT_LOOK[agent].border} ${AGENT_LOOK[agent].soft}`}>
+          <li key={title} className="card relative p-4">
             <div className="flex items-center gap-2.5">
-              <TeamAvatar id={agent} size="sm" />
+              <TeamAvatar id={agent} size="md" />
               <div>
-                <h3 className="text-xs font-bold text-stone-900">{index + 1}. {title}</h3>
-                <p className={`text-[11px] font-semibold ${AGENT_LOOK[agent].text}`}>{agent}</p>
+                <h3 className="text-sm font-semibold text-stone-900">{index + 1}. {title}</h3>
+                <p className={`text-[12px] font-semibold ${AGENT_LOOK[agent].text}`}>{agent}</p>
               </div>
-              {index < STEPS.length - 1 && <ArrowRight className="ml-auto h-4 w-4 text-stone-400" aria-hidden />}
             </div>
-            <p className="mt-2.5 text-xs leading-snug text-stone-700">{text}</p>
+            <p className="mt-2.5 text-pretty text-xs text-stone-600">{text}</p>
+            {index < STEPS.length - 1 && <span className="absolute -right-5 top-1/2 z-10 hidden h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-stone-200 bg-white text-amber-600 xl:grid" aria-hidden><ArrowRight className="h-3.5 w-3.5" /></span>}
           </li>
         ))}
       </ol>
-      <p className="text-xs text-stone-600">Each step is divided into small parts with one person for each. The Workflow tab of a project shows them all live. <Link href="/?tab=agents#specialists" className="font-semibold text-stone-900 underline decoration-stone-300 underline-offset-2 hover:decoration-amber-600">See all {SPECIALISTS.length} specialists</Link></p>
+      <p className="text-pretty text-xs text-stone-600">Every step is divided into small parts with one person for each. You see all of them live while they work. <Link href="/?tab=agents#specialists" className="font-semibold text-stone-900 underline decoration-stone-300 underline-offset-2 hover:decoration-amber-600">See all {SPECIALISTS.length} specialists</Link></p>
     </section>
   );
 }
@@ -89,14 +90,14 @@ function ProjectCard({ run, selected, onSelect }: { run: TeamRunSummary; selecte
   const work = currentWork(run);
   return (
     <button type="button" aria-pressed={selected} onClick={onSelect}
-      className={`flex w-60 shrink-0 flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors ${selected ? 'border-amber-400 bg-amber-50' : 'border-stone-200 bg-white hover:bg-stone-50'}`}>
-      <span className="w-full truncate text-xs font-bold text-stone-900" title={run.title}>{run.title}</span>
+      className={`flex w-64 shrink-0 flex-col gap-2 rounded-xl border p-3 text-left transition-colors ${selected ? 'border-amber-400 bg-amber-50' : 'border-stone-200 bg-white hover:border-amber-300'}`}>
+      <span className="w-full truncate text-xs font-semibold text-stone-900" title={run.title}>{run.title}</span>
       <span className="flex w-full items-center justify-between gap-2">
         <StatusPill run={run} />
-        <span className="font-mono text-[11px] font-semibold tabular-nums text-stone-700">{run.progress}%</span>
+        <span className="text-[12px] font-semibold tabular-nums text-stone-700">{run.progress}%</span>
       </span>
       <ProgressBar value={run.progress} label={run.title} tone={run.status === 'completed' ? 'bg-emerald-500' : 'bg-amber-500'} className="h-1" />
-      <span className="w-full truncate text-[10.5px] text-stone-500">{work ? `${work.agent}: ${work.activity || TEAM_AGENTS[work.agent].role}` : new Date(run.finishedAt ?? run.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+      <span className="w-full truncate text-2xs text-stone-500">{work ? `${work.agent}: ${work.activity || TEAM_AGENTS[work.agent].role}` : new Date(run.finishedAt ?? run.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
     </button>
   );
 }
@@ -109,6 +110,7 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
   const [chooseDesign, setChooseDesign] = useState(false);
   const [crew, setCrew] = useState<keyof typeof CREWS>('auto');
   const [starting, setStarting] = useState(false);
+  const [options, setOptions] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const result = useRef<HTMLDivElement>(null);
@@ -140,41 +142,50 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
 
   return (
     <div className="space-y-5">
-      <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
-        <h2 className="flex items-center gap-2 text-sm font-bold text-stone-900"><Hammer className="h-4 w-4 text-amber-600" /> What should the team build?</h2>
-        <p className="mt-1 text-xs text-stone-600">Write or paste your request, in any language. The four agents call the right specialists, do the research, compare designs, write the whole project and test it.</p>
-        <form onSubmit={(event) => void start(event)} className="mt-3 space-y-3">
+      <section aria-labelledby="build-title" className="card p-4 sm:p-6">
+        <h2 id="build-title" className="text-lg font-bold tracking-tight text-stone-900">What should the team build?</h2>
+        <p className="text-pretty text-xs text-stone-600">Write or paste it, in any language. The team does the research, compares designs, writes the whole project and tests it.</p>
+        <form onSubmit={(event) => void start(event)} className="mt-3.5 space-y-3">
           <textarea ref={field} value={prompt} rows={5} maxLength={MAX_PROMPT} aria-label="Your request" onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) void start(event); }}
             placeholder="For example: a website for my tailoring shop where people can see my work, check prices and book a fitting"
-            className="w-full resize-y rounded-xl border border-stone-200 bg-stone-50 p-3 text-[13px] leading-relaxed text-stone-900 outline-none transition-all placeholder:text-stone-400 focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-500/20" />
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-stone-500">Try:</span>
-            {EXAMPLES.map((example) => (
-              <button key={example.label} type="button" onClick={() => { setPrompt(example.prompt); field.current?.focus(); }} className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-amber-300 hover:bg-amber-50">{example.label}</button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-stone-100 pt-3">
-            <ModelPicker />
-            <label title={CREWS[crew].text} className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-600">
-              Team
-              <select value={crew} onChange={(event) => setCrew(event.target.value as keyof typeof CREWS)} className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-800">
-                {Object.entries(CREWS).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
-              </select>
-            </label>
-            <label className="flex items-center gap-2 text-[11px] font-semibold text-stone-700">
-              <input type="checkbox" checked={chooseDesign} onChange={(event) => setChooseDesign(event.target.checked)} className="h-3.5 w-3.5 accent-amber-600" />
-              Let me pick the design
-            </label>
-            <button type="submit" disabled={starting || !prompt.trim() || locked} className="ml-auto flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-amber-600 active:scale-98 disabled:opacity-50">
-              {starting ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="h-4 w-4" />} {starting ? 'Starting the team' : 'Build the project'}
+            className="field w-full resize-y p-3 text-sm leading-relaxed" />
+          {!prompt && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12px] text-stone-600">Examples:</span>
+              {EXAMPLES.map(({ label, icon: Icon, prompt: words }) => (
+                <button key={label} type="button" onClick={() => { setPrompt(words); field.current?.focus(); }} className="btn btn-plain btn-small rounded-full"><Icon className="h-3.5 w-3.5 text-amber-600" aria-hidden /> {label}</button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button type="button" aria-expanded={options} aria-controls="build-options" onClick={() => setOptions(!options)} className="btn btn-ghost -ml-2.5">
+              <ChevronDown className={`h-4 w-4 transition-transform ${options ? '' : '-rotate-90'}`} aria-hidden /> Options
+            </button>
+            <button type="submit" disabled={starting || !prompt.trim() || locked} title="Ctrl + Enter" className="btn btn-primary ml-auto h-10 px-5">
+              {starting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />} {starting ? 'Starting the team' : 'Build the project'}
             </button>
           </div>
-          <p className="text-[11px] text-stone-500">{CREWS[crew].text}</p>
+          <div id="build-options" hidden={!options} className="rounded-xl border border-stone-200 bg-stone-50/60 p-4">
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+              <ModelPicker />
+              <label className="text-[12px] font-medium text-stone-600">
+                Team
+                <select value={crew} onChange={(event) => setCrew(event.target.value as keyof typeof CREWS)} className="field mt-1 block py-1.5">
+                  {Object.entries(CREWS).map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+              <label className="flex h-9 items-center gap-2 text-xs font-medium text-stone-800">
+                <input type="checkbox" checked={chooseDesign} onChange={(event) => setChooseDesign(event.target.checked)} className="h-4 w-4 accent-amber-600" />
+                Let me pick the design
+              </label>
+            </div>
+            <p className="mt-3 text-[12px] text-stone-600">{CREWS[crew].text}</p>
+          </div>
         </form>
       </section>
 
-      {locked && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">The agent team works for signed-in accounts and in the SUSI desktop app. <Link href="/login" className="font-bold underline">Sign in</Link></p>}
+      {locked && <p role="status" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">Sign in, and the team builds your project. <Link href="/login" className="btn btn-primary btn-small ml-auto">Sign in</Link></p>}
       {!locked && problem && <p role="status" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">{problem}</p>}
 
       <div ref={result} className="scroll-mt-20 space-y-5">
@@ -184,7 +195,7 @@ export default function ProjectBuilder({ draft = '' }: { draft?: string }) {
           </section>
         )}
         {selected ? (
-          <section aria-label="Selected project" className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-2xs sm:p-5">
+          <section aria-label="Selected project" className="card p-4 sm:p-5">
             <TeamRunView key={selected} taskId={selected} onOpen={setPicked} onRemoved={() => setPicked(null)} />
           </section>
         ) : ready ? <HowItWorks /> : !locked && <p role="status" className="flex items-center justify-center gap-2 p-10 text-xs text-stone-500"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> Loading your projects</p>}

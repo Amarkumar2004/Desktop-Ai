@@ -27,7 +27,14 @@
       ],
       "resources": [
         "desktop-runtime/**/*"
-      ]
+      ],
+      "windows": {
+        "nsis": {
+          "installerIcon": "icons/icon.ico",
+          "headerImage": "icons/installer-header.bmp",
+          "sidebarImage": "icons/installer-sidebar.bmp"
+        }
+      }
     },
     "security": {
       "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data: https://*.supabase.co https://images.unsplash.com https://api.dicebear.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com ws://localhost:* http://localhost:* tauri://localhost;"

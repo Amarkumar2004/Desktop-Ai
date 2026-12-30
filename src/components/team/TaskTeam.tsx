@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Play } from 'lucide-react';
 import { INITIAL_AGENTS } from '@/data/initialData';
 import { openTeamTask, startTeamTask, useTeam, useTeamRun } from '@/lib/agentTeam/client';
+import { agentsAtWork, type AgentsAtWork } from '@/lib/agentTeam/specialistWork';
 import { isFinished, isTeamAgentId, TEAM_AGENTS, type TeamAgentId, type TeamRunSummary } from '@/lib/agentTeam/types';
 import { useToast } from '@/lib/toast/ToastContext';
 import type { Agent, TaskItem } from '@/types/dashboard';
@@ -23,11 +24,10 @@ const PRIORITIES: TaskItem['priority'][] = ['Critical', 'High', 'Medium', 'Low']
 export function TaskTeamButton({ task, run, className = '' }: { task: ListedTask; run?: TeamRunSummary; className?: string }) {
   const { success, error: showError } = useToast();
   const [starting, setStarting] = useState(false);
-  const style = `flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold transition-colors disabled:opacity-50 ${className}`;
   if (run) {
     return (
-      <button type="button" onClick={() => openTeamTask(task.id)} className={`${style} border border-stone-200 bg-white text-stone-700 hover:border-amber-300 hover:bg-amber-50`}>
-        <ExternalLink className="h-3 w-3" /> Open
+      <button type="button" onClick={() => openTeamTask(task.id)} className={`btn btn-plain btn-small ${className}`}>
+        <ExternalLink className="h-3.5 w-3.5" aria-hidden /> Open
       </button>
     );
   }
@@ -49,8 +49,8 @@ export function TaskTeamButton({ task, run, className = '' }: { task: ListedTask
     }
   };
   return (
-    <button type="button" disabled={starting} onClick={() => void start()} title={`Give this task to ${agent === 'SUSI' ? 'the whole team' : agent}`} className={`${style} bg-amber-500 text-white hover:bg-amber-600`}>
-      {starting ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" /> : <Play className="h-3 w-3 fill-current" />} Start
+    <button type="button" disabled={starting} onClick={() => void start()} title={`Give this task to ${agent === 'SUSI' ? 'the whole team' : agent}`} className={`btn btn-primary btn-small ${className}`}>
+      {starting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />} Start
     </button>
   );
 }
@@ -60,7 +60,7 @@ export function TaskTeamLine({ run, className = '' }: { run?: TeamRunSummary; cl
   if (!run) return null;
   const work = currentWork(run);
   return (
-    <p className={`flex min-w-0 items-center gap-1.5 text-[10.5px] text-stone-600 ${className}`}>
+    <p className={`flex min-w-0 items-center gap-1.5 text-[12px] text-stone-600 ${className}`}>
       <StatusPill run={run} />
       {work && <span className="truncate" title={work.activity}><b className={AGENT_LOOK[work.agent].text}>{work.agent}</b> {work.activity || TEAM_AGENTS[work.agent].role}</span>}
     </p>
@@ -87,6 +87,12 @@ export function useTeamAgents(records: Agent[]): Agent[] {
   }), [records, runs, reachable]);
 }
 
+/** Who works right now, with the specialists that were called. */
+export function useAgentsAtWork(): AgentsAtWork {
+  const { runs } = useTeam();
+  return useMemo(() => agentsAtWork(runs), [runs]);
+}
+
 /** One agent's own part of its current task, with its helpers, and what it finished last. */
 export function AgentWork({ agent }: { agent: TeamAgentId }) {
   const { runs } = useTeam();
@@ -99,26 +105,26 @@ export function AgentWork({ agent }: { agent: TeamAgentId }) {
       {run && own ? (
         <div className={`space-y-2 rounded-xl border p-3 ${own.status === 'working' ? `${AGENT_LOOK[agent].border} ${AGENT_LOOK[agent].soft}` : 'border-stone-200 bg-stone-50'}`}>
           <div className="flex items-start justify-between gap-2">
-            <p className="font-bold text-stone-900 [overflow-wrap:anywhere]">{run.title}</p>
-            <button type="button" onClick={() => openTeamTask(run.taskId)} className="shrink-0 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] font-bold text-stone-700 hover:border-amber-300">Open task</button>
+            <p className="font-semibold text-stone-900 [overflow-wrap:anywhere]">{run.title}</p>
+            <button type="button" onClick={() => openTeamTask(run.taskId)} className="btn btn-plain btn-small">Open</button>
           </div>
           <p className="text-stone-700">{own.status === 'working' ? <>{own.activity} <span className="text-stone-500">(<Duration from={own.updatedAt} to={null} />)</span></> : 'Waiting for its turn in this task.'}</p>
           <div className="flex items-center gap-2.5">
             <ProgressBar value={own.progress} label={`${agent} progress`} tone={AGENT_LOOK[agent].bar} className="h-2" />
-            <span className="font-mono text-[11px] font-bold tabular-nums text-stone-800">{Math.round(own.progress)}%</span>
+            <span className="font-semibold tabular-nums text-stone-800">{Math.round(own.progress)}%</span>
           </div>
           {helpers.length > 0 && (
-            <ul className="space-y-1 border-t border-stone-200/80 pt-2 text-[11px] text-stone-600">
+            <ul className="space-y-1 border-t border-stone-200/80 pt-2 text-[12px] text-stone-600">
               {helpers.map((helper) => <li key={helper.id} className="truncate" title={`${helper.name}, ${helper.role ?? helper.job}: ${helper.activity}`}><b className="text-stone-800">{helper.name}</b>{helper.role && `, ${helper.role}`}: {helper.activity}</li>)}
             </ul>
           )}
         </div>
       ) : (
-        <p className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-stone-600">{agent} has no task right now.</p>
+        <p className="rounded-xl border border-dashed border-stone-300 bg-stone-50/60 p-3 text-center text-stone-600">{agent} is free.</p>
       )}
       {past.length > 0 && (
         <div className="space-y-1.5">
-          <p className="text-[11px] font-semibold text-stone-500">Worked on before</p>
+          <p className="text-[12px] font-semibold text-stone-600">Worked on before</p>
           <ul className="space-y-1.5">
             {past.map((item) => (
               <li key={item.taskId} className="flex items-center gap-2">
@@ -142,7 +148,7 @@ export function AgentLog({ agent, empty }: { agent: TeamAgentId; empty?: React.R
   if (!entries.length) return empty;
   return entries.map((entry, index) => (
     <div key={`${entry.at}-${index}`} className="flex items-start gap-2 leading-relaxed">
-      <time dateTime={entry.at} className="shrink-0 text-stone-400">[{new Date(entry.at).toLocaleTimeString()}]</time>
+      <time dateTime={entry.at} className="shrink-0 tabular-nums text-stone-500">{new Date(entry.at).toLocaleTimeString()}</time>
       <span className="[overflow-wrap:anywhere]">{entry.helper ? `${entry.helper}: ` : ''}{entry.text}</span>
     </div>
   ));

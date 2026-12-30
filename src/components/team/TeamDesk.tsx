@@ -31,9 +31,9 @@ function TaskWindow({ taskId, onClose }: { taskId: string; onClose: () => void }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-3 backdrop-blur-xs sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={panel} role="dialog" aria-modal="true" aria-label="Team task" tabIndex={-1} className="relative flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-[#FDFBF7] shadow-2xl outline-none">
-        <div className="flex items-center justify-between border-b border-stone-200 px-4 py-2.5">
-          <p className="text-xs font-bold text-stone-700">Team task</p>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"><X className="h-4 w-4" /></button>
+        <div className="flex items-center justify-between border-b border-stone-200 bg-white py-2.5 pl-5 pr-3">
+          <p className="text-base font-bold text-stone-900">Task of the team</p>
+          <button type="button" onClick={onClose} aria-label="Close" className="btn btn-ghost btn-icon"><X className="h-4 w-4" aria-hidden /></button>
         </div>
         <div className="overflow-y-auto p-4 sm:p-5"><TeamRunView key={taskId} taskId={taskId} onOpen={openTeamTask} onRemoved={onClose} /></div>
       </div>

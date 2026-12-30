@@ -1,12 +1,43 @@
+<div align="center">
+
+<img src="public/susi-icon.svg" width="132" alt="The SUSI AI icon: SUSI with her headset on orange">
+
 # SUSI AI Assistant
 
-A Windows assistant that listens and talks in natural Hindi, with a team of four AI agents and 284 specialists who research, compare, build and test whole projects while you watch them work in a small 2D house.
+**Say it. Your AI team does it.**
 
-### [Download SUSI-AI-Assistant-Setup.exe](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe)
+A Windows assistant that listens and talks in natural Hindi, with a team of four AI agents and 284 specialists<br>who research, compare, build and test whole projects while you watch them work in a small 2D house.
+
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10_%7C_11-3b82f6)
+![Hindi, Hinglish, English](https://img.shields.io/badge/Voice-Hindi_%7C_Hinglish_%7C_English-8b5cf6)
+![A free AI key is enough](https://img.shields.io/badge/AI_key-free_one_is_enough-10b981)
+![Early version](https://img.shields.io/badge/Status-early_version-f59e0b)
+
+### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](docs/media/susi-ai.mp4)
+
+[What it can do](#what-it-can-do) · [How a project gets built](#how-a-project-gets-built) · [Install](#install) · [AI keys](#ai-keys) · [Your data](#your-data) · [Build it yourself](#build-it-yourself)
+
+<a href="docs/media/susi-ai.mp4"><img src="docs/media/preview.webp" width="100%" alt="SUSI AI in motion: talking, the four agents at work, Agent Town and the five steps of a project"></a>
+
+</div>
 
 Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, and start.
 
 > Early version. It can make mistakes. Check important answers, and try out what it builds before you rely on it.
+
+## A look inside
+
+**The dashboard.** Everything on one screen: your team, the voice, Agent Town, the news, your PC and your tasks. Whoever works lights up, and rides along the line to the microphone.
+
+![The dashboard with four agents at work](docs/media/dashboard.webp)
+
+| Your team | Agent Town |
+| --- | --- |
+| ![Every agent with its task and progress](docs/media/agents.webp) | ![The 2D house with 18 departments](docs/media/agent-town.webp) |
+| **Code** | **Settings** |
+| ![The Code page and the five steps of a project](docs/media/code.webp) | ![AI, voice, account and notifications on one page](docs/media/settings.webp) |
+
+<sub>The pictures and the video show the real app with an example account, example tasks and example headlines.</sub>
 
 ## What it can do
 
@@ -18,7 +49,7 @@ Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, 
 | **Agent Town** | A house in 2D with an office for the four agents, a cabin for the leader of each of the 18 departments, a coffee shop, a library and a test lab. Whoever has work sits down to it, brings the result to a colleague and shows the live progress. Click anybody to give the manager a task. |
 | **Code page** | "Whole project" builds a complete website or tool from one request. "Quick code" writes, fixes, explains or improves single files. |
 | **Your PC** | Opens apps, websites and songs, and controls windows and volume. Switched off until you allow it. |
-| **News map** | Current news on a world map. A dotted line joins countries that appear in the same story. |
+| **News map** | The news of the last 24 hours on a world map, with the number of stories from each country. Click a country to read only its stories. |
 
 ## How a project gets built
 
@@ -105,6 +136,10 @@ A new version is out when its setup file, the `.sha256` and `version.json` are o
 ```json
 { "version": "0.1.25", "notes": ["What is new, in one short line"] }
 ```
+
+## Questions and ideas
+
+Something does not work, or something is missing? [Open an issue](https://github.com/Amarkumar2004/Desktop-Ai/issues) and say what you did, what happened and which version you have (it stands next to the name in the app). Please never paste an AI key there. If SUSI is useful to you, a star helps others find it.
 
 ## Credits
 
