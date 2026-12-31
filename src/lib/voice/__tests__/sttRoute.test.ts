@@ -42,7 +42,7 @@ describe('/api/voice/stt Route Handler', () => {
     const body = await res.json();
     expect(body.fallback).toBe(true);
     expect(body.text).toBe('');
-    expect(body.desktopGuidance).toContain('Local Whisper did not respond');
+    expect(body.desktopGuidance).toContain('In the mode Offline SUSI cannot understand speech');
   });
 
   it.each([

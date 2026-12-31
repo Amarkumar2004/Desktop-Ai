@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Star } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CircleAlert } from 'lucide-react';
 import type { DesktopPermissions } from '@/backend/services/desktopPermissions';
 import AiStep from '@/components/setup/AiStep';
 import PcControlStep, { PC_ACTIONS } from '@/components/setup/PcControlStep';
@@ -11,12 +11,13 @@ import VoiceStep from '@/components/setup/VoiceStep';
 import { Working, primary, secondary, type Work } from '@/components/setup/parts';
 import { withConnection } from '@/lib/ai/providerClient';
 import {
-  getStoredOllamaModel, getStoredProviderConnections, HEARING_SERVICES, hydrateSecureCredentials, saveStoredOllamaModel, saveStoredProviderConnections, SPEAKING_SERVICES,
+  getStoredProviderConnections, HEARING_SERVICES, hydrateSecureCredentials, saveStoredProviderConnections, SPEAKING_SERVICES,
 } from '@/lib/ai/providerVault';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { desktopSetupEnabled, desktopSetupKey, isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { pcPermissionLabels } from '@/lib/desktop/pcControlQueue';
-import { readGpuMemory, readSetupStatus, setupRequest, type SetupStatus } from '@/lib/desktop/setupClient';
+import { lookAtPc, readyModel, useLocalAi } from '@/lib/desktop/localAi';
+import { setupRequest } from '@/lib/desktop/setupClient';
 import type { ProviderConnectionMetadata } from '@/types/aiProviders';
 import { VOICE_LANGUAGES, type VoiceLang } from '@/types/realtimeVoice';
 
@@ -39,11 +40,9 @@ export default function DesktopSetupPage() {
   const native = useSyncExternalStore(subscribeToNativeHost, isNativeDesktop, isServerDesktop);
   const key = user ? desktopSetupKey(user.id) : '';
   const [step, setStep] = useState(0);
-  const [status, setStatus] = useState<SetupStatus | null>(null);
-  const [vram, setVram] = useState<number | null>();
+  const local = useLocalAi(false);
+  const { status } = local;
   const [connections, setConnections] = useState<ProviderConnectionMetadata[] | null>(null);
-  const [model, setModel] = useState('');
-  const [tested, setTested] = useState('');
   const [language, setLanguage] = useState<VoiceLang>('hi-IN');
   const [heard, setHeard] = useState(false);
   const [played, setPlayed] = useState(false);
@@ -51,29 +50,16 @@ export default function DesktopSetupPage() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
-  const refresh = useCallback(async () => {
-    const result = await readSetupStatus();
-    setStatus(result);
-    return result;
-  }, []);
-
   useEffect(() => {
     if (!desktopSetupEnabled || !native || !key) return;
     let active = true;
-    void readGpuMemory().then((memory) => {
+    lookAtPc().then(({ permissions: allowedNow }) => {
       if (!active) return;
-      setVram(memory);
-      setModel(getStoredOllamaModel() || '');
-      setTested(localStorage.getItem(`${key}:ollama-tested`) || '');
+      setPermissions(allowedNow);
       const saved = localStorage.getItem(`${key}:step`);
       if (saved && /^[0-3]$/.test(saved)) setStep(Number(saved));
       const spoken = localStorage.getItem('susi-voice-language');
       if (spoken && spoken in VOICE_LANGUAGES) setLanguage(spoken as VoiceLang);
-    });
-    readSetupStatus().then((result) => {
-      if (!active) return;
-      setStatus(result);
-      setPermissions(result.permissions);
     }).catch((problem: Error) => { if (active) setError(problem.message); });
     hydrateSecureCredentials().then(
       () => { if (active) setConnections(getStoredProviderConnections()); },
@@ -112,7 +98,8 @@ export default function DesktopSetupPage() {
     await saveStoredProviderConnections(withConnection(getStoredProviderConnections(), connection), user!.id);
     setConnections(getStoredProviderConnections());
   };
-  const localWorks = Boolean(tested && status?.ollama.models.includes(tested));
+  const localModel = readyModel(local);
+  const localWorks = Boolean(localModel);
   const online = (connections ?? []).filter((connection) => connection.status === 'connected');
   const hasAi = localWorks || online.length > 0;
   const allowed = PC_ACTIONS.filter(([id]) => permissions.enabled && permissions[id]);
@@ -127,13 +114,13 @@ export default function DesktopSetupPage() {
   };
   const finish = () => {
     localStorage.setItem('susi-voice-language', language);
-    localStorage.setItem(`susi-ai-default-mode:${user!.id}`, localWorks && !online.length ? 'offline' : online.length && !localWorks ? 'online' : 'auto');
+    localStorage.setItem(`susi-ai-default-mode:${user!.id}`, localWorks && !online.length ? 'offline' : online.length && !localWorks && !local.step ? 'online' : 'auto');
     localStorage.setItem(key, 'complete');
     localStorage.removeItem(`${key}:step`);
     router.replace('/');
   };
 
-  const ai = [...online.map((connection) => `${connection.displayName || connection.providerLabel}, ${connection.selectedModel}`), ...(localWorks ? [`${tested} on this PC`] : [])];
+  const ai = [...online.map((connection) => `${connection.displayName || connection.providerLabel}, ${connection.selectedModel}`), ...(localWorks ? [`${localModel} on this PC`] : [])];
   const overview = [
     { title: 'AI', ready: hasAi, text: hasAi ? ai.join(' and ') : 'Not connected yet. SUSI cannot answer without it.' },
     { title: 'Voice', ready: heard, text: `${VOICE_LANGUAGES[language]}. ${heard ? 'The microphone works.' : 'The microphone was not tested.'}` },
@@ -145,7 +132,7 @@ export default function DesktopSetupPage() {
     <main className="flex min-h-screen items-center justify-center bg-[#f6f4ee] p-4 text-stone-900 sm:p-6">
       <div className="grid w-full max-w-4xl overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm md:min-h-[min(700px,calc(100vh-3rem))] md:grid-cols-[220px_1fr]">
         <nav aria-label="Steps of the setup" className="bg-stone-900 p-4 text-white md:p-6">
-          <p className="flex items-center gap-2.5 text-base font-bold"><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-500"><Star className="h-4 w-4 fill-white text-white" aria-hidden /></span> SUSI setup</p>
+          <p className="flex items-center gap-2.5 text-base font-bold"><img src="/susi-icon.svg" alt="" width={36} height={36} className="h-9 w-9 shrink-0" /> SUSI setup</p>
           <ol className="mt-4 flex gap-1 md:mt-8 md:flex-col">
             {STEPS.map((name, index) => {
               const ready = overview[index]?.ready;
@@ -167,9 +154,7 @@ export default function DesktopSetupPage() {
           <p className="mb-6 mt-1 text-sm text-stone-700">{text}</p>
           <div className="flex-1">
             {step === 0 && (
-              <AiStep status={status} vram={vram} connections={connections} model={model} tested={localWorks ? tested : ''} work={work} refresh={refresh}
-                onSaveKey={saveKey} onModel={setModel}
-                onTested={(name) => { saveStoredOllamaModel(name); localStorage.setItem(`${key}:ollama-tested`, name); setModel(name); setTested(name); }} />
+              <AiStep local={local} localWorks={localWorks} connections={connections} work={work} onSaveKey={saveKey} />
             )}
             {step === 1 && (
               <VoiceStep language={language} heard={heard} played={played} work={work}
@@ -192,7 +177,7 @@ export default function DesktopSetupPage() {
               {busy && <Working>{busy}</Working>}
               {error && (
                 <p role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-900">
-                  {error}{!status && <button type="button" className="font-bold underline underline-offset-2" onClick={() => work.run('Looking at this PC', async () => { await refresh(); })}>Try again</button>}
+                  {error}{!status && <button type="button" className="font-bold underline underline-offset-2" onClick={() => work.run('Looking at this PC', async () => { await lookAtPc(); })}>Try again</button>}
                 </p>
               )}
             </div>

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
-import { Bell, KeyRound, Monitor, Settings, Sparkles, User, Volume2, type LucideIcon } from 'lucide-react';
+import { Bell, HardDrive, KeyRound, Monitor, Settings, Sparkles, User, Volume2, type LucideIcon } from 'lucide-react';
 import NotificationChoices from '@/components/account/NotificationChoices';
 import Toggle from '@/components/account/ui/Toggle';
 import PageTitle from '@/components/common/PageTitle';
@@ -13,6 +13,7 @@ import VoiceSelect from '@/components/voice/VoiceSelect';
 import { getStoredProviderConnections, hydrateSecureCredentials } from '@/lib/ai/providerVault';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { desktopSetupEnabled } from '@/lib/desktop/DesktopSetupGate';
+import { readyModel, suggestedModel, useLocalAi } from '@/lib/desktop/localAi';
 import { chooseSmallSusi, useSmallSusiOn } from '@/lib/desktop/smallSusi';
 import { LOOK_FOR_UPDATE } from '@/lib/desktop/update';
 import { useInApp } from '@/lib/hooks/useInApp';
@@ -82,7 +83,7 @@ function Services() {
     <>
       {/* A long list gets the height that is left on the screen. */}
       {services.length > 0 && (
-        <ul aria-label="Your AI services" className="flex flex-col divide-y divide-stone-100 *:shrink-0 *:grow wide:max-h-[max(5rem,calc(100dvh-41rem))] wide:overflow-y-auto">
+        <ul aria-label="Your AI services" className="flex flex-col divide-y divide-stone-100 *:shrink-0 *:grow wide:max-h-[max(5rem,calc(100dvh-45rem))] wide:overflow-y-auto">
           {services.map((service) => {
             const { text, look } = connectionStatus(service);
             return (
@@ -105,10 +106,29 @@ function Services() {
   );
 }
 
+/** The AI on this PC: what is there, or what would fit. */
+function OfflineAi({ onOpen }: { onOpen: () => void }) {
+  const ai = useLocalAi();
+  const ready = readyModel(ai);
+  const suggested = suggestedModel(ai);
+  const loaded = ai.progress?.total ? `, ${Math.min(100, Math.round((ai.progress.done / ai.progress.total) * 100))}% downloaded` : '';
+  const text = ai.step ? `${ai.model} is being set up${loaded}.`
+    : ready ? `${ready} answers on this PC, also without internet.`
+      : suggested ? `${suggested} fits this PC. Free, and works without internet.`
+        : ai.status ? 'No model fits this PC.' : 'Free, and works without internet.';
+  return (
+    <Row label="Offline AI" text={text}>
+      <button type="button" onClick={onOpen} className={ready || ai.step ? SMALL : 'btn btn-primary btn-small'}><HardDrive className="h-3.5 w-3.5" aria-hidden /> {ai.step ? 'Show' : ready ? 'Open' : 'Set up'}</button>
+    </Row>
+  );
+}
+
 interface SettingsViewProps {
   voice: VoiceAssistant;
   mode: VoiceMode;
   onMode: (mode: VoiceMode) => void;
+  /** Opens the window of the AI on this PC. */
+  onOfflineAi: () => void;
   /** How often the load of this PC is measured. Only the Windows app can do that. */
   statusSeconds: number;
   onStatusSeconds: (seconds: number) => void;
@@ -118,7 +138,7 @@ interface SettingsViewProps {
  * Everything that can be changed. A change takes effect at once.
  * In the Windows app all of it is on one screen, in three columns. A browser has no group for this PC, so two are enough.
  */
-export default function SettingsView({ voice, mode, onMode, statusSeconds, onStatusSeconds }: SettingsViewProps) {
+export default function SettingsView({ voice, mode, onMode, onOfflineAi, statusSeconds, onStatusSeconds }: SettingsViewProps) {
   const { user } = useAuth();
   const inApp = useInApp();
   const smallSusi = useSmallSusiOn();
@@ -149,6 +169,7 @@ export default function SettingsView({ voice, mode, onMode, statusSeconds, onSta
               })}
             </fieldset>
             <Services />
+            {inApp && desktopSetupEnabled && <OfflineAi onOpen={onOfflineAi} />}
           </Group>
 
           <Group icon={User} title="Account" text={user ? 'Your name, and how you sign in' : 'You use SUSI as a guest'}>
@@ -183,9 +204,9 @@ export default function SettingsView({ voice, mode, onMode, statusSeconds, onSta
           <div className={`${COLUMN} lg:max-wide:col-span-2 lg:max-wide:flex-row lg:max-wide:*:basis-0`}>
             {news}
             <Group icon={Monitor} title="This PC" text="Only for the Windows app">
-              {desktopSetupEnabled && <Row label="Setup" text="The AI on this PC, what SUSI may do here, and a test of the microphone"><Link href="/setup" className={SMALL}>Open</Link></Row>}
-              <Toggle checked={smallSusi} onChange={chooseSmallSusi} label="SUSI stays on top" description="While the window is minimised, her face stays on the screen and shows when she listens. Click it to talk." />
-              <Row label="Measure this PC" text="CPU, memory and graphics card on the dashboard">
+              {desktopSetupEnabled && <Row label="Setup" text="What SUSI may do here, and a microphone test"><Link href="/setup" className={SMALL}>Open</Link></Row>}
+              <Toggle checked={smallSusi} onChange={chooseSmallSusi} label="SUSI stays on top" description="A small SUSI to click while the app is minimised." />
+              <Row label="Measure this PC" text="CPU, memory, graphics card">
                 <select aria-label="Measure this PC" className="field py-1.5" value={statusSeconds} onChange={(event) => onStatusSeconds(Number(event.target.value))}>
                   {STATUS_SECONDS.map((seconds) => <option key={seconds} value={seconds}>{`Every ${seconds} seconds`}</option>)}
                 </select>

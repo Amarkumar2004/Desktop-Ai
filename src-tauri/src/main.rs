@@ -872,8 +872,36 @@ async fn start_setup_ollama() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let app = local_ollama_app().ok_or("Open your installed Ollama app from the Windows Start menu.")?;
-        Command::new(app).creation_flags(0x08000000).spawn()
+        // Only the service is needed, not the chat window of Ollama.
+        Command::new(app).arg("--hide").creation_flags(0x08000000).spawn()
             .map(|_| ()).map_err(|_| "Windows couldn't start Ollama.".into())
+    }
+    #[cfg(not(target_os = "windows"))]
+    Err("Ollama setup is available in the Windows app.".into())
+}
+
+/// Lets the package manager of Windows install Ollama for this user. It gets the file from the makers of Ollama and
+/// checks it before it runs it. The page of SUSI looks afterwards whether Ollama is there.
+#[tauri::command]
+async fn install_setup_ollama() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        const BY_HAND: &str = "Windows could not install Ollama by itself. Install it from its page, SUSI then goes on.";
+        // With the whole path, so that no other program of this name can take its place.
+        let winget = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(BY_HAND)?)
+            .join("Microsoft").join("WindowsApps").join("winget.exe");
+        let finished = tauri::async_runtime::spawn_blocking(move || {
+            Command::new(winget)
+                .args(["install", "--id", "Ollama.Ollama", "--exact", "--source", "winget", "--silent", "--no-upgrade"])
+                .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                .creation_flags(0x08000000)
+                .status()
+        }).await;
+        match finished {
+            Ok(Ok(status)) if status.success() || local_ollama_app().is_some() => Ok(()),
+            _ => Err(BY_HAND.into()),
+        }
     }
     #[cfg(not(target_os = "windows"))]
     Err("Ollama setup is available in the Windows app.".into())
@@ -996,6 +1024,7 @@ fn main() {
             open_link,
             focus_auth_window,
             start_setup_ollama,
+            install_setup_ollama,
             open_setup_ollama_download,
             execute_pc_action,
             pc_control::run_console_pc_action,

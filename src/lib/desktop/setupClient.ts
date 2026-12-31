@@ -28,6 +28,10 @@ async function native<T>(command: string): Promise<T> {
 }
 
 export const readGpuMemory = () => native<number | null>('get_setup_gpu_memory').catch(() => null);
+/** Installs Ollama without another window. The reason why it did not work comes as an error. */
+export const installOllama = () => native<void>('install_setup_ollama').catch((reason: unknown) => {
+  throw new Error(typeof reason === 'string' ? reason : 'Ollama could not be installed. Install it from its page, SUSI then goes on.');
+});
 export const openOllamaDownload = () => native<void>('open_setup_ollama_download');
 
 const pause = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });

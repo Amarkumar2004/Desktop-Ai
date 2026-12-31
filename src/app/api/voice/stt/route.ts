@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
       desktopGuidance: unexpectedScript
         ? 'Speech was not recognized as Hindi or English. Please repeat the command.'
         : offline && !localWhisperResponded
-          ? 'Local Whisper did not respond. Check that the offline speech engine is running and try again.'
+          ? 'In the mode Offline SUSI cannot understand speech. Write to her, or choose the mode Auto to talk.'
           : localWhisperResponded
             ? undefined
             : keys.google_gemini || keys.groq || keys.openai

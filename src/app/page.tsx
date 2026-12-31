@@ -24,6 +24,7 @@ import VoiceCard from '@/components/cards/VoiceCard';
 import AgentDetailsModal from '@/components/modals/AgentDetailsModal';
 import AnalyticsModal from '@/components/modals/AnalyticsModal';
 import DiagnosticsModal from '@/components/modals/DiagnosticsModal';
+import OfflineAiModal from '@/components/modals/OfflineAiModal';
 import MemoryModal from '@/components/modals/MemoryModal';
 import NewsModal from '@/components/modals/NewsModal';
 import NewTaskModal, { type NewTask } from '@/components/modals/NewTaskModal';
@@ -47,8 +48,9 @@ import { getStoredSelectedModel } from '@/lib/ai/providerVault';
 import { requestAiText } from '@/lib/ai/requestAiText';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { chatItem, talkBefore, withAnswer, withPcStep, type ChatItem } from '@/lib/chat/chat';
-import { isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
+import { desktopSetupEnabled, isNativeDesktop } from '@/lib/desktop/DesktopSetupGate';
 import { chromeSongCommand, chromeSongRequest, executeNativePcAction, normalizePcCommand, parseNativePcAction, scrollSpeedChange } from '@/lib/desktop/consolePcActions';
+import { suggestOfflineAi, wakeLocalAi } from '@/lib/desktop/localAi';
 import { PC_STOP, isPcCommand, isTerminalPcState, PcControlQueue, type PcCommand, type PcTaskEvent } from '@/lib/desktop/pcControlQueue';
 import { useSmallSusi } from '@/lib/desktop/smallSusi';
 import { useConversationSessions } from '@/lib/hooks/useConversationSessions';
@@ -71,7 +73,7 @@ const AgentTownEmbed = dynamic(() => import('@/components/AgentTownEmbed'), {
 });
 
 /** The windows over the page. One is open at a time. */
-type WindowId = 'notifications' | 'news' | 'chats' | 'pc' | 'memory' | 'checks';
+type WindowId = 'notifications' | 'news' | 'chats' | 'pc' | 'memory' | 'checks' | 'offline-ai';
 
 const STATUS_KEY = 'susi-status-seconds';
 /** So often an answer that is being written is drawn again, in milliseconds. */
@@ -103,16 +105,25 @@ function DashboardContent() {
   const [newTaskFor, setNewTaskFor] = useState<TeamAgentId | null>(null);
 
   // Which AI answers
-  const modeKey = `susi-ai-default-mode:${user?.id ?? 'guest'}`;
+  const userId = user?.id;
+  const modeKey = `susi-ai-default-mode:${userId ?? 'guest'}`;
   const [aiMode, setAiMode] = useState<VoiceMode>('auto');
   useEffect(() => {
     if (authLoading) return;
     const saved = localStorage.getItem(modeKey) ?? localStorage.getItem('susi-ai-default-mode');
     setAiMode(saved === 'offline' || saved === 'online' ? saved : 'auto');
-  }, [authLoading, modeKey]);
+    if (!desktopSetupEnabled || !isNativeDesktop()) return;
+    if (saved === 'offline') void wakeLocalAi().catch(() => { /* The first question tells what is missing. */ });
+    else if (userId) void suggestOfflineAi(userId).catch(() => { /* It is only a suggestion. */ });
+  }, [authLoading, modeKey, userId]);
   const changeMode = (mode: VoiceMode) => {
-    localStorage.setItem(modeKey, mode);
-    setAiMode(mode);
+    const save = () => {
+      localStorage.setItem(modeKey, mode);
+      setAiMode(mode);
+    };
+    if (mode !== 'offline' || !desktopSetupEnabled || !isNativeDesktop()) return save();
+    // Without a model on this PC nobody would answer. Then SUSI offers one that fits.
+    void wakeLocalAi().catch(() => false).then((ready) => (ready ? save() : setOpenWindow('offline-ai')));
   };
 
   const [statusSeconds, setStatusSeconds] = useState(STATUS_SECONDS[0]);
@@ -554,6 +565,7 @@ function DashboardContent() {
                 voice={voice}
                 mode={aiMode}
                 onMode={changeMode}
+                onOfflineAi={() => setOpenWindow('offline-ai')}
                 statusSeconds={statusSeconds}
                 onStatusSeconds={(seconds) => {
                   localStorage.setItem(STATUS_KEY, String(seconds));
@@ -666,6 +678,7 @@ function DashboardContent() {
         metrics={pc.metrics}
       />
       <MemoryModal isOpen={openWindow === 'memory'} onClose={closeWindow} />
+      {openWindow === 'offline-ai' && <OfflineAiModal mode={aiMode} onMode={changeMode} onClose={closeWindow} />}
       <DiagnosticsModal isOpen={openWindow === 'checks'} onClose={closeWindow} />
       <PermissionModal />
     </div>

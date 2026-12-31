@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { CheckCircle2, HardDrive, KeyRound, Plus } from 'lucide-react';
 import AddKeyForm from '@/components/providers/AddKeyForm';
-import type { SetupStatus } from '@/lib/desktop/setupClient';
+import { suggestedModel, type LocalAiState } from '@/lib/desktop/localAi';
 import type { ProviderConnectionMetadata } from '@/types/aiProviders';
 import LocalAi from './LocalAi';
 import { Working, secondary, type Work } from './parts';
@@ -16,23 +16,20 @@ const WAYS = [
 ] as const;
 
 /** SUSI needs one AI. The user chooses the way and sees only the steps of that way. */
-export default function AiStep({ status, vram, connections, model, tested, work, refresh, onSaveKey, onModel, onTested }: {
-  status: SetupStatus | null;
-  /** Undefined until it was read. */
-  vram: number | null | undefined;
+export default function AiStep({ local, localWorks, connections, work, onSaveKey }: {
+  /** The AI on this PC. */
+  local: LocalAiState;
+  localWorks: boolean;
   /** Null until the account was read. */
   connections: ProviderConnectionMetadata[] | null;
-  model: string;
-  tested: string;
   work: Work;
-  refresh: () => Promise<SetupStatus>;
   onSaveKey: (connection: ProviderConnectionMetadata) => Promise<void>;
-  onModel: (model: string) => void;
-  onTested: (model: string) => void;
 }) {
   const [picked, setPicked] = useState<Way>();
   const [adding, setAdding] = useState(false);
-  const way = picked ?? (tested && !connections?.length ? 'local' : 'key');
+  const way = picked ?? ((localWorks || local.step) && !connections?.length ? 'local' : 'key');
+
+  const suggested = suggestedModel(local);
 
   return (
     <div className="space-y-5">
@@ -43,14 +40,14 @@ export default function AiStep({ status, vram, connections, model, tested, work,
             <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${way === id ? 'text-amber-700' : 'text-stone-500'}`} aria-hidden />
             <span>
               <span className="block text-sm font-bold text-stone-900">{title}</span>
-              <span className="block text-sm text-stone-700">{text}</span>
+              <span className="block text-sm text-stone-700">{id === 'local' && suggested ? `Free and without internet. ${suggested} fits this PC.` : text}</span>
             </span>
           </label>
         ))}
       </div>
 
       {way === 'local' ? (
-        status && vram !== undefined ? <LocalAi status={status} vram={vram} chosen={model} tested={tested} work={work} refresh={refresh} onChoose={onModel} onTested={onTested} /> : <Working>Looking at this PC</Working>
+        <LocalAi ai={local} />
       ) : !connections ? <Working>Reading the keys of your account</Working> : connections.length && !adding ? (
         <div className="space-y-3">
           <ul className="space-y-2">

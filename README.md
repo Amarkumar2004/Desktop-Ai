@@ -15,13 +15,13 @@ A Windows assistant that listens and talks in your language, with a team of four
 
 ### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4)
 
-[What it can do](#what-it-can-do) · [How a project gets built](#how-a-project-gets-built) · [Install](#install) · [AI keys](#ai-keys) · [Your data](#your-data) · [Build it yourself](#build-it-yourself)
+[What it can do](#what-it-can-do) · [How a project gets built](#how-a-project-gets-built) · [Install](#install) · [AI keys](#ai-keys) · [Offline AI](#offline-ai) · [Your data](#your-data) · [Build it yourself](#build-it-yourself)
 
 <a href="https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4"><img src="docs/media/preview.webp" width="100%" alt="SUSI AI in motion: talking, the four agents at work, Agent Town and the five steps of a project"></a>
 
 </div>
 
-Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key, and start.
+Windows 10 or 11, 64-bit. Install it, create an account, paste your own AI key or let SUSI set up a free AI on your PC, and start.
 
 > Early version. It can make mistakes. Check important answers, and try out what it builds before you rely on it.
 
@@ -79,7 +79,7 @@ You get a live preview, all files, the research with links, the test results and
    ```
 3. Create an account and confirm it with the link in the e-mail.
 4. A setup in four steps follows:
-   1. **AI**: paste a key. SUSI recognises whose key it is, checks it and shows the models it can use. Instead of that, or in addition, SUSI installs a free model that runs on your PC and fits its graphics card.
+   1. **AI**: paste a key. SUSI recognises whose key it is, checks it and shows the models it can use. Instead of that, or in addition, SUSI sets up a [free AI on your PC](#offline-ai).
    2. **Voice**: choose the language and the voice, and test the microphone and the speaker.
    3. **PC control**: choose what SUSI may do on your PC.
    4. **Finish**: everything at a glance. All of it can be changed later in the settings.
@@ -105,6 +105,25 @@ With an [ElevenLabs key](https://elevenlabs.io/app/developers/api-keys) and the 
 - From an agent SUSI takes only the voice. What she says and does stays her own.
 - Voices of the ElevenLabs library need a paid plan there. Every sentence uses credits of your ElevenLabs account.
 - When ElevenLabs cannot speak, for example because the credits are used up, SUSI goes on with another voice and tells you why.
+
+## Offline AI
+
+SUSI can also think without internet, with a free model that runs on your PC through [Ollama](https://ollama.com). She looks at the memory, the graphics card and the free space, and suggests the model that fits best. One button installs Ollama, downloads the model and tries it out, while you go on working.
+
+<img src="docs/media/offline-ai.webp" width="520" alt="The Offline AI window: what this PC has, and the model that fits it best">
+
+| Model | Download | Fits a PC with |
+| --- | --- | --- |
+| `qwen3.5:0.8b` | 1.3 GB | 4 GB of memory |
+| `qwen3.5:2b` | 2.7 GB | 8 GB of memory |
+| `qwen3.5:4b` | 3.3 GB | 16 GB of memory |
+| `qwen3.5:9b` | 6.6 GB | 16 GB of memory and 8 GB of graphics memory |
+| `qwen3.5:27b` | 17.5 GB | 32 GB of memory and 24 GB of graphics memory |
+
+- Open it under Settings, AI, Offline AI. Choosing the mode Offline opens it too, as long as there is no model on the PC.
+- Ollama itself is a download of 2.1 GB and comes through the Windows Package Manager. Models that you already have in Ollama are offered as well.
+- In the mode Offline, SUSI only uses the AI on your PC. In the mode Auto she takes it when no key is connected.
+- A small model knows less than an AI with a key and makes more mistakes. To understand your voice SUSI needs a key and internet, so in the mode Offline you write to her. News and research need internet too.
 
 ## Your data
 
