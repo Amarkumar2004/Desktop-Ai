@@ -976,7 +976,7 @@ fn desktop_data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "Windows local app data directory is unavailable.".into())
 }
 
-const WINDOW_TITLE: &str = "SUSI AI Assistant";
+const WINDOW_TITLE: &str = "SUSI";
 
 fn show_error(title: &str, text: &str) {
     use windows::core::HSTRING;

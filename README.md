@@ -2,7 +2,7 @@
 
 <img src="public/susi-icon.svg" width="132" alt="The SUSI AI icon: SUSI with her headset on orange">
 
-# SUSI AI Assistant
+# SUSI
 
 **Say it. Your AI team does it.**
 
@@ -13,7 +13,7 @@ A Windows assistant that listens and talks in your language, with a team of four
 ![A free AI key is enough](https://img.shields.io/badge/AI_key-free_one_is_enough-10b981)
 ![Early version](https://img.shields.io/badge/Status-early_version-f59e0b)
 
-### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4)
+### [⬇ Download for Windows](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-Setup.exe) &nbsp;·&nbsp; [▶ Watch the video (60 s)](https://cdn.jsdelivr.net/gh/Amarkumar2004/Desktop-Ai@main/docs/media/susi-ai.mp4)
 
 [What it can do](#what-it-can-do) · [How a project gets built](#how-a-project-gets-built) · [Install](#install) · [AI keys](#ai-keys) · [Offline AI](#offline-ai) · [Your data](#your-data) · [Build it yourself](#build-it-yourself)
 
@@ -72,10 +72,10 @@ You get a live preview, all files, the research with links, the test results and
 
 ## Install
 
-1. Download [SUSI-AI-Assistant-Setup.exe](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-AI-Assistant-Setup.exe) and open it. No administrator rights are needed.
-2. The file is not signed, so Windows SmartScreen warns about an unknown publisher. Compare it with the published [.sha256](https://github.com/Amarkumar2004/Desktop-Ai/blob/download/SUSI-AI-Assistant-Setup.exe.sha256) before you continue:
+1. Download [SUSI-Setup.exe](https://github.com/Amarkumar2004/Desktop-Ai/raw/download/SUSI-Setup.exe) and open it. No administrator rights are needed.
+2. The file is not signed, so Windows SmartScreen warns about an unknown publisher. Compare it with the published [.sha256](https://github.com/Amarkumar2004/Desktop-Ai/blob/download/SUSI-Setup.exe.sha256) before you continue:
    ```powershell
-   Get-FileHash .\SUSI-AI-Assistant-Setup.exe -Algorithm SHA256
+   Get-FileHash .\SUSI-Setup.exe -Algorithm SHA256
    ```
 3. Create an account and confirm it with the link in the e-mail.
 4. A setup in four steps follows:
@@ -153,7 +153,7 @@ The desktop build only takes the two public Supabase values from `.env.local`. P
 A new version is out when its setup file, the `.sha256` and `version.json` are on the branch `download`. The installed apps read `version.json` and offer the new version:
 
 ```json
-{ "version": "0.1.25", "notes": ["What is new, in one short line"] }
+{ "version": "0.1.26", "notes": ["What is new, in one short line"] }
 ```
 
 ## Questions and ideas

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 const RELEASES = 'https://github.com/Amarkumar2004/Desktop-Ai/raw/download';
-export const SETUP_ADDRESS = `${RELEASES}/SUSI-AI-Assistant-Setup.exe`;
+export const SETUP_ADDRESS = `${RELEASES}/SUSI-Setup.exe`;
 export const RELEASE_ADDRESS = `${RELEASES}/version.json`;
 
 /** Event of the window: the user wants to know now. */

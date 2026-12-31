@@ -88,7 +88,8 @@ fn refresh(app: &AppHandle) {
 fn make(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let page = format!("{}://localhost/small", super::start::SCHEME).parse()?;
     let window = WindowBuilder::new(app, LABEL, WindowUrl::External(page))
-        .title("SUSI")
+        // Not the title of the main window, which a second start of the app looks for.
+        .title("Small SUSI")
         .inner_size(SIZE, SIZE)
         .min_inner_size(SIZE, SIZE)
         .resizable(false)
