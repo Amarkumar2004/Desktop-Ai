@@ -1,10 +1,10 @@
 {
-  "version": "0.1.24",
+  "version": "0.1.25",
   "notes": [
-    "Give every task to SUSI, the manager: research, comparisons, designs and whole projects go to the right people.",
-    "The voice does what you mean with any AI key, reminds you, takes notes and says what is on your screen. Ctrl+Alt+S works in every app.",
-    "A new setup in four steps, and keys that are recognised, checked and shown with their models.",
-    "Agent Town is one house now: 18 departments, a coffee shop, a library and a lab.",
-    "One key from the FreeLLMAPI app is enough for the whole team of 284 specialists."
+    "Offline AI: SUSI looks at your PC, suggests a free model that fits, and sets it up with one button. Then she also answers without internet.",
+    "A new dashboard with everything on one screen, and a new icon.",
+    "SUSI stays on top as a small icon while the window is minimised. Click it to talk, and see when she listens.",
+    "SUSI can speak with your own voice from ElevenLabs.",
+    "Safer control of your PC, and settings that fit on one page."
   ]
 }
