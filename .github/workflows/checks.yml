@@ -1,9 +1,8 @@
 name: Checks
 
 on:
-  push:
-    # The branch "download" only holds the finished setup files.
-    branches-ignore: [download]
+  # By hand on the page "Actions", and for every pull request.
+  workflow_dispatch:
   pull_request:
 
 permissions:
