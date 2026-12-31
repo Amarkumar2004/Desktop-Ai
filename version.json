@@ -1,10 +1,10 @@
 {
-  "version": "0.1.25",
+  "version": "0.1.26",
   "notes": [
-    "Offline AI: SUSI looks at your PC, suggests a free model that fits, and sets it up with one button. Then she also answers without internet.",
+    "The app is now simply called SUSI. The new setup takes the place of the older app, and your account, keys and tasks stay.",
+    "Offline AI: SUSI looks at your PC, suggests a free model that fits, and sets it up with one button.",
     "A new dashboard with everything on one screen, and a new icon.",
     "SUSI stays on top as a small icon while the window is minimised. Click it to talk, and see when she listens.",
-    "SUSI can speak with your own voice from ElevenLabs.",
-    "Safer control of your PC, and settings that fit on one page."
+    "SUSI can speak with your own voice from ElevenLabs."
   ]
 }
